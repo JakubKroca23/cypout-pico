@@ -275,6 +275,14 @@ function detectSoftwareWebGL(): boolean {
   }
 }
 
+/** Scales how far the right stick rotates aim from current facing (touch only). */
+const TOUCH_AIM_ANGLE_SCALE = 0.72;
+/** Turn-in speed toward touch aim target (lower = less twitchy). */
+const TOUCH_AIM_TURN_LAMBDA = 4.0;
+/** Keeps isometric view behind the player on touch (higher = tighter lock). */
+const TOUCH_CAM_BEHIND_LAMBDA = 14;
+const TOUCH_RIGHT_STICK_AIM_DEADZONE = 0.24;
+
 export class TacticalGameEngine {
   private mountEl: HTMLElement;
   private minimapCanvas: HTMLCanvasElement | null = null;
@@ -2598,13 +2606,12 @@ export class TacticalGameEngine {
       if (!p.downed) {
         const wDef = WEAPONS[p.slots[p.activeSlot].weaponKey];
 
-        if (this.rightStick.active && this.rightStick.mag > 0.18) {
-          // Twin-stick aim: stick direction is relative to camera forward (no aim assist).
+        if (this.rightStick.active && this.rightStick.mag > TOUCH_RIGHT_STICK_AIM_DEADZONE) {
+          // Twin-stick aim relative to current facing; camera stays behind player (no orbit drift).
           const relAng = Math.atan2(this.rightStick.dx, -this.rightStick.dy);
-          const aimAngle = normalizeAngle(this.camYaw + relAng);
+          const aimAngle = normalizeAngle(p.angle + relAng * TOUCH_AIM_ANGLE_SCALE);
           p.targetAngle = aimAngle;
-          // Slower turn-in than desktop mouse so phone thumbs stay controllable
-          p.angle = dampAngle(p.angle, p.targetAngle, 6.2, dt);
+          p.angle = dampAngle(p.angle, p.targetAngle, TOUCH_AIM_TURN_LAMBDA, dt);
         } else if (this.mouse.active && !this.isTouchDevice) {
           const rect = this.renderer.domElement.getBoundingClientRect();
           _ndc.x = ((this.mouse.x - rect.left) / Math.max(1, rect.width)) * 2 - 1;
@@ -3445,14 +3452,11 @@ export class TacticalGameEngine {
       const scopeMult = SCOPES[p.activeScope].zoomMult;
       this.camZoom = damp(this.camZoom, scopeMult * portraitPad, 5.5, dt);
 
-      // Camera yaw follows aim only while the right stick is directing look —
-      // movement / left stick never rotates the camera.
-      // Touch uses a wider deadzone + slower cap so the view does not whip around.
-      const isRightStick = this.rightStick.active && this.rightStick.mag > 0.18;
-      if (isRightStick) {
-        this.camYaw = updateFollowCameraYaw(this.camYaw, p.angle, 0.28, 1.85, 1.05, dt);
-      } else if (!this.isTouchDevice) {
-        // Desktop: keep soft follow so mouse look still turns the view
+      if (this.isTouchDevice) {
+        // Touch: camera always trails directly behind player facing (no independent orbit).
+        this.camYaw = dampAngle(this.camYaw, p.angle, TOUCH_CAM_BEHIND_LAMBDA, dt);
+      } else {
+        // Desktop: soft follow with deadzone so mouse aim can peek around corners
         this.camYaw = updateFollowCameraYaw(this.camYaw, p.angle, 0.30, 2.3, 1.55, dt);
       }
 
@@ -3838,7 +3842,7 @@ export class TacticalGameEngine {
 
     // Floating Dual-Thumb Multi-Touch Controls
     // Larger throw radius = less twitchy aiming on phone screens
-    const MAX_STICK_R = 72;
+    const MAX_STICK_R = 84;
 
     on(
       dom,
