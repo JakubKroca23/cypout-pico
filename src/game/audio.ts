@@ -17,9 +17,24 @@ const SAMPLE_URLS: Record<string, string> = {
   metal: '/sfx/break-metal.mp3',
   reload: '/sfx/reload.mp3',
   footstep: '/sfx/footstep.mp3',
+  footstep2: '/sfx/footstep-2.mp3',
   pickup: '/sfx/pickup.mp3',
   pickupWeapon: '/sfx/pickup-weapon.mp3',
+  armorPickup: '/sfx/armor-pickup.mp3',
   heal: '/sfx/heal.mp3',
+  hit: '/sfx/hit.mp3',
+  kill: '/sfx/kill.mp3',
+  ability: '/sfx/ability.mp3',
+  revive: '/sfx/revive.mp3',
+  switch: '/sfx/switch.mp3',
+  win: '/sfx/win.mp3',
+  lose: '/sfx/lose.mp3',
+  grenadeThrow: '/sfx/grenade-throw.mp3',
+  hurt: '/sfx/hurt.mp3',
+  zoneWarn: '/sfx/zone-warn.mp3',
+  dryFire: '/sfx/dry-fire.mp3',
+  downed: '/sfx/downed.mp3',
+  matchStart: '/sfx/match-start.mp3',
 };
 
 export class TacticalAudio {
@@ -277,7 +292,8 @@ export class TacticalAudio {
 
   public playFootstep(distMeters: number, isPlayer: boolean): void {
     if (this.muted || !this.ctx) return;
-    const buf = this.samples.get('footstep');
+    const key = Math.random() < 0.5 && this.samples.has('footstep2') ? 'footstep2' : 'footstep';
+    const buf = this.samples.get(key) ?? this.samples.get('footstep');
     if (!buf) return;
     const atten = isPlayer ? 1 : Math.max(0, 1 - distMeters / 18);
     if (!isPlayer && atten <= 0.08) return;
@@ -287,13 +303,16 @@ export class TacticalAudio {
   }
 
   public playHitmarker(isKill = false): void {
+    if (this.tryClose(isKill ? 'kill' : 'hit', isKill ? 0.55 : 0.42)) return;
     this.tone(isKill ? 1380 : 960, isKill ? 2100 : 620, 0.065, 'triangle', 0.12);
   }
 
-  public playPickup(highTier = false): void {
+  public playPickup(highTier = false, isArmor = false): void {
     if (this.muted || !this.ctx) return;
-    if (this.tryClose(highTier ? 'pickupWeapon' : 'pickup', highTier ? 0.52 : 0.42)) return;
-    const notes = highTier ? [580, 860, 1180] : [520, 820];
+    const key = isArmor ? 'armorPickup' : highTier ? 'pickupWeapon' : 'pickup';
+    const vol = isArmor ? 0.5 : highTier ? 0.52 : 0.42;
+    if (this.tryClose(key, vol)) return;
+    const notes = highTier || isArmor ? [580, 860, 1180] : [520, 820];
     notes.forEach((f, idx) => {
       this.tone(f, f * 1.12, 0.11, 'sine', 0.1, idx * 0.055);
     });
@@ -305,6 +324,7 @@ export class TacticalAudio {
   }
 
   public playAbility(): void {
+    if (this.tryClose('ability', 0.5)) return;
     this.tone(250, 780, 0.26, 'sawtooth', 0.09);
   }
 
@@ -314,20 +334,54 @@ export class TacticalAudio {
   }
 
   public playRevive(): void {
+    if (this.tryClose('revive', 0.52)) return;
     this.tone(440, 660, 0.14, 'sine', 0.12, 0);
     this.tone(660, 990, 0.22, 'sine', 0.12, 0.12);
   }
 
   public playSwitch(): void {
+    if (this.tryClose('switch', 0.4)) return;
     this.tone(430, 310, 0.055, 'triangle', 0.055);
   }
 
   public playVictory(): void {
+    if (this.tryClose('win', 0.55)) return;
     [523, 659, 784, 1046].forEach((f, i) => this.tone(f, f, 0.22, 'triangle', 0.12, i * 0.11));
   }
 
   public playDefeat(): void {
+    if (this.tryClose('lose', 0.5)) return;
     [320, 260, 196].forEach((f, i) => this.tone(f, f * 0.9, 0.26, 'sawtooth', 0.09, i * 0.14));
+  }
+
+  public playGrenadeThrow(): void {
+    if (this.tryClose('grenadeThrow', 0.48)) return;
+    this.tone(280, 160, 0.09, 'triangle', 0.06);
+  }
+
+  public playHurt(): void {
+    if (this.tryClose('hurt', 0.45)) return;
+    this.tone(180, 90, 0.12, 'sawtooth', 0.08);
+  }
+
+  public playZoneWarn(): void {
+    if (this.tryClose('zoneWarn', 0.55)) return;
+    this.tone(140, 90, 0.35, 'sawtooth', 0.1);
+  }
+
+  public playDryFire(): void {
+    if (this.tryClose('dryFire', 0.38)) return;
+    this.tone(520, 180, 0.05, 'square', 0.04);
+  }
+
+  public playDowned(): void {
+    if (this.tryClose('downed', 0.55)) return;
+    this.tone(220, 110, 0.28, 'sawtooth', 0.1);
+  }
+
+  public playMatchStart(): void {
+    if (this.tryClose('matchStart', 0.52)) return;
+    this.tone(480, 720, 0.18, 'triangle', 0.1);
   }
 
   private synthGunshot(sound: WeaponDef['sound'], distMeters: number, suppressed = false): void {

@@ -558,6 +558,7 @@ export class TacticalGameEngine {
       this.camZoom = portraitPad;
     }
     this.showToast(`NASAZEN: ${CLASSES[this.selectedClass].name.toUpperCase()}`);
+    this.audio.playMatchStart();
     this.emitHud();
     this.updateVisualShadersAndCamera(0.016);
     this.renderer.render(this.scene, this.camera);
@@ -1584,6 +1585,7 @@ export class TacticalGameEngine {
     const slot = s.slots[s.activeSlot];
     const w = WEAPONS[slot.weaponKey];
     if (slot.ammo <= 0) {
+      if (s.isPlayer && slot.reserve <= 0) this.audio.playDryFire();
       this.startReload(s);
       return;
     }
@@ -1774,7 +1776,7 @@ export class TacticalGameEngine {
     });
 
     if (s.isPlayer) {
-      this.audio.playSwitch();
+      this.audio.playGrenadeThrow();
       this.showToast('GRANÁT LETÍ!');
       this.emitHud();
     }
@@ -2048,6 +2050,7 @@ export class TacticalGameEngine {
       });
       this.damageFlash = Math.min(0.8, this.damageFlash + 0.45);
       this.trauma = Math.min(1, this.trauma + 0.25);
+      this.audio.playHurt();
       triggerHaptic(18);
     }
 
@@ -2093,6 +2096,7 @@ export class TacticalGameEngine {
         target.reviveProgress = 0;
         target.reloading = false;
         this.syncSoldierWeaponMesh(target);
+        if (target.isPlayer) this.audio.playDowned();
         if (target.teamId === 0) {
           this.showToast(target.isPlayer ? 'JSI ZRANĚN! ČEKEJ NA OŽIVENÍ' : `${target.name} POTŘEBUJE OŽIVENÍ!`);
         }
@@ -2529,6 +2533,7 @@ export class TacticalGameEngine {
       if (this.zone.timer <= 0) {
         this.zone.shrinking = true;
         this.zone.timer = 26;
+        this.audio.playZoneWarn();
         this.showToast('ELEKTRICKÁ BOUŘE SE UZAVÍRÁ!');
       }
     } else {
@@ -2824,7 +2829,7 @@ export class TacticalGameEngine {
               if (taken) {
                 l.collected = true;
                 this.worldGroup.remove(l.bundle.group);
-                if (s.isPlayer) this.audio.playPickup(false);
+                if (s.isPlayer) this.audio.playPickup(false, l.type === 'armor');
               }
             }
           }
