@@ -35,7 +35,23 @@ const SAMPLE_URLS: Record<string, string> = {
   dryFire: '/sfx/dry-fire.mp3',
   downed: '/sfx/downed.mp3',
   matchStart: '/sfx/match-start.mp3',
+  lobbyMusic: '/music/lobby.mp3',
+  lobbyHum: '/sfx/lobby-hum.mp3',
 };
+
+const QUIP_URLS = {
+  lobby: ['/voice/lobby-1.mp3', '/voice/lobby-2.mp3', '/voice/lobby-3.mp3'],
+  start: ['/voice/start-1.mp3', '/voice/start-2.mp3'],
+  kill: ['/voice/kill-1.mp3', '/voice/kill-2.mp3', '/voice/kill-3.mp3'],
+  downed: ['/voice/downed-1.mp3'],
+  death: ['/voice/death-1.mp3'],
+  win: ['/voice/win-1.mp3'],
+  lose: ['/voice/lose-1.mp3'],
+  zone: ['/voice/zone-1.mp3'],
+  pickup: ['/voice/pickup-1.mp3'],
+} as const;
+
+export type QuipKind = keyof typeof QUIP_URLS;
 
 export class TacticalAudio {
   private ctx: AudioContext | null = null;
@@ -50,6 +66,16 @@ export class TacticalAudio {
   private muted = false;
   private ambiencePaused = false;
   private inStorm = false;
+  private lobbyActive = false;
+  private lobbyMusicGain: GainNode | null = null;
+  private lobbyHumGain: GainNode | null = null;
+  private lobbyMusicSrc: AudioBufferSourceNode | null = null;
+  private lobbyHumSrc: AudioBufferSourceNode | null = null;
+  private lastQuipAt = 0;
+  private quipCooldown = 1.6;
+  /** Allow at most two lightly overlapping quips — never a pile-up. */
+  private activeQuips: { src: AudioBufferSourceNode; gain: GainNode; endsAt: number; priority: number }[] =
+    [];
 
   public init(): void {
     const ua = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation;
@@ -76,7 +102,9 @@ export class TacticalAudio {
         data[i] = Math.random() * 2 - 1;
       }
       this.startNoiseRain();
-      void this.loadSamples();
+      void this.loadSamples().then(() => {
+        if (this.lobbyActive) this.startLobbyBeds();
+      });
     } catch {
       // Audio unavailable in headless or restricted context
     }
@@ -87,7 +115,12 @@ export class TacticalAudio {
     const ctx = this.ctx;
     this.loading = (async () => {
       await Promise.all(
-        Object.entries(SAMPLE_URLS).map(async ([key, url]) => {
+        [
+          ...Object.entries(SAMPLE_URLS),
+          ...Object.entries(QUIP_URLS).flatMap(([kind, urls]) =>
+            urls.map((url, i) => [`quip:${kind}:${i}`, url] as const),
+          ),
+        ].map(async ([key, url]) => {
           try {
             const res = await fetch(url);
             if (!res.ok) return;
@@ -100,6 +133,7 @@ export class TacticalAudio {
         }),
       );
       this.startSampleAmbience();
+      if (this.lobbyActive) this.startLobbyBeds();
     })();
     return this.loading;
   }
@@ -170,7 +204,7 @@ export class TacticalAudio {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
     const silent = this.muted || this.ambiencePaused;
-    const rainVol = silent ? 0 : this.sampleRain ? 0.17 : 0.025;
+    const rainVol = silent || this.lobbyActive ? 0 : this.sampleRain ? 0.17 : 0.025;
     const windVol = silent || !this.inStorm ? 0 : 0.14;
     this.rainGain?.gain.setTargetAtTime(rainVol, now, timeConst);
     this.windGain?.gain.setTargetAtTime(windVol, now, timeConst);
@@ -179,6 +213,7 @@ export class TacticalAudio {
   public setMuted(mute: boolean): void {
     this.muted = mute;
     this.applyAmbience();
+    this.applyLobby();
   }
 
   public isMuted(): boolean {
@@ -382,6 +417,189 @@ export class TacticalAudio {
   public playMatchStart(): void {
     if (this.tryClose('matchStart', 0.52)) return;
     this.tone(480, 720, 0.18, 'triangle', 0.1);
+  }
+
+  public setLobby(active: boolean): void {
+    this.lobbyActive = active;
+    if (active) {
+      this.pauseAmbience(true);
+      this.startLobbyBeds();
+    } else {
+      this.applyLobby(0.12);
+      this.stopLobbyBedsSoon();
+    }
+  }
+
+  private quipPriorityOf(kind: QuipKind): number {
+    switch (kind) {
+      case 'win':
+      case 'lose':
+      case 'death':
+        return 100;
+      case 'start':
+      case 'downed':
+        return 80;
+      case 'zone':
+        return 55;
+      case 'kill':
+        return 40;
+      case 'lobby':
+        return 25;
+      case 'pickup':
+        return 15;
+      default:
+        return 10;
+    }
+  }
+
+  private pruneQuips(wallNow: number): void {
+    this.activeQuips = this.activeQuips.filter((q) => wallNow < q.endsAt - 0.02);
+  }
+
+  private fadeStopQuip(
+    q: { src: AudioBufferSourceNode; gain: GainNode },
+    fadeSec = 0.08,
+  ): void {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    try {
+      q.gain.gain.cancelScheduledValues(now);
+      q.gain.gain.setValueAtTime(Math.max(0.0001, q.gain.gain.value), now);
+      q.gain.gain.exponentialRampToValueAtTime(0.0001, now + fadeSec);
+    } catch {
+      // ignore
+    }
+    window.setTimeout(() => {
+      try {
+        q.src.stop();
+      } catch {
+        // already stopped
+      }
+    }, fadeSec * 1000 + 20);
+  }
+
+  public playQuip(kind: QuipKind, force = false): void {
+    if (!this.ctx || this.muted) return;
+    const wallNow = performance.now() / 1000;
+    this.pruneQuips(wallNow);
+    const priority = this.quipPriorityOf(kind);
+    const playing = this.activeQuips;
+
+    if (!force && wallNow - this.lastQuipAt < this.quipCooldown) return;
+
+    // Soft overlap OK (max 2). A 3rd line must wait unless forced high-prio.
+    if (playing.length >= 2) {
+      const weakest = playing.reduce((a, b) => (a.priority <= b.priority ? a : b));
+      if (!force && priority < weakest.priority + 10) return;
+      this.fadeStopQuip(weakest, 0.1);
+      this.activeQuips = playing.filter((q) => q !== weakest);
+    } else if (playing.length === 1) {
+      // Duck the older line so the new one stays readable.
+      const older = playing[0];
+      if (this.ctx) {
+        const t = this.ctx.currentTime;
+        try {
+          older.gain.gain.cancelScheduledValues(t);
+          older.gain.gain.setTargetAtTime(
+            Math.min(older.gain.gain.value, 0.28),
+            t,
+            0.05,
+          );
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    const urls = QUIP_URLS[kind];
+    const candidates: AudioBuffer[] = [];
+    for (let i = 0; i < urls.length; i++) {
+      const buf = this.samples.get(`quip:${kind}:${i}`);
+      if (buf) candidates.push(buf);
+    }
+    if (!candidates.length) return;
+    const buf = candidates[Math.floor(Math.random() * candidates.length)];
+    const rate = 0.98 + Math.random() * 0.04;
+    const dur = buf.duration / Math.max(0.5, rate);
+
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.setValueAtTime(rate, now);
+    const gain = this.ctx.createGain();
+    const vol = kind === 'lobby' ? 0.58 : kind === 'pickup' ? 0.55 : 0.68;
+    gain.gain.setValueAtTime(vol, now);
+    src.connect(gain);
+    gain.connect(this.ctx.destination);
+    src.start(now);
+    src.stop(now + dur + 0.04);
+
+    const entry = { src, gain, endsAt: wallNow + dur, priority };
+    this.activeQuips.push(entry);
+    src.onended = () => {
+      this.activeQuips = this.activeQuips.filter((q) => q !== entry);
+    };
+
+    this.lastQuipAt = wallNow;
+  }
+
+  private startLobbyBeds(): void {
+    if (!this.ctx || this.muted) return;
+    const music = this.samples.get('lobbyMusic');
+    if (music && !this.lobbyMusicSrc) {
+      this.lobbyMusicGain = this.ctx.createGain();
+      this.lobbyMusicGain.gain.value = 0;
+      this.lobbyMusicGain.connect(this.ctx.destination);
+      const src = this.ctx.createBufferSource();
+      src.buffer = music;
+      src.loop = true;
+      src.connect(this.lobbyMusicGain);
+      src.start();
+      this.lobbyMusicSrc = src;
+    }
+    const hum = this.samples.get('lobbyHum');
+    if (hum && !this.lobbyHumSrc) {
+      this.lobbyHumGain = this.ctx.createGain();
+      this.lobbyHumGain.gain.value = 0;
+      this.lobbyHumGain.connect(this.ctx.destination);
+      const src = this.ctx.createBufferSource();
+      src.buffer = hum;
+      src.loop = true;
+      src.connect(this.lobbyHumGain);
+      src.start();
+      this.lobbyHumSrc = src;
+    }
+    this.applyLobby(0.35);
+  }
+
+  private stopLobbyBedsSoon(): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    window.setTimeout(() => {
+      if (this.lobbyActive) return;
+      this.teardownLobbySrc();
+    }, 500);
+  }
+
+  private teardownLobbySrc(): void {
+    for (const src of [this.lobbyMusicSrc, this.lobbyHumSrc]) {
+      if (!src) continue;
+      try {
+        src.stop();
+      } catch {
+        // already stopped
+      }
+    }
+    this.lobbyMusicSrc = null;
+    this.lobbyHumSrc = null;
+  }
+
+  private applyLobby(timeConst = 0.18): void {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const on = this.lobbyActive && !this.muted;
+    this.lobbyMusicGain?.gain.setTargetAtTime(on ? 0.22 : 0, now, timeConst);
+    this.lobbyHumGain?.gain.setTargetAtTime(on ? 0.1 : 0, now, timeConst);
   }
 
   private synthGunshot(sound: WeaponDef['sound'], distMeters: number, suppressed = false): void {

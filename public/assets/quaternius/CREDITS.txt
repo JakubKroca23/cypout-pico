@@ -1,0 +1,11 @@
+Quaternius assets (CC0 1.0)
+
+Source: https://quaternius.com
+Packs:
+- Ultimate Animated Character Pack (Nov 2019)
+- Ultimate Guns Pack (July 2019)
+- Survival Pack (Sept 2020)
+
+Downloaded via OpenGameArt mirrors; converted FBX → GLB with Blender 5.2.
+License: Creative Commons CC0 1.0 Universal (public domain dedication).
+Attribution not required; credited here for provenance.

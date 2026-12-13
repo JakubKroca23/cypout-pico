@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { TacticalGameEngine } from './game/engine';
 import { loadRecords } from './game/records';
+import { loadQuaterniusAssets } from './game/quaterniusAssets';
 import type { ClassKey, HudSnapshot, SavedRecords, ScopeLevel } from './game/types';
 import { TitleScreen } from './components/TitleScreen';
 import { GameHUD } from './components/GameHUD';
@@ -79,25 +80,34 @@ export default function App() {
     };
   }, []);
 
-  // Initialize Three.js WebGL engine exactly once in an isolated mount ref
+  // Load Quaternius GLB packs, then boot the WebGL engine once
   useEffect(() => {
     const mountEl = mountRef.current;
     if (!mountEl) return;
+    let cancelled = false;
 
-    const engine = new TacticalGameEngine({
-      mountEl,
-      onHudUpdate: (snap) => setHud(snap),
-      onRecordsChange: () => setRecords(loadRecords()),
-    });
-    engineRef.current = engine;
+    void (async () => {
+      const ok = await loadQuaterniusAssets();
+      if (cancelled || !mountRef.current) return;
+      if (ok) console.info('[echo-zone] Quaternius GLB packs loaded');
+      else console.warn('[echo-zone] Quaternius unavailable — procedural models');
 
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('autostart') === '1') {
-      engine.startMatch('assault');
-    }
+      const engine = new TacticalGameEngine({
+        mountEl: mountRef.current,
+        onHudUpdate: (snap) => setHud(snap),
+        onRecordsChange: () => setRecords(loadRecords()),
+      });
+      engineRef.current = engine;
+
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('autostart') === '1') {
+        engine.startMatch('assault');
+      }
+    })();
 
     return () => {
-      engine.dispose();
+      cancelled = true;
+      engineRef.current?.dispose();
       engineRef.current = null;
     };
   }, []);
@@ -148,7 +158,7 @@ export default function App() {
 
   const bootLoading = !hud;
   const showLoading = bootLoading || matchLoading;
-  const loadingDetail = bootLoading ? 'INICIALIZACE SYSTÉMŮ' : 'NASAZENÍ DO BOJE';
+  const loadingDetail = bootLoading ? 'ZAŽÍHÁM TO DO PIČI' : 'FÁRÁME DO BOJE';
 
   return (
     <main className="relative w-full h-full overflow-hidden bg-[#070b10]">
@@ -158,10 +168,10 @@ export default function App() {
       {hud && hud.phase === 'title' && !matchLoading && (
         <TitleScreen
           selectedClass={selectedClass}
-          records={records}
           isTouchDevice={hud.isTouchDevice}
           onSelectClass={handleSelectClass}
           onStart={handleStart}
+          onOrbitOperator={(delta) => engineRef.current?.orbitTitleOperator(delta)}
         />
       )}
 

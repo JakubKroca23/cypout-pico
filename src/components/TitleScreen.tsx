@@ -1,156 +1,207 @@
-import React, { useEffect } from 'react';
-import { CLASSES, type ClassKey, type SavedRecords } from '../game/types';
-import { ClassIcon, EchoZoneLogo } from './Icons';
+import React, { useCallback, useEffect, useRef } from 'react';
+import { CLASSES, type ClassKey } from '../game/types';
+import { EchoZoneLogo } from './Icons';
 
 interface TitleScreenProps {
   selectedClass: ClassKey;
-  records: SavedRecords;
   isTouchDevice: boolean;
   onSelectClass: (cls: ClassKey) => void;
   onStart: () => void;
+  onOrbitOperator: (deltaYaw: number) => void;
 }
 
 const CLASS_ORDER: ClassKey[] = ['assault', 'medic', 'tank', 'sniper'];
 
+const Chevron: React.FC<{ dir: 'left' | 'right' }> = ({ dir }) => (
+  <svg viewBox="0 0 24 24" className="w-10 h-10 sm:w-12 sm:h-12" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true">
+    {dir === 'left' ? (
+      <path d="M15 5L8 12l7 7" strokeLinecap="round" strokeLinejoin="round" />
+    ) : (
+      <path d="M9 5l7 7-7 7" strokeLinecap="round" strokeLinejoin="round" />
+    )}
+  </svg>
+);
+
 export const TitleScreen: React.FC<TitleScreenProps> = ({
   selectedClass,
-  records,
   isTouchDevice,
   onSelectClass,
   onStart,
+  onOrbitOperator,
 }) => {
+  const dragRef = useRef<{ pointerId: number; lastX: number } | null>(null);
+
+  const cycleClass = useCallback(
+    (dir: -1 | 1) => {
+      const idx = CLASS_ORDER.indexOf(selectedClass);
+      const next = CLASS_ORDER[(idx + dir + CLASS_ORDER.length) % CLASS_ORDER.length];
+      onSelectClass(next);
+    },
+    [onSelectClass, selectedClass],
+  );
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Enter' || e.code === 'Space') {
         e.preventDefault();
         onStart();
+        return;
+      }
+      if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
+        e.preventDefault();
+        cycleClass(-1);
+        return;
+      }
+      if (e.code === 'ArrowRight' || e.code === 'KeyD') {
+        e.preventDefault();
+        cycleClass(1);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onStart]);
+  }, [cycleClass, onStart]);
+
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    dragRef.current = { pointerId: e.pointerId, lastX: e.clientX };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const dx = e.clientX - drag.lastX;
+    drag.lastX = e.clientX;
+    if (dx !== 0) onOrbitOperator(dx * 0.012);
+  };
+
+  const endDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (dragRef.current?.pointerId === e.pointerId) dragRef.current = null;
+  };
 
   const activeDef = CLASSES[selectedClass];
+  const activeIndex = CLASS_ORDER.indexOf(selectedClass);
 
   return (
-    <div className="fixed inset-0 z-20 flex flex-col justify-end sm:justify-between px-4 py-5 sm:px-10 sm:py-8 pointer-events-auto">
-      {/* Responsive dark scrim: bottom-weighted on portrait mobile so live 3D arena shows at top; left-weighted on desktop */}
+    <div
+      className="fixed inset-0 z-20 pointer-events-none"
+      style={{
+        paddingTop: 'max(10px, env(safe-area-inset-top, 0px))',
+        paddingRight: 'max(12px, env(safe-area-inset-right, 0px))',
+        paddingBottom: 'max(12px, env(safe-area-inset-bottom, 0px))',
+        paddingLeft: 'max(18px, calc(env(safe-area-inset-left, 0px) + 10px))',
+      }}
+    >
       <div
-        className="fixed inset-0 -z-10 sm:hidden"
+        className="absolute inset-0 sm:hidden"
         style={{
           background:
-            'linear-gradient(180deg, rgba(6,10,16,0.12) 0%, rgba(6,10,16,0.42) 28%, rgba(6,10,16,0.88) 54%, rgba(6,10,16,0.96) 100%)',
+            'linear-gradient(180deg, rgba(6,10,16,0.55) 0%, rgba(6,10,16,0.18) 38%, rgba(6,10,16,0.28) 72%, rgba(6,10,16,0.82) 100%)',
         }}
       />
       <div
-        className="fixed inset-0 -z-10 hidden sm:block"
+        className="absolute inset-0 hidden sm:block"
         style={{
           background:
-            'linear-gradient(100deg, rgba(6,10,16,0.92) 0%, rgba(7,12,20,0.72) 46%, rgba(7,12,20,0.16) 100%)',
+            'linear-gradient(100deg, rgba(6,10,16,0.92) 0%, rgba(7,12,20,0.58) 34%, rgba(7,12,20,0.08) 58%, transparent 100%)',
         }}
       />
 
-      {/* Brand + tactical loadout column */}
-      <div className="sm:my-auto w-full max-w-[460px] flex flex-col gap-4 sm:gap-6">
-        <EchoZoneLogo className="w-[248px] sm:w-[360px] h-auto" />
+      <div className="relative h-full flex flex-col justify-between">
+        <div className="w-full max-w-[520px] pointer-events-auto">
+          <EchoZoneLogo className="w-[300px] sm:w-[440px] h-auto shrink-0" />
+        </div>
 
-        {/* Tactical class selector */}
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center justify-between text-[11px] font-mono-num tracking-[0.18em] text-slate-400 uppercase">
-            <span>VÝBĚR OPERÁTORA</span>
-            <span className="text-sky-300">{activeDef.wpnLabel}</span>
+        <div className="absolute top-[38%] sm:top-[42%] left-4 sm:left-8 max-w-[380px] sm:max-w-[420px] pointer-events-auto">
+          <div className="text-[11px] sm:text-xs font-mono-num tracking-[0.18em] text-slate-400 uppercase">Vyber si cypa</div>
+          <div className="mt-1.5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <span className="font-display font-bold text-3xl sm:text-4xl tracking-wide" style={{ color: activeDef.accentColor }}>
+              {activeDef.name}
+            </span>
+            <span className="font-mono-num text-sm sm:text-base text-slate-400">
+              {activeDef.hp}/{activeDef.armor} · {activeDef.wpnLabel}
+            </span>
           </div>
-
-          <div className="grid grid-cols-2 gap-2 sm:gap-2.5">
-            {CLASS_ORDER.map((key) => {
-              const def = CLASSES[key];
-              const isSelected = key === selectedClass;
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => onSelectClass(key)}
-                  aria-pressed={isSelected}
-                  className="group text-left px-2.5 py-2 sm:px-3.5 sm:py-3 rounded-md border transition-all cursor-pointer"
-                  style={{
-                    background: isSelected ? 'rgba(18, 34, 52, 0.94)' : 'rgba(10, 16, 24, 0.84)',
-                    borderColor: isSelected ? def.accentColor : 'rgba(148, 186, 224, 0.22)',
-                    boxShadow: isSelected
-                      ? `0 0 18px ${def.accentColor}33, inset 0 1px 0 rgba(255,255,255,0.12)`
-                      : '0 4px 12px rgba(0,0,0,0.45)',
-                  }}
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span
-                      className="shrink-0 flex items-center justify-center w-6 h-6 sm:w-7 sm:h-7 rounded"
-                      style={{
-                        background: `${def.accentColor}20`,
-                        color: def.accentColor,
-                      }}
-                    >
-                      <ClassIcon classKey={key} className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                    </span>
-                    <span className="font-display font-bold text-[13px] sm:text-[15px] tracking-wide text-slate-100 leading-tight">
-                      {def.name}
-                    </span>
-                  </div>
-                  <div className="mt-1.5 flex items-center justify-between gap-1 text-[10px] sm:text-[11px] text-slate-300/90">
-                    <span className="truncate">{def.abilityName}</span>
-                    <span className="font-mono-num text-[10px] text-slate-400 shrink-0">
-                      {def.hp}/{def.armor}
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-
-          <p className="text-xs sm:text-[13px] leading-relaxed text-slate-300/90 min-h-[2.4em]">
-            <span className="font-semibold text-slate-100">{activeDef.abilityName}:</span> {activeDef.desc}
+          <p className="mt-2.5 text-sm sm:text-base leading-snug text-slate-200/95">
+            <span className="font-semibold text-slate-50">{activeDef.abilityName}:</span> {activeDef.desc}
           </p>
         </div>
 
-        {/* Primary CTA */}
-        <div className="flex flex-col gap-2.5 sm:gap-3">
-          <button
-            type="button"
-            data-start="true"
-            onClick={onStart}
-            className="w-full sm:w-auto sm:min-w-[260px] self-start px-7 py-3.5 rounded-md font-display font-bold text-base sm:text-lg tracking-[0.14em] uppercase text-slate-950 transition-transform active:scale-[0.98] cursor-pointer"
-            style={{
-              background: 'linear-gradient(135deg, #38bdf8 0%, #0ea5e9 55%, #0284c7 100%)',
-              boxShadow: '0 8px 26px rgba(14, 165, 233, 0.38), inset 0 1px 0 rgba(255,255,255,0.45)',
-            }}
-          >
-            NASADIT DO BOJE
-          </button>
-
-          {/* Compact unboxed records strip */}
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] sm:text-xs font-mono-num text-slate-400">
-            <span>
-              VÝHRY <strong className="text-slate-100">{records.wins}</strong>
-            </span>
-            <span className="text-slate-600">·</span>
-            <span>
-              ZÁPASY <strong className="text-slate-100">{records.games}</strong>
-            </span>
-            <span className="text-slate-600">·</span>
-            <span>
-              ELIMINACE <strong className="text-slate-100">{records.totalKills}</strong>
-            </span>
-            <span className="text-slate-600">·</span>
-            <span>
-              REKORD <strong className="text-amber-300">{records.bestKills}</strong>
-            </span>
-          </div>
+        <div className="text-[11px] sm:text-xs text-slate-400/90 tracking-wide pointer-events-auto max-w-[340px]">
+          {isTouchDevice
+            ? 'Táhni a toč cypem · Šipky mění kamoše'
+            : 'Táhni myší · ← → kamoš · Enter do piči'}
         </div>
       </div>
 
-      {/* Single flat borderless bottom control hint */}
-      <div className="mt-3 sm:mt-0 text-[11px] sm:text-xs text-slate-400/90 tracking-wide">
-        {isTouchDevice
-          ? 'Levý palec pohyb · Pravý palec míření a střelba · Ikony pro schopnosti'
-          : 'WASD pohyb · Myš míření a střelba · G granát · Q lékárna · Mezerník schopnost · 1/2 zbraně · R přebití'}
+      <div className="absolute bottom-[max(18px,env(safe-area-inset-bottom,0px))] left-0 right-0 flex justify-center pointer-events-auto z-10">
+        <button
+          type="button"
+          data-start="true"
+          onClick={onStart}
+          className="w-auto min-w-[220px] px-8 py-3.5 rounded-md font-display font-bold text-sm sm:text-base tracking-[0.14em] uppercase text-slate-950 transition-transform active:scale-[0.98] cursor-pointer"
+          style={{
+            background: 'linear-gradient(135deg, #38bdf8 0%, #0ea5e9 55%, #0284c7 100%)',
+            boxShadow: '0 8px 26px rgba(14, 165, 233, 0.38), inset 0 1px 0 rgba(255,255,255,0.45)',
+          }}
+        >
+          JDEM DO PIČI
+        </button>
+      </div>
+
+      <div
+        className="absolute top-[22%] bottom-[20%] right-[2%] sm:right-[4%] w-[38%] sm:w-[34%] flex items-center justify-between touch-none pointer-events-auto"
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={endDrag}
+        onPointerCancel={endDrag}
+        style={{ cursor: 'grab' }}
+      >
+        <button
+          type="button"
+          aria-label="Předchozí operátor"
+          onClick={() => cycleClass(-1)}
+          onPointerDown={(e) => e.stopPropagation()}
+          className="pointer-events-auto w-14 h-14 sm:w-16 sm:h-16 flex items-center justify-center rounded-full text-slate-100 cursor-pointer"
+          style={{
+            background: 'rgba(8, 14, 22, 0.55)',
+            border: '1px solid rgba(148, 186, 224, 0.32)',
+            boxShadow: '0 6px 18px rgba(0,0,0,0.45)',
+          }}
+        >
+          <Chevron dir="left" />
+        </button>
+        <button
+          type="button"
+          aria-label="Další operátor"
+          onClick={() => cycleClass(1)}
+          onPointerDown={(e) => e.stopPropagation()}
+          className="pointer-events-auto w-14 h-14 sm:w-16 sm:h-16 flex items-center justify-center rounded-full text-slate-100 cursor-pointer"
+          style={{
+            background: 'rgba(8, 14, 22, 0.55)',
+            border: '1px solid rgba(148, 186, 224, 0.32)',
+            boxShadow: '0 6px 18px rgba(0,0,0,0.45)',
+          }}
+        >
+          <Chevron dir="right" />
+        </button>
+      </div>
+
+      <div className="absolute bottom-[14%] sm:bottom-[12%] right-[2%] sm:right-[4%] w-[38%] sm:w-[34%] flex justify-center gap-2 pointer-events-auto">
+        {CLASS_ORDER.map((key, i) => (
+          <button
+            key={key}
+            type="button"
+            aria-label={CLASSES[key].name}
+            aria-pressed={i === activeIndex}
+            onClick={() => onSelectClass(key)}
+            className="w-2 h-2 rounded-full cursor-pointer transition-all"
+            style={{
+              background: i === activeIndex ? CLASSES[key].accentColor : 'rgba(148, 186, 224, 0.4)',
+              transform: i === activeIndex ? 'scale(1.4)' : undefined,
+            }}
+          />
+        ))}
       </div>
     </div>
   );

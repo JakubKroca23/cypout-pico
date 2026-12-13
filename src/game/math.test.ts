@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  applyTouchStickWorldYaw,
+  applyTouchLookDeltaYaw,
   calculateDamageImpact,
   computeConeRaycastPointsXZ,
   evaluateMatchOutcome,
@@ -131,14 +131,19 @@ test('touch camera locks to facing so aim stays screen-up while world yaws', () 
   const facing = -Math.PI * 0.25;
   assert.equal(touchCameraYawFromFacing(facing), facing);
 
-  // Right stick horizontal turns world yaw; deadzone ignores thumb noise
-  assert.equal(applyTouchStickWorldYaw(facing, 0.1, 0.016, 2.05, 0.2), facing);
-  const yawed = applyTouchStickWorldYaw(facing, 1, 0.5, 2.05, 0.2);
-  assert.ok(normalizeAngle(yawed - facing) > 0, 'stick right should increase yaw (match finger)');
-  assert.ok(Math.abs(normalizeAngle(yawed - facing)) > 0.5);
+  // Proportional look: no finger motion → no yaw; larger delta → more yaw
+  assert.equal(applyTouchLookDeltaYaw(facing, 0, 0.0048), facing);
+  assert.equal(applyTouchLookDeltaYaw(facing, 0.05, 0.0048), facing);
+  const slow = applyTouchLookDeltaYaw(facing, 20, 0.0048);
+  const fast = applyTouchLookDeltaYaw(facing, 80, 0.0048);
+  assert.ok(normalizeAngle(slow - facing) > 0, 'swipe right should increase yaw');
+  assert.ok(
+    Math.abs(normalizeAngle(fast - facing)) > Math.abs(normalizeAngle(slow - facing)),
+    'faster swipe should turn more',
+  );
 
   // After turn, camera yaw must equal facing (screen-up lock)
-  assert.equal(touchCameraYawFromFacing(yawed), yawed);
+  assert.equal(touchCameraYawFromFacing(slow), slow);
 });
 
 test('arena pivot maps facing onto screen-up and keeps the player at the origin', () => {
@@ -157,7 +162,7 @@ test('arena pivot maps facing onto screen-up and keeps the player at the origin'
     assert.ok(Math.abs(world.z + pivot.z) < 1e-6);
   }
 
-  const turned = applyTouchStickWorldYaw(-0.4, 1, 0.4, 2.05, 0.2);
+  const turned = applyTouchLookDeltaYaw(-0.4, 40, 0.0048);
   const stillUp = yawRotateXZ(Math.cos(turned), Math.sin(turned), arenaYawForFacing(turned));
   assert.ok(Math.abs(stillUp.x) < 1e-6 && Math.abs(stillUp.z + 1) < 1e-6);
 });

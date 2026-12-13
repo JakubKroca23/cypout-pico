@@ -289,9 +289,19 @@ export function arenaPivotForPlayer(
 }
 
 /**
- * Right-stick horizontal deflection → world yaw (rad), mirroring battle-royale
- * look yaw. Vertical stick is ignored; only horizontal turns the world.
+ * Right-look: finger pixel delta → world yaw (rad).
+ * Holding still (delta≈0) does not turn; faster swipe turns proportionally more.
  */
+export function applyTouchLookDeltaYaw(
+  currentAngle: number,
+  deltaPixelsX: number,
+  radPerPixel: number,
+): number {
+  if (Math.abs(deltaPixelsX) < 0.15) return currentAngle;
+  return normalizeAngle(currentAngle + deltaPixelsX * radPerPixel);
+}
+
+/** @deprecated Prefer applyTouchLookDeltaYaw — kept for older call sites/tests. */
 export function applyTouchStickWorldYaw(
   currentAngle: number,
   stickDx: number,
@@ -302,8 +312,6 @@ export function applyTouchStickWorldYaw(
   if (Math.abs(stickDx) <= deadzone) return currentAngle;
   const deflect = (Math.abs(stickDx) - deadzone) / (1 - deadzone);
   const signed = Math.sign(stickDx) * deflect;
-  // Stick right (positive dx) increases yaw so the arena turn matches finger
-  // direction under the fixed screen-up camera (character stays facing up).
   return normalizeAngle(currentAngle + signed * yawSpeedRadPerSec * dt);
 }
 

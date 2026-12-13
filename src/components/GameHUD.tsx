@@ -168,7 +168,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 hud.zoneShrinking || hud.inStorm ? 'text-red-400' : 'text-slate-400'
               }`}
             >
-              {hud.zoneShrinking ? 'BOUŘE:' : 'ZÓNA:'}
+              {hud.zoneShrinking ? 'BOUŘE:' : 'KRUH:'}
             </span>
             <span
               className={`font-mono-num font-bold text-[11px] sm:text-sm ${
@@ -191,7 +191,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   type="button"
                   tabIndex={-1}
                   onClick={blurAfterClick(() => onSelectScope(lvl))}
-                  className="px-2 py-0.5 rounded text-[10px] font-mono-num font-bold cursor-pointer transition-colors"
+                  className="px-2.5 py-1 rounded text-xs font-mono-num font-bold cursor-pointer transition-colors"
                   style={{
                     background: active ? `${def.color}30` : 'transparent',
                     color: active ? def.color : '#94a3b8',
@@ -318,7 +318,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               border: '1px solid rgba(239, 68, 68, 0.45)',
             }}
           >
-            {hud.inStorm ? 'JSI V BOUŘI — PŘESUŇ SE!' : 'BOUŘE SE UZAVÍRÁ'}
+            {hud.inStorm ? 'JSI V BOUŘI TY CYPU — UTEČ DO PIČI!' : 'BOUŘE SE ZAVÍRÁ PIČO'}
           </div>
         )}
       </div>
@@ -389,7 +389,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           style={{ borderColor: 'rgba(239, 68, 68, 0.65)' }}
         >
           <span className="font-display font-bold text-xs tracking-[0.14em] text-red-400 uppercase text-center">
-            {hud.reviveProgress > 0 ? 'ČETA TĚ OŽIVUJE...' : 'JSI SESTŘELEN — PLAZ SE KE SPOJENCI'}
+            {hud.reviveProgress > 0 ? 'KAMOŠI TĚ TÁHNOU Z PIČI...' : 'LEŽÍŠ JAKO CYP — PLAZ SE KE KAMOŠŮM'}
           </span>
           <div className="w-full h-1.5 bg-slate-800 rounded-sm overflow-hidden">
             <div
@@ -408,17 +408,17 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           type="button"
           tabIndex={-1}
           onClick={blurAfterClick(onPickup)}
-          className="pointer-events-auto fixed bottom-24 left-1/2 -translate-x-1/2 px-3.5 py-1.5 rounded flex items-center gap-2 font-display font-bold text-xs tracking-wider uppercase text-amber-200 cursor-pointer active:scale-95 transition-transform"
+          className="pointer-events-auto fixed bottom-28 left-1/2 -translate-x-1/2 px-5 py-2.5 rounded flex items-center gap-2.5 font-display font-bold text-sm tracking-wider uppercase text-amber-200 cursor-pointer active:scale-95 transition-transform"
           style={{
             background: 'rgba(16, 24, 36, 0.94)',
             border: '1.5px solid rgba(245, 158, 11, 0.72)',
             boxShadow: '0 4px 16px rgba(0,0,0,0.65)',
           }}
         >
-          <span className="font-mono-num px-1.5 py-0.5 rounded-sm bg-amber-400/20 text-amber-300 text-[10px]">
+          <span className="font-mono-num px-2 py-0.5 rounded-sm bg-amber-400/20 text-amber-300 text-xs">
             E
           </span>
-          <span>SEBRAT {hud.nearbyPickup.label}</span>
+          <span>ČÓRNI {hud.nearbyPickup.label}</span>
         </button>
       )}
 
@@ -427,20 +427,20 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {/* ================================================================ */}
       {hud.isTouchDevice && !hud.leftStick.active && (
         <div
-          className="fixed left-5 bottom-6 w-20 h-20 rounded-full flex items-center justify-center opacity-35"
+          className="fixed left-5 bottom-6 w-24 h-24 rounded-full flex items-center justify-center opacity-40"
           style={{
             border: '1.5px solid rgba(186, 214, 242, 0.55)',
             background: 'radial-gradient(circle, rgba(15,23,35,0.18), rgba(15,23,35,0.48))',
           }}
         >
-          <div className="w-8 h-8 rounded-full bg-slate-200/35 border border-slate-100/50" />
+          <div className="w-10 h-10 rounded-full bg-slate-200/35 border border-slate-100/50" />
         </div>
       )}
 
       {hud.leftStick.active && (
         <div className="fixed inset-0 pointer-events-none">
           <div
-            className="absolute w-28 h-28 -ml-14 -mt-14 rounded-full"
+            className="absolute w-36 h-36 -ml-[72px] -mt-[72px] rounded-full"
             style={{
               left: hud.leftStick.originX,
               top: hud.leftStick.originY,
@@ -449,7 +449,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             }}
           />
           <div
-            className="absolute w-11 h-11 -ml-[22px] -mt-[22px] rounded-full"
+            className="absolute w-14 h-14 -ml-7 -mt-7 rounded-full"
             style={{
               left: hud.leftStick.knobX,
               top: hud.leftStick.knobY,
@@ -464,7 +464,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {hud.rightStick.active && (
         <div className="fixed inset-0 pointer-events-none">
           <div
-            className="absolute w-28 h-28 -ml-14 -mt-14 rounded-full"
+            className="absolute w-36 h-36 -ml-[72px] -mt-[72px] rounded-full"
             style={{
               left: hud.rightStick.originX,
               top: hud.rightStick.originY,
@@ -473,7 +473,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             }}
           />
           <div
-            className="absolute w-11 h-11 -ml-[22px] -mt-[22px] rounded-full"
+            className="absolute w-14 h-14 -ml-7 -mt-7 rounded-full"
             style={{
               left: hud.rightStick.knobX,
               top: hud.rightStick.knobY,
@@ -490,20 +490,20 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {/* ================================================================ */}
       {/* BOTTOM-CENTER: weapon card (primary + secondary)                 */}
       {/* ================================================================ */}
-      <div className="pointer-events-auto fixed bottom-4 left-1/2 -translate-x-1/2 flex flex-col items-stretch gap-0.5 min-w-[168px] sm:min-w-[210px]">
+      <div className="pointer-events-auto fixed bottom-4 left-1/2 -translate-x-1/2 flex flex-col items-stretch gap-1 min-w-[196px] sm:min-w-[240px]">
         <button
           type="button"
           tabIndex={-1}
           onClick={blurAfterClick(() => onSwitchWeapon())}
           aria-label={`Aktivní zbraň ${activeWeapon.name}, náboje ${activeSlot.ammo} z ${activeSlot.reserve}`}
-          className="relative px-2.5 sm:px-3 py-1.5 rounded-sm tac-hud-surface flex items-center gap-2 sm:gap-3 cursor-pointer overflow-hidden"
+          className="relative px-3 sm:px-3.5 py-2 rounded-sm tac-hud-surface flex items-center gap-2 sm:gap-3 cursor-pointer overflow-hidden"
           style={{ borderColor: `${activeWeapon.tierColor}66` }}
         >
           <div className="flex flex-col items-start min-w-0">
-            <span className="font-display font-bold text-[11px] sm:text-sm tracking-wide text-slate-100 leading-tight truncate">
+            <span className="font-display font-bold text-xs sm:text-base tracking-wide text-slate-100 leading-tight truncate">
               {activeWeapon.name}
             </span>
-            <div className="font-mono-num text-[11px] sm:text-sm font-bold leading-tight">
+            <div className="font-mono-num text-xs sm:text-base font-bold leading-tight">
               <span
                 className={
                   activeSlot.ammo <= Math.max(2, activeWeapon.mag * 0.2) ? 'text-red-400' : 'text-slate-50'
@@ -511,13 +511,13 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               >
                 {activeSlot.ammo}
               </span>
-              <span className="text-slate-400 text-[9px] sm:text-xs">/{activeSlot.reserve}</span>
+              <span className="text-slate-400 text-[10px] sm:text-sm">/{activeSlot.reserve}</span>
             </div>
           </div>
 
           <WeaponSilhouette
             weapon={activeSlot.weaponKey}
-            className="w-11 sm:w-16 h-4 sm:h-5 text-slate-200 ml-auto shrink-0"
+            className="w-14 sm:w-[4.5rem] h-5 sm:h-6 text-slate-200 ml-auto shrink-0"
           />
 
           {hud.reloading && (
@@ -533,12 +533,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           tabIndex={-1}
           onClick={blurAfterClick(() => onSwitchWeapon(secondarySlotIdx))}
           aria-label={`Přepnout na ${secondaryWeapon.name}`}
-          className="px-2.5 py-1 rounded-sm tac-hud-surface flex items-center justify-between gap-2 opacity-85 hover:opacity-100 cursor-pointer"
+          className="px-3 py-1.5 rounded-sm tac-hud-surface flex items-center justify-between gap-2 opacity-85 hover:opacity-100 cursor-pointer"
         >
-          <span className="text-[9px] sm:text-[10px] font-mono-num font-bold text-sky-300 truncate">
+          <span className="text-[11px] sm:text-xs font-mono-num font-bold text-sky-300 truncate">
             {secondaryWeapon.name}
           </span>
-          <span className="text-[9px] sm:text-[10px] font-mono-num font-bold text-slate-300 shrink-0">
+          <span className="text-[11px] sm:text-xs font-mono-num font-bold text-slate-300 shrink-0">
             {secondarySlot.ammo}/{secondarySlot.reserve}
           </span>
         </button>
@@ -576,7 +576,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           className="tac-touch-btn ez-combat-btn relative rounded-full flex items-center justify-center text-amber-300 disabled:opacity-40 cursor-pointer shrink-0"
         >
           <GrenadeIcon className="w-[55%] h-[55%]" />
-          <span className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-slate-950 border border-amber-400/70 text-[8px] font-mono-num font-bold text-amber-200 flex items-center justify-center">
+          <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-slate-950 border border-amber-400/70 text-[10px] font-mono-num font-bold text-amber-200 flex items-center justify-center">
             {hud.grenades}
           </span>
         </button>
@@ -591,7 +591,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           className="tac-touch-btn ez-combat-btn relative rounded-full flex items-center justify-center text-emerald-300 disabled:opacity-40 cursor-pointer shrink-0"
         >
           <MedkitIcon className="w-[55%] h-[55%]" />
-          <span className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-slate-950 border border-emerald-400/70 text-[8px] font-mono-num font-bold text-emerald-200 flex items-center justify-center">
+          <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-slate-950 border border-emerald-400/70 text-[10px] font-mono-num font-bold text-emerald-200 flex items-center justify-center">
             {hud.medkits}
           </span>
         </button>

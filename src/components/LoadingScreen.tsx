@@ -9,7 +9,7 @@ interface LoadingScreenProps {
  * Full-screen tactical loading overlay — storm/radar motif matching the dark UI.
  * Purely visual; parent controls when it mounts/unmounts so it never blocks gameplay.
  */
-export const LoadingScreen: React.FC<LoadingScreenProps> = ({ detail = 'PŘÍPRAVA ARÉNY' }) => {
+export const LoadingScreen: React.FC<LoadingScreenProps> = ({ detail = 'ŠICHTOVÁNÍ ARÉNY' }) => {
   return (
     <div
       className="fixed inset-0 z-50 flex flex-col items-center justify-center pointer-events-auto"
@@ -46,7 +46,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({ detail = 'PŘÍPRA
 
         <div className="flex flex-col items-center gap-1.5 text-center">
           <p className="font-display font-bold text-lg sm:text-xl tracking-[0.28em] text-slate-100 uppercase">
-            NAČÍTÁNÍ
+            ČEKEJ PIČO
           </p>
           <p className="font-mono-num text-[11px] sm:text-xs tracking-[0.22em] text-sky-300/80 uppercase">
             {detail}

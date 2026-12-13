@@ -73,23 +73,7 @@ export function applyWetAsphaltShader(material: THREE.MeshStandardMaterial): Wet
         uniform float uUavActive;
         varying vec3 vWorldPos;
 
-        float hash21(vec2 p) {
-          p = fract(p * vec2(123.34, 456.21));
-          p += dot(p, p + 45.32);
-          return fract(p.x * p.y);
-        }
-
-        float rainRippleLayer(vec2 uv, float t) {
-          vec2 cell = floor(uv);
-          vec2 f = fract(uv) - 0.5;
-          float h = hash21(cell);
-          float phase = fract(t * 0.68 + h);
-          vec2 offset = vec2(hash21(cell + 17.3) - 0.5, hash21(cell + 91.7) - 0.5) * 0.45;
-          float d = length(f - offset);
-          float radius = phase * 0.36;
-          float ring = smoothstep(0.018, 0.0, abs(d - radius)) * pow(1.0 - phase, 1.5);
-          return ring;
-        }`,
+        `,
       )
       .replace(
         '#include <emissivemap_fragment>',
@@ -110,12 +94,7 @@ export function applyWetAsphaltShader(material: THREE.MeshStandardMaterial): Wet
         // Darken unlit asphalt outside flashlight & personal radius
         diffuseColor.rgb *= lightMask;
 
-        // Puddle wet factor derived from low roughnessFactor
-        float wetness = smoothstep(0.48, 0.14, roughnessFactor);
-        float r1 = rainRippleLayer(vWorldPos.xz * 0.58, uTime);
-        float r2 = rainRippleLayer(vWorldPos.xz * 0.92 + vec2(4.7, 9.2), uTime * 1.15 + 0.35);
-        float ripple = (r1 + r2) * wetness;
-        totalEmissiveRadiance += vec3(0.45, 0.68, 0.88) * ripple * (0.08 + 0.24 * lightMask);
+        float wetness = smoothstep(0.48, 0.14, roughnessFactor) * 0.35;
 
         // Warm flashlight sheen & cool personal radius reflection on wet puddles
         totalEmissiveRadiance += vec3(0.04, 0.07, 0.11) * wetness * 0.55 * lightMask;
@@ -132,7 +111,7 @@ export function applyWetAsphaltShader(material: THREE.MeshStandardMaterial): Wet
         totalEmissiveRadiance += stormCol * (stormEdgeGlow * (0.52 + wetness * 0.85) + outsideGlow) * pulse;`,
       );
   };
-  material.customProgramCacheKey = () => 'wet_asphalt_pbr_fow_v2';
+  material.customProgramCacheKey = () => 'wet_asphalt_pbr_fow_v3_norain';
   return uniforms;
 }
 

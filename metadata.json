@@ -1,6 +1,6 @@
 {
-  "name": "Echo Zone: Storm Ops",
-  "description": "Izometrická 3D taktická Battle Royale střílečka s fotorealistickými shadery, zničitelným terénem, časticovými efekty a intuitivním dotykovým ovládáním pro mobil i PC.",
+  "name": "CYPOUT: PIČO",
+  "description": "CYPOUT: PIČO — izometrická 3D taktická střílečka, solo vs boti, zničitelný terén a dotykové ovládání.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

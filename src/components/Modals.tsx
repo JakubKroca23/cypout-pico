@@ -22,10 +22,10 @@ export const PauseModal: React.FC<PauseModalProps> = ({
     <div className="w-full max-w-[340px] rounded-md p-6 tac-hud-surface flex flex-col gap-4">
       <div className="text-center">
         <div className="text-[11px] font-mono-num tracking-[0.22em] text-sky-400 uppercase">
-          TAKTICKÁ PAUZA
+          PAUZA TY VOLE
         </div>
         <h2 id="pause-title" className="mt-1 font-display font-bold text-2xl tracking-wider text-slate-50">
-          POZASTAVENO
+          STOJÍŠ V PIČI
         </h2>
       </div>
 
@@ -38,7 +38,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
             background: 'linear-gradient(135deg, #38bdf8, #0284c7)',
           }}
         >
-          POKRAČOVAT
+          JDEME DÁL
         </button>
 
         <button
@@ -46,7 +46,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
           onClick={onRestart}
           className="w-full py-2.5 rounded-md font-display font-semibold text-sm tracking-[0.12em] uppercase text-slate-100 border border-slate-500/40 bg-slate-800/80 hover:bg-slate-700/80 cursor-pointer"
         >
-          RESTARTOVAT ZÁPAS
+          ZNOVA DO PIČI
         </button>
 
         <button
@@ -54,7 +54,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
           onClick={onReturnTitle}
           className="w-full py-2.5 rounded-md font-display font-semibold text-sm tracking-[0.12em] uppercase text-slate-300 border border-slate-700/70 bg-slate-900/70 hover:text-slate-100 cursor-pointer"
         >
-          HLAVNÍ MENU
+          ZPÁTKY NA CYPY
         </button>
       </div>
     </div>
@@ -99,24 +99,24 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
           className="text-xs font-mono-num font-bold tracking-[0.22em] uppercase"
           style={{ color: result.victory ? '#34d399' : '#f87171' }}
         >
-          UMÍSTĚNÍ #{result.place} / 6 TÝMŮ
+          MÍSTO #{result.place} / 6 PART
         </div>
         <h2
           id="gameover-title"
           className="mt-1 font-display font-bold text-3xl tracking-wider uppercase text-slate-50"
         >
-          {result.victory ? 'VÍTĚZSTVÍ ČETY' : 'ČETA ELIMINOVÁNA'}
+          {result.victory ? 'VYHRÁLI JSTE PIČO' : 'VYMŘELI JSTE JAKO CYPY'}
         </h2>
       </div>
 
       {/* Match stats grid */}
       <div className="grid grid-cols-3 gap-2.5">
         <div className="px-3 py-2.5 rounded bg-slate-950/75 border border-slate-700/50 text-center">
-          <div className="text-[10px] font-mono-num text-slate-400">ELIMINACE</div>
+          <div className="text-[10px] font-mono-num text-slate-400">ZABITÝCH</div>
           <div className="mt-0.5 font-mono-num font-bold text-xl text-slate-50">{result.kills}</div>
         </div>
         <div className="px-3 py-2.5 rounded bg-slate-950/75 border border-slate-700/50 text-center">
-          <div className="text-[10px] font-mono-num text-slate-400">POŠKOZENÍ</div>
+          <div className="text-[10px] font-mono-num text-slate-400">NALÁMANO</div>
           <div className="mt-0.5 font-mono-num font-bold text-xl text-amber-300">{result.damage}</div>
         </div>
         <div className="px-3 py-2.5 rounded bg-slate-950/75 border border-slate-700/50 text-center">
@@ -129,7 +129,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
 
       <div className="flex items-center justify-between text-xs font-mono-num text-slate-400 px-1">
         <span>OŽIVENÍ: <strong className="text-slate-200">{result.revives}</strong></span>
-        <span>ZNIČENO KRYTŮ: <strong className="text-slate-200">{result.destroyed}</strong></span>
+        <span>ROZBITEJCH KRYTŮ: <strong className="text-slate-200">{result.destroyed}</strong></span>
         <span>REKORD: <strong className="text-amber-300">{records.bestKills}</strong></span>
       </div>
 
@@ -145,7 +145,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
               : 'linear-gradient(135deg, #38bdf8, #0284c7)',
           }}
         >
-          HRÁT ZNOVU
+          JEŠTĚ JEDNOU DO PIČI
         </button>
 
         <button
@@ -153,7 +153,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
           onClick={onReturnTitle}
           className="sm:w-40 py-3 rounded-md font-display font-semibold text-sm tracking-[0.12em] uppercase text-slate-200 border border-slate-600/60 bg-slate-900/80 hover:bg-slate-800 cursor-pointer"
         >
-          VÝBĚR TŘÍDY
+          VYBER CYPY
         </button>
       </div>
     </div>
