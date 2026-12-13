@@ -21,6 +21,7 @@ import {
   type WeaponSlotState,
 } from './types';
 import {
+  applyTouchStickWorldYaw,
   calculateDamageImpact,
   clamp,
   computeConeRaycastPointsXZ,
@@ -33,9 +34,11 @@ import {
   isPointVisibleInDarkness,
   lerp,
   makeRectObstacle,
+  moveInputToWorldXZ,
   normalizeAngle,
   raycastObstaclesXZ,
   resolveCircleRectXZ,
+  touchCameraYawFromFacing,
   updateFollowCameraYaw,
 } from './math';
 import { TacticalAudio, triggerHaptic } from './audio';
@@ -2558,17 +2561,24 @@ export class TacticalGameEngine {
     }
     this.updateStormLightning(dt);
 
-    // 2. Player input (touch: screen-up aim, left stick move, right stick spins world yaw; no aim assist)
+    // 2. Player input — battle-royale touch model:
+    //    facing (world yaw) is authority; camera locks behind facing (screen-up aim + cone);
+    //    right stick yaws the world; left stick moves screen-relative.
     const p = this.player;
     if (p && p.alive) {
       if (this.isTouchDevice) {
-        if (this.rightStick.active && Math.abs(this.rightStick.dx) > TOUCH_RIGHT_STICK_YAW_DEADZONE) {
-          const ax = Math.abs(this.rightStick.dx);
-          const deflect = (ax - TOUCH_RIGHT_STICK_YAW_DEADZONE) / (1 - TOUCH_RIGHT_STICK_YAW_DEADZONE);
-          const signed = Math.sign(this.rightStick.dx) * deflect;
-          this.camYaw = normalizeAngle(this.camYaw - signed * TOUCH_WORLD_YAW_SPEED * dt);
+        // Right stick → world yaw on player facing (BR look), then lock camera to facing.
+        if (this.rightStick.active) {
+          p.angle = applyTouchStickWorldYaw(
+            p.angle,
+            this.rightStick.dx,
+            dt,
+            TOUCH_WORLD_YAW_SPEED,
+            TOUCH_RIGHT_STICK_YAW_DEADZONE,
+          );
+          p.targetAngle = p.angle;
         }
-        // Screen-relative move: map forward aligns with fixed screen-up (camYaw on XZ).
+        this.camYaw = touchCameraYawFromFacing(p.angle);
         _camForward.set(Math.cos(this.camYaw), 0, Math.sin(this.camYaw));
         _camRight.set(-_camForward.z, 0, _camForward.x);
       } else {
@@ -2602,10 +2612,16 @@ export class TacticalGameEngine {
         : p.speed * backPedalMult * (p.classKey === 'medic' && p.abilityTimer > 0 ? 1.15 : 1.0);
 
       if (len > 0.06) {
-        const wx = _camRight.x * screenX + _camForward.x * screenY;
-        const wz = _camRight.z * screenX + _camForward.z * screenY;
-        p.vx = damp(p.vx, wx * spd, 11, dt);
-        p.vz = damp(p.vz, wz * spd, 11, dt);
+        // Touch: BR screen-relative move via facing. Desktop: camera-basis move.
+        const moveFacing = this.isTouchDevice ? p.angle : Math.atan2(_camForward.z, _camForward.x);
+        const worldMove = this.isTouchDevice
+          ? moveInputToWorldXZ(screenX, screenY, moveFacing)
+          : {
+              x: _camRight.x * screenX + _camForward.x * screenY,
+              z: _camRight.z * screenX + _camForward.z * screenY,
+            };
+        p.vx = damp(p.vx, worldMove.x * spd, 11, dt);
+        p.vz = damp(p.vz, worldMove.z * spd, 11, dt);
       } else {
         p.vx = damp(p.vx, 0, 11, dt);
         p.vz = damp(p.vz, 0, 11, dt);
@@ -2615,9 +2631,9 @@ export class TacticalGameEngine {
         const wDef = WEAPONS[p.slots[p.activeSlot].weaponKey];
 
         if (this.isTouchDevice) {
-          // Fixed screen-up fire direction; world spins under the player via camYaw (right stick).
-          p.targetAngle = this.camYaw;
-          p.angle = this.camYaw;
+          // Hard lock: character + flashlight/aim cone always face screen-up.
+          p.targetAngle = p.angle;
+          this.camYaw = touchCameraYawFromFacing(p.angle);
         } else if (this.mouse.active) {
           const rect = this.renderer.domElement.getBoundingClientRect();
           _ndc.x = ((this.mouse.x - rect.left) / Math.max(1, rect.width)) * 2 - 1;
@@ -3458,18 +3474,22 @@ export class TacticalGameEngine {
       const scopeMult = SCOPES[p.activeScope].zoomMult;
       this.camZoom = damp(this.camZoom, scopeMult * portraitPad, 5.5, dt);
 
-      if (!this.isTouchDevice) {
+      if (this.isTouchDevice) {
+        // Battle-royale: view rotation hard-locked to facing every frame (no twin-stick drift).
+        this.camYaw = touchCameraYawFromFacing(p.angle);
+      } else {
         // Desktop: soft follow with deadzone so mouse aim can peek around corners
         this.camYaw = updateFollowCameraYaw(this.camYaw, p.angle, 0.30, 2.3, 1.55, dt);
       }
-      // Touch: camYaw is driven by the right stick in updatePlaying (map rotates; aim stays screen-up).
 
-      // Lead focus forward down your flashlight beam so looking around opens up deep corridors
-      const lead = p.alive && !p.downed ? 4.4 * scopeMult : 0;
+      // Lead focus forward down your flashlight beam. Touch uses a shorter lead + snappier
+      // follow so the map clearly pivots under the player (BR-style) instead of lagging.
+      const lead = p.alive && !p.downed ? (this.isTouchDevice ? 2.2 : 4.4) * scopeMult : 0;
       const targetX = p.x + Math.cos(this.camYaw) * lead;
       const targetZ = p.z + Math.sin(this.camYaw) * lead;
-      this.camFocusX = damp(this.camFocusX, targetX, 6.5, dt);
-      this.camFocusZ = damp(this.camFocusZ, targetZ, 6.5, dt);
+      const focusLambda = this.isTouchDevice ? 14 : 6.5;
+      this.camFocusX = damp(this.camFocusX, targetX, focusLambda, dt);
+      this.camFocusZ = damp(this.camFocusZ, targetZ, focusLambda, dt);
 
       const shakeAmt = this.trauma * this.trauma * 0.75;
       const sx = (Math.random() - 0.5) * shakeAmt;
