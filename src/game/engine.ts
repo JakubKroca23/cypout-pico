@@ -22,6 +22,7 @@ import {
 } from './types';
 import {
   applyTouchStickWorldYaw,
+  arenaPivotForPlayer,
   calculateDamageImpact,
   clamp,
   computeConeRaycastPointsXZ,
@@ -40,6 +41,7 @@ import {
   resolveCircleRectXZ,
   touchCameraYawFromFacing,
   updateFollowCameraYaw,
+  yawRotateXZ,
 } from './math';
 import { TacticalAudio, triggerHaptic } from './audio';
 import { createProceduralTextures, type ProceduralTextureSet } from './textures';
@@ -77,6 +79,8 @@ const _groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const _planeHit = new THREE.Vector3();
 const _camForward = new THREE.Vector3();
 const _camRight = new THREE.Vector3();
+const _invParentQuat = new THREE.Quaternion();
+const _vFacing = new THREE.Vector3();
 
 interface SoldierEntity {
   id: number;
@@ -401,11 +405,15 @@ export class TacticalGameEngine {
     dps: 4.5,
   };
 
-  // Smooth camera state (yaw rotates with player facing so looking around reveals new sightlines!)
+  // Smooth camera state. On touch, camYaw is facing for the minimap only —
+  // the arena pivot spins the world and the camera stays on screen-up.
   private camFocusX = 0;
   private camFocusZ = 0;
   private camYaw = -Math.PI * 0.25;
   private camZoom = 1.0;
+  /** World visuals parented here so a touch turn rotates the arena, not the character. */
+  private arenaPivot = new THREE.Group();
+  private touchViewLocked = false;
 
   // Unified input state
   private keys = new Set<string>();
@@ -488,6 +496,8 @@ export class TacticalGameEngine {
     }
 
     this.camera = new THREE.PerspectiveCamera(42, w / h, 0.5, 220);
+    this.arenaPivot.name = 'arenaPivot';
+    this.scene.add(this.arenaPivot);
 
     this.textures = createProceduralTextures(this.renderer.capabilities.getMaxAnisotropy());
 
@@ -497,7 +507,7 @@ export class TacticalGameEngine {
     this.setupTacticalVisuals();
     this.setupPooledEffects();
 
-    this.scene.add(this.worldGroup, this.decalGroup, this.fxGroup);
+    this.arenaPivot.add(this.worldGroup, this.decalGroup, this.fxGroup);
 
     // Generate initial live arena for the title screen camera flyover
     this.buildArenaAndSquads('assault');
@@ -719,21 +729,21 @@ export class TacticalGameEngine {
     this.flashlightSpot = new THREE.SpotLight(0xfff1d4, 58, 34, Math.PI * 0.22, 0.52, 1.35);
     this.flashlightSpot.position.set(0, 1.5, 0);
     this.flashlightSpot.castShadow = false;
-    this.scene.add(this.flashlightSpot, this.flashlightSpot.target);
+    this.arenaPivot.add(this.flashlightSpot, this.flashlightSpot.target);
 
     // Personal close-awareness glow illuminating the immediate ~6.8m radius around the operator
     this.playerNearLight = new THREE.PointLight(0xaad4f5, 8.5, 11.5, 1.55);
     this.playerNearLight.position.set(0, 2.3, 0);
-    this.scene.add(this.playerNearLight);
+    this.arenaPivot.add(this.playerNearLight);
 
     // Dynamic unshadowed point lights for muzzle flash & explosions
     this.muzzleLight = new THREE.PointLight(0xffcf70, 0, 14, 1.8);
     this.muzzleLight.position.set(0, 1.4, 0);
-    this.scene.add(this.muzzleLight);
+    this.arenaPivot.add(this.muzzleLight);
 
     this.blastLight = new THREE.PointLight(0xff6b2b, 0, 28, 1.45);
     this.blastLight.position.set(0, 2.2, 0);
-    this.scene.add(this.blastLight);
+    this.arenaPivot.add(this.blastLight);
   }
 
   private setupGroundAndCompound(): void {
@@ -752,10 +762,10 @@ export class TacticalGameEngine {
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(WORLD_SIZE + 80, WORLD_SIZE + 80), groundMat);
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
-    this.scene.add(ground);
+    this.arenaPivot.add(ground);
 
     const compound = createPerimeterCompound(WORLD_SIZE, this.textures);
-    this.scene.add(compound);
+    this.arenaPivot.add(compound);
   }
 
   private setupStormVisuals(): void {
@@ -763,7 +773,7 @@ export class TacticalGameEngine {
     const cylGeo = new THREE.CylinderGeometry(1, 1, 9.5, 72, 1, true);
     cylGeo.translate(0, 4.75, 0);
     this.stormWallMesh = new THREE.Mesh(cylGeo, this.stormWallMat);
-    this.scene.add(this.stormWallMesh);
+    this.arenaPivot.add(this.stormWallMesh);
 
     const nextGeo = new THREE.RingGeometry(0.985, 1.0, 72);
     nextGeo.rotateX(-Math.PI / 2);
@@ -778,7 +788,7 @@ export class TacticalGameEngine {
       }),
     );
     this.nextZoneRing.position.y = 0.04;
-    this.scene.add(this.nextZoneRing);
+    this.arenaPivot.add(this.nextZoneRing);
   }
 
   private setupTacticalVisuals(): void {
@@ -795,7 +805,7 @@ export class TacticalGameEngine {
     this.flashlightMesh = new THREE.Mesh(coneGeo, this.flashlightMat);
     this.flashlightMesh.position.y = 0.055;
     this.flashlightMesh.frustumCulled = false;
-    this.scene.add(this.flashlightMesh);
+    this.arenaPivot.add(this.flashlightMesh);
 
     // Bullet Echo cyan glowing aiming arc
     const arcGeo = new THREE.BufferGeometry();
@@ -811,7 +821,7 @@ export class TacticalGameEngine {
       }),
     );
     this.aimArcLine.frustumCulled = false;
-    this.scene.add(this.aimArcLine);
+    this.arenaPivot.add(this.aimArcLine);
 
     const tickGeo = new THREE.BufferGeometry();
     tickGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(4 * 3), 3));
@@ -826,7 +836,7 @@ export class TacticalGameEngine {
       }),
     );
     this.aimTickLine.frustumCulled = false;
-    this.scene.add(this.aimTickLine);
+    this.arenaPivot.add(this.aimTickLine);
 
     // Raycasted red laser sight
     const laserGeo = new THREE.BufferGeometry();
@@ -842,7 +852,7 @@ export class TacticalGameEngine {
       }),
     );
     this.laserLine.frustumCulled = false;
-    this.scene.add(this.laserLine);
+    this.arenaPivot.add(this.laserLine);
   }
 
   private setupPooledEffects(): void {
@@ -877,7 +887,7 @@ export class TacticalGameEngine {
       this.particleInst.setColorAt(i, _color.set(0xffffff));
     }
     this.particleInst.instanceMatrix.needsUpdate = true;
-    this.scene.add(this.particleInst);
+    this.arenaPivot.add(this.particleInst);
 
     // 2. Pooled 3D physical debris (splinters, concrete chunks, spinning brass shells)
     const dGeo = new THREE.BoxGeometry(1, 1, 1);
@@ -913,7 +923,7 @@ export class TacticalGameEngine {
       this.debrisInst.setColorAt(i, _color.set(0xffffff));
     }
     this.debrisInst.instanceMatrix.needsUpdate = true;
-    this.scene.add(this.debrisInst);
+    this.arenaPivot.add(this.debrisInst);
 
     // 3. Pooled incandescent bullet tracers
     const tGeo = new THREE.BoxGeometry(1.75, 0.075, 0.075);
@@ -953,7 +963,7 @@ export class TacticalGameEngine {
       this.tracerInst.setColorAt(i, _color.set('#ffe599'));
     }
     this.tracerInst.instanceMatrix.needsUpdate = true;
-    this.scene.add(this.tracerInst);
+    this.arenaPivot.add(this.tracerInst);
 
     // 4. Pooled 3D slanted rain streaks
     const rGeo = new THREE.BoxGeometry(0.032, 1.35, 0.032);
@@ -973,7 +983,7 @@ export class TacticalGameEngine {
         speed: 24 + Math.random() * 10,
       });
     }
-    this.scene.add(this.rainInst);
+    this.arenaPivot.add(this.rainInst);
 
     // 5. Pooled shader-driven sonar sound ripples on wet ground
     const ripGeo = new THREE.PlaneGeometry(1, 1);
@@ -983,7 +993,7 @@ export class TacticalGameEngine {
       const mesh = new THREE.Mesh(ripGeo, mat);
       mesh.position.y = 0.045;
       mesh.visible = false;
-      this.scene.add(mesh);
+      this.arenaPivot.add(mesh);
       this.ripples.push({
         active: false,
         x: 0,
@@ -1014,7 +1024,7 @@ export class TacticalGameEngine {
       );
       mesh.position.y = 0.09;
       mesh.visible = false;
-      this.scene.add(mesh);
+      this.arenaPivot.add(mesh);
       this.shockRings.push({ active: false, life: 0, maxLife: 0.4, maxR: 8, mesh });
     }
 
@@ -1035,7 +1045,7 @@ export class TacticalGameEngine {
       mesh.position.y = 0.075;
       mesh.renderOrder = 5;
       mesh.visible = false;
-      this.scene.add(mesh);
+      this.arenaPivot.add(mesh);
       this.enemyTracks.push({
         active: false,
         x: 0,
@@ -2096,10 +2106,10 @@ export class TacticalGameEngine {
 
     if (target.isPlayer && srcX !== null && srcZ !== null && !isStormOrFire) {
       const worldAngle = Math.atan2(srcZ - target.z, srcX - target.x);
-      // Offset by camera azimuth (-45deg) so directional arc points accurately on screen
+      // Screen-up is the player's facing (arena is spun so facing stays up-screen).
       this.hitIndicators.push({
         id: this.hitSeq++,
-        angle: worldAngle + Math.PI * 0.75,
+        angle: normalizeAngle(worldAngle - target.angle),
         alpha: 1,
         life: 0.6,
         maxLife: 0.6,
@@ -2633,8 +2643,8 @@ export class TacticalGameEngine {
     this.updateStormLightning(dt);
 
     // 2. Player input — battle-royale touch model:
-    //    facing (world yaw) is authority; camera locks behind facing (screen-up aim + cone);
-    //    right stick yaws the world; left stick moves screen-relative.
+    //    facing is world yaw; the arena pivot spins under a fixed screen-up camera;
+    //    right stick yaws facing (world rotates); left stick moves screen-relative.
     const p = this.player;
     if (p && p.alive) {
       if (this.isTouchDevice) {
@@ -3201,10 +3211,16 @@ export class TacticalGameEngine {
       rig.root.visible = true;
     }
 
-    // Floating HP bar billboard
+    // Floating HP bar billboard (parent may be inside the spinning arena)
     if (!s.isPlayer && rig.root.visible) {
       rig.hpBarGroup.visible = true;
-      rig.hpBarGroup.quaternion.copy(this.camera.quaternion);
+      const barParent = rig.hpBarGroup.parent;
+      if (barParent) {
+        barParent.updateWorldMatrix(true, false);
+        barParent.getWorldQuaternion(_invParentQuat);
+        _invParentQuat.invert();
+        rig.hpBarGroup.quaternion.copy(_invParentQuat).multiply(this.camera.quaternion);
+      }
       const pct = clamp(s.downed ? s.bleedHp / 100 : s.hp / s.maxHp, 0.01, 1);
       rig.hpBarFill.scale.x = pct;
       rig.hpBarFill.position.x = -(1 - pct) * 0.59;
@@ -3401,8 +3417,55 @@ export class TacticalGameEngine {
     }
   }
 
+  /** Spin the arena under a fixed +Z camera so facing lands on screen-up (-Z). */
+  private applyTouchArenaLock(p: { x: number; z: number; angle: number }): void {
+    const pose = arenaPivotForPlayer(p.x, p.z, p.angle);
+    this.arenaPivot.rotation.y = pose.yaw;
+    this.arenaPivot.position.set(pose.x, 0, pose.z);
+    this.arenaPivot.updateMatrix();
+    this.touchViewLocked = true;
+  }
+
+  private clearArenaLock(): void {
+    this.arenaPivot.rotation.y = 0;
+    this.arenaPivot.position.set(0, 0, 0);
+    this.arenaPivot.updateMatrix();
+    this.touchViewLocked = false;
+  }
+
+  /** Ground shader reads world XZ; arena children are stored in sim XZ. */
+  private simXZToWorld(x: number, z: number, out: THREE.Vector2): void {
+    const spun = yawRotateXZ(x, z, this.arenaPivot.rotation.y);
+    out.set(spun.x + this.arenaPivot.position.x, spun.z + this.arenaPivot.position.z);
+  }
+
+  /**
+   * Force the player mesh so its gun (+X) matches the camera's screen-up
+   * this frame. Facing is not left as an independent world yaw.
+   */
+  private lockPlayerVisualToScreenUp(): void {
+    const p = this.player;
+    if (!p || !this.touchViewLocked) return;
+    this.camera.updateMatrixWorld(true);
+    this.camera.getWorldDirection(_camForward);
+    _camForward.y = 0;
+    if (_camForward.lengthSq() < 1e-8) _camForward.set(0, 0, -1);
+    else _camForward.normalize();
+
+    const parent = p.rig.bodyPivot.parent;
+    if (!parent) return;
+    parent.updateWorldMatrix(true, false);
+    parent.getWorldQuaternion(_invParentQuat);
+    _invParentQuat.invert();
+    _vFacing.copy(_camForward).applyQuaternion(_invParentQuat);
+    p.rig.bodyPivot.rotation.y = Math.atan2(-_vFacing.z, _vFacing.x);
+  }
+
   private updateVisualShadersAndCamera(dt: number): void {
     const p = this.player;
+    if (this.isTouchDevice && this.phase !== 'title' && p) this.applyTouchArenaLock(p);
+    else this.clearArenaLock();
+
     const isPlayingNight = this.phase !== 'title';
     const uavActive = !!p && p.alive && p.classKey === 'sniper' && p.abilityTimer > 0;
 
@@ -3416,7 +3479,7 @@ export class TacticalGameEngine {
 
     // Update GLSL shader uniforms
     this.wetGroundUniforms.uTime.value = this.elapsedTime;
-    this.wetGroundUniforms.uStormCenter.value.set(this.zone.x, this.zone.z);
+    this.simXZToWorld(this.zone.x, this.zone.z, this.wetGroundUniforms.uStormCenter.value);
     this.wetGroundUniforms.uStormRadius.value = this.zone.r;
     this.wetGroundUniforms.uDarknessStrength.value = damp(
       this.wetGroundUniforms.uDarknessStrength.value,
@@ -3442,9 +3505,10 @@ export class TacticalGameEngine {
       const halfCone = wDef.coneAngle * 0.56;
       const pts = computeConeRaycastPointsXZ(p.x, p.z, p.angle, halfCone, visRange, this.obstacles, 28);
 
-      // Feed player flashlight & position into ground fog-of-war shader
-      this.wetGroundUniforms.uPlayerPos.value.set(p.x, p.z);
-      this.wetGroundUniforms.uAimDir.value.set(Math.cos(p.angle), Math.sin(p.angle));
+      // Fog-of-war samples world XZ (arena spin included), not raw sim coords.
+      this.simXZToWorld(p.x, p.z, this.wetGroundUniforms.uPlayerPos.value);
+      const aimWorld = yawRotateXZ(Math.cos(p.angle), Math.sin(p.angle), this.arenaPivot.rotation.y);
+      this.wetGroundUniforms.uAimDir.value.set(aimWorld.x, aimWorld.z);
       this.wetGroundUniforms.uConeCos.value = Math.cos(halfCone);
       this.wetGroundUniforms.uConeRange.value = visRange;
 
@@ -3517,7 +3581,7 @@ export class TacticalGameEngine {
       this.playerNearLight.visible = !!p && p.alive;
       if (p) {
         this.playerNearLight.position.set(p.x, 2.0, p.z);
-        this.wetGroundUniforms.uPlayerPos.value.set(p.x, p.z);
+        this.simXZToWorld(p.x, p.z, this.wetGroundUniforms.uPlayerPos.value);
         this.wetGroundUniforms.uConeRange.value = 0.1;
       }
       this.flashlightMesh.visible = false;
@@ -3527,8 +3591,10 @@ export class TacticalGameEngine {
     }
 
     // Camera choreography:
-    // - Title: smooth atmospheric orbit over the rain-soaked container yard
-    // - Playing: over-the-shoulder tactical camera that rotates smoothly with player facing!
+    // - Title: atmospheric orbit (arena pivot is identity)
+    // - Touch: camera glued behind the player on +Z, looking toward -Z (screen-up).
+    //   Right-stick yaw spins arenaPivot, so the yard turns and the body does not.
+    // - Desktop: follow camera with a forward deadzone so mouse aim can peek.
     const rect = this.mountEl.getBoundingClientRect();
     const aspect = Math.max(0.45, (rect.width || 1) / Math.max(1, rect.height || 1));
     const portraitPad = aspect < 1 ? clamp(1.32 / aspect, 1.0, 1.48) : 1.0;
@@ -3548,40 +3614,45 @@ export class TacticalGameEngine {
       const scopeMult = SCOPES[p.activeScope].zoomMult;
       this.camZoom = damp(this.camZoom, scopeMult * portraitPad, 5.5, dt);
 
-      if (this.isTouchDevice) {
-        // Battle-royale: view rotation hard-locked to facing every frame (no twin-stick drift).
-        this.camYaw = touchCameraYawFromFacing(p.angle);
-      } else {
-        // Desktop: soft follow with deadzone so mouse aim can peek around corners
-        this.camYaw = updateFollowCameraYaw(this.camYaw, p.angle, 0.30, 2.3, 1.55, dt);
-      }
-
-      // Lead focus forward down your flashlight beam. Touch uses a shorter lead + snappier
-      // follow so the map clearly pivots under the player (BR-style) instead of lagging.
-      const lead = p.alive && !p.downed ? (this.isTouchDevice ? 2.2 : 4.4) * scopeMult : 0;
-      const targetX = p.x + Math.cos(this.camYaw) * lead;
-      const targetZ = p.z + Math.sin(this.camYaw) * lead;
-      const focusLambda = this.isTouchDevice ? 14 : 6.5;
-      this.camFocusX = damp(this.camFocusX, targetX, focusLambda, dt);
-      this.camFocusZ = damp(this.camFocusZ, targetZ, focusLambda, dt);
-
       const shakeAmt = this.trauma * this.trauma * 0.75;
       const sx = (Math.random() - 0.5) * shakeAmt;
       const sz = (Math.random() - 0.5) * shakeAmt;
-
       const camDist = 17.5 * this.camZoom;
       const camHeight = 20.5 * this.camZoom;
-      this.camera.position.set(
-        this.camFocusX - Math.cos(this.camYaw) * camDist + sx,
-        camHeight,
-        this.camFocusZ - Math.sin(this.camYaw) * camDist + sz,
-      );
-      this.camera.lookAt(this.camFocusX + sx * 0.35, 0.7, this.camFocusZ + sz * 0.35);
+
+      if (this.touchViewLocked) {
+        this.camYaw = touchCameraYawFromFacing(p.angle);
+        this.camFocusX = p.x;
+        this.camFocusZ = p.z;
+        const lead = p.alive && !p.downed ? 2.2 * scopeMult : 0;
+        // Player is held at the scene origin. Screen-up is -Z.
+        this.camera.position.set(sx, camHeight, camDist + sz);
+        this.camera.lookAt(sx * 0.35, 0.7, -lead);
+        this.lockPlayerVisualToScreenUp();
+      } else {
+        this.camYaw = updateFollowCameraYaw(this.camYaw, p.angle, 0.30, 2.3, 1.55, dt);
+        const lead = p.alive && !p.downed ? 4.4 * scopeMult : 0;
+        const targetX = p.x + Math.cos(this.camYaw) * lead;
+        const targetZ = p.z + Math.sin(this.camYaw) * lead;
+        this.camFocusX = damp(this.camFocusX, targetX, 6.5, dt);
+        this.camFocusZ = damp(this.camFocusZ, targetZ, 6.5, dt);
+        this.camera.position.set(
+          this.camFocusX - Math.cos(this.camYaw) * camDist + sx,
+          camHeight,
+          this.camFocusZ - Math.sin(this.camYaw) * camDist + sz,
+        );
+        this.camera.lookAt(this.camFocusX + sx * 0.35, 0.7, this.camFocusZ + sz * 0.35);
+      }
     }
 
-    // Keep tight directional shadow frustum anchored on active play focus
-    this.keyLight.position.set(this.camFocusX + 20, 34, this.camFocusZ + 16);
-    this.keyLight.target.position.set(this.camFocusX, 0, this.camFocusZ);
+    // Shadow frustum sits on the visible player. Touch player is at the scene origin.
+    if (this.touchViewLocked) {
+      this.keyLight.position.set(20, 34, 16);
+      this.keyLight.target.position.set(0, 0, -1.6);
+    } else {
+      this.keyLight.position.set(this.camFocusX + 20, 34, this.camFocusZ + 16);
+      this.keyLight.target.position.set(this.camFocusX, 0, this.camFocusZ);
+    }
     this.keyLight.target.updateMatrixWorld();
   }
 
