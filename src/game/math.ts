@@ -244,6 +244,61 @@ export function updateFollowCameraYaw(
 }
 
 /**
+ * Battle-royale touch model (3D port):
+ * - Player facing is world yaw (authority).
+ * - Camera yaw locks to facing so the character + aim cone stay screen-up;
+ *   turning therefore rotates the world/map under the player.
+ * - Left-stick input is screen-relative (stick up = toward top of screen =
+ *   along facing once the camera is locked).
+ *
+ * In 2D battle-royale this is `viewRot = -angle - PI/2` on the canvas.
+ * In this isometric Three.js camera, locking yaw to facing is the equivalent.
+ */
+export function touchCameraYawFromFacing(facingAngle: number): number {
+  return facingAngle;
+}
+
+/**
+ * Right-stick horizontal deflection → world yaw (rad), mirroring battle-royale
+ * look yaw. Vertical stick is ignored; only horizontal turns the world.
+ */
+export function applyTouchStickWorldYaw(
+  currentAngle: number,
+  stickDx: number,
+  dt: number,
+  yawSpeedRadPerSec: number,
+  deadzone: number,
+): number {
+  if (Math.abs(stickDx) <= deadzone) return currentAngle;
+  const deflect = (Math.abs(stickDx) - deadzone) / (1 - deadzone);
+  const signed = Math.sign(stickDx) * deflect;
+  // Stick right (positive dx) turns clockwise in XZ → negative yaw delta,
+  // matching the previous echo-zone / natural thumb feel.
+  return normalizeAngle(currentAngle - signed * yawSpeedRadPerSec * dt);
+}
+
+/**
+ * Screen-relative move → world XZ velocity direction (unit-ish).
+ * screenX: +right on screen, screenY: +up on screen (already flipped from touch dy).
+ * Port of battle-royale `moveInputToWorld` with facing = aim.
+ */
+export function moveInputToWorldXZ(
+  screenX: number,
+  screenY: number,
+  facingAngle: number,
+): { x: number; z: number } {
+  const fx = Math.cos(facingAngle);
+  const fz = Math.sin(facingAngle);
+  // Right relative to facing on XZ (same as camera-right when camYaw === facing).
+  const rx = -fz;
+  const rz = fx;
+  return {
+    x: rx * screenX + fx * screenY,
+    z: rz * screenX + fz * screenY,
+  };
+}
+
+/**
  * Pure darkness / fog-of-war visibility check:
  * Visible if UAV active, or within close awareness radius (with LOS),
  * or inside the flashlight beam cone (with LOS).
