@@ -21,7 +21,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 }) => {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code === 'Enter') {
+      if (e.code === 'Enter' || e.code === 'Space') {
         e.preventDefault();
         onStart();
       }

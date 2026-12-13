@@ -3761,9 +3761,9 @@ export class TacticalGameEngine {
 
     on(window, 'keydown', (ev: Event) => {
       const e = ev as KeyboardEvent;
+      // Title-screen Enter/Space start is owned by React (TitleScreen → App)
+      // so the loading overlay can paint before the sync arena rebuild.
       if (this.phase === 'title' && (e.code === 'Enter' || e.code === 'Space')) {
-        e.preventDefault();
-        this.startMatch();
         return;
       }
       if (e.code === 'Escape' || e.code === 'KeyP') {

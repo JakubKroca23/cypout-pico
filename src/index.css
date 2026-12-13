@@ -66,3 +66,180 @@
 .lowhp-vignette {
   background: radial-gradient(circle, transparent 48%, rgba(185, 28, 28, 0.45) 100%);
 }
+
+/* —— Loading / boot radar —— */
+.ez-radar {
+  position: relative;
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at center, rgba(14, 165, 233, 0.08) 0%, transparent 62%),
+    rgba(8, 14, 22, 0.9);
+  border: 1px solid rgba(148, 186, 224, 0.28);
+  box-shadow:
+    0 0 28px rgba(14, 165, 233, 0.16),
+    inset 0 0 24px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+
+.ez-radar-ring {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  border-radius: 50%;
+  border: 1px solid rgba(148, 186, 224, 0.22);
+  pointer-events: none;
+}
+
+.ez-radar-ring--outer {
+  width: 92%;
+  height: 92%;
+}
+
+.ez-radar-ring--mid {
+  width: 62%;
+  height: 62%;
+  border-color: rgba(56, 189, 248, 0.28);
+}
+
+.ez-radar-ring--inner {
+  width: 32%;
+  height: 32%;
+  border-color: rgba(239, 68, 68, 0.35);
+}
+
+.ez-radar-crosshair::before,
+.ez-radar-crosshair::after {
+  content: '';
+  position: absolute;
+  background: rgba(148, 186, 224, 0.18);
+  pointer-events: none;
+}
+
+.ez-radar-crosshair::before {
+  left: 50%;
+  top: 8%;
+  bottom: 8%;
+  width: 1px;
+  transform: translateX(-50%);
+}
+
+.ez-radar-crosshair::after {
+  top: 50%;
+  left: 8%;
+  right: 8%;
+  height: 1px;
+  transform: translateY(-50%);
+}
+
+.ez-radar-sweep {
+  position: absolute;
+  inset: 0;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    rgba(56, 189, 248, 0.02) 40deg,
+    rgba(56, 189, 248, 0.34) 88deg,
+    transparent 92deg
+  );
+  animation: ez-radar-spin 1.55s linear infinite;
+  transform-origin: center;
+}
+
+.ez-radar-core {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  border-radius: 50%;
+  background: #38bdf8;
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.85);
+}
+
+.ez-radar-blip {
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #f97316;
+  box-shadow: 0 0 8px rgba(249, 115, 22, 0.9);
+  animation: ez-radar-blip 1.55s ease-in-out infinite;
+}
+
+.ez-radar-blip--a {
+  left: 68%;
+  top: 28%;
+}
+
+.ez-radar-blip--b {
+  left: 30%;
+  top: 62%;
+  background: #ef4444;
+  box-shadow: 0 0 8px rgba(239, 68, 68, 0.9);
+  animation-delay: 0.45s;
+}
+
+.ez-load-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #38bdf8;
+  opacity: 0.28;
+  animation: ez-load-pulse 1.1s ease-in-out infinite;
+}
+
+.ez-load-dot--2 {
+  animation-delay: 0.18s;
+}
+
+.ez-load-dot--3 {
+  animation-delay: 0.36s;
+}
+
+@keyframes ez-radar-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes ez-radar-blip {
+  0%,
+  100% {
+    opacity: 0.15;
+    transform: scale(0.75);
+  }
+  40% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+@keyframes ez-load-pulse {
+  0%,
+  100% {
+    opacity: 0.22;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ez-radar-sweep,
+  .ez-radar-blip,
+  .ez-load-dot {
+    animation: none;
+  }
+
+  .ez-radar-sweep {
+    opacity: 0.55;
+  }
+
+  .ez-radar-blip,
+  .ez-load-dot {
+    opacity: 0.7;
+  }
+}

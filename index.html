@@ -26,7 +26,66 @@
     />
   </head>
   <body data-state="title">
-    <div id="root"></div>
+    <div id="root">
+      <!-- Boot loader: visible until React mounts and replaces #root contents -->
+      <div
+        id="ez-boot-loader"
+        role="status"
+        aria-live="polite"
+        aria-busy="true"
+        style="
+          position: fixed;
+          inset: 0;
+          z-index: 50;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          background: radial-gradient(ellipse at 50% 42%, rgba(14, 28, 44, 0.97) 0%, #070b10 100%);
+          color: #e6eef5;
+          font-family: 'Chakra Petch', system-ui, sans-serif;
+        "
+      >
+        <div
+          style="
+            width: 72px;
+            height: 72px;
+            border-radius: 50%;
+            border: 2px solid rgba(148, 186, 224, 0.25);
+            border-top-color: #38bdf8;
+            border-right-color: rgba(239, 68, 68, 0.55);
+            animation: ez-boot-spin 0.9s linear infinite;
+            box-shadow: 0 0 22px rgba(14, 165, 233, 0.22);
+          "
+          aria-hidden="true"
+        ></div>
+        <p
+          style="
+            margin: 18px 0 0;
+            font-weight: 700;
+            letter-spacing: 0.28em;
+            font-size: 15px;
+            text-transform: uppercase;
+          "
+        >
+          NAČÍTÁNÍ
+        </p>
+        <style>
+          @keyframes ez-boot-spin {
+            to {
+              transform: rotate(360deg);
+            }
+          }
+          @media (prefers-reduced-motion: reduce) {
+            #ez-boot-loader div {
+              animation: none !important;
+              border-top-color: #38bdf8;
+              opacity: 0.85;
+            }
+          }
+        </style>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
