@@ -343,6 +343,13 @@ export class TacticalGameEngine {
   private shockRings: ShockRingItem[] = [];
   private lightningBolts: LightningBoltItem[] = [];
   private decals: THREE.Mesh[] = [];
+  private readonly MAX_DECALS = 45;
+
+  /** Death/down FX deferred off the critical combat frame to avoid hitch/stutter. */
+  private pendingDeathDrops: { x: number; z: number; type: LootType; id: number }[] = [];
+  private pendingDecals: { x: number; z: number; size: number; kind: 'scorch' | 'blood' | 'rubble' }[] = [];
+  private hudDirty = false;
+  private deathDropSeq = 0;
 
   // Gameplay entities
   private obstacles: RectObstacle[] = [];
@@ -1062,6 +1069,10 @@ export class TacticalGameEngine {
     this.fires = [];
     this.decals = [];
     this.lightningBolts = [];
+    this.pendingDeathDrops = [];
+    this.pendingDecals = [];
+    this.hudDirty = false;
+    this.deathDropSeq = 0;
     this.nearbyPickup = null;
 
     for (const b of this.bullets) b.active = false;
@@ -1503,7 +1514,9 @@ export class TacticalGameEngine {
 
   private isEnemyVisibleToPlayer(enemy: SoldierEntity): boolean {
     const p = this.player;
-    if (!p || !p.alive || this.phase !== 'playing') return true;
+    if (!p || this.phase !== 'playing') return true;
+    // After player death, freeze FOW — forcing every culled enemy mesh visible hitches the GPU
+    if (!p.alive) return enemy.rig.root.visible;
     const uavActive = p.classKey === 'sniper' && p.abilityTimer > 0;
     if (uavActive) return true;
     if (enemy.revealTimer > 0 && dist2D(p.x, p.z, enemy.x, enemy.z) < 34) {
@@ -1557,34 +1570,70 @@ export class TacticalGameEngine {
     sr.mesh.visible = true;
   }
 
+  private queueDecal(x: number, z: number, size: number, kind: 'scorch' | 'blood' | 'rubble'): void {
+    this.pendingDecals.push({ x, z, size, kind });
+  }
+
   private spawnDecal(x: number, z: number, size: number, kind: 'scorch' | 'blood' | 'rubble'): void {
-    if (this.decals.length >= 45) {
-      const oldest = this.decals.shift()!;
-      this.decalGroup.remove(oldest);
-      oldest.geometry.dispose();
-      (oldest.material as THREE.Material).dispose();
-    }
     const tex =
       kind === 'scorch'
         ? this.textures.scorchTexture
         : kind === 'blood'
           ? this.textures.bloodTexture
           : this.textures.rubbleTexture;
-    const mat = new THREE.MeshBasicMaterial({
-      map: tex,
-      transparent: true,
-      opacity: kind === 'scorch' ? 0.92 : 0.8,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    });
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size), mat);
-    mesh.rotation.x = -Math.PI / 2;
+
+    // Reuse oldest decal mesh instead of dispose+realloc (GPU resource churn hitchs the death frame)
+    let mesh: THREE.Mesh;
+    if (this.decals.length >= this.MAX_DECALS) {
+      mesh = this.decals.shift()!;
+      const mat = mesh.material as THREE.MeshBasicMaterial;
+      mat.map = tex;
+      mat.opacity = kind === 'scorch' ? 0.92 : 0.8;
+      mat.needsUpdate = true;
+    } else {
+      const mat = new THREE.MeshBasicMaterial({
+        map: tex,
+        transparent: true,
+        opacity: kind === 'scorch' ? 0.92 : 0.8,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      });
+      mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat);
+      mesh.rotation.x = -Math.PI / 2;
+      this.decalGroup.add(mesh);
+    }
+    mesh.scale.set(size, size, 1);
     mesh.rotation.z = Math.random() * Math.PI * 2;
     mesh.position.set(x, 0.025 + (this.decals.length % 5) * 0.002, z);
-    this.decalGroup.add(mesh);
     this.decals.push(mesh);
+  }
+
+  /** Spread death loot / decal mesh work across frames after the downed/elim combat frame. */
+  private flushDeferredDeathFx(budget = 1): void {
+    let spent = 0;
+    while (spent < budget && this.pendingDecals.length > 0) {
+      const d = this.pendingDecals.shift()!;
+      this.spawnDecal(d.x, d.z, d.size, d.kind);
+      spent++;
+    }
+    while (spent < budget && this.pendingDeathDrops.length > 0) {
+      const drop = this.pendingDeathDrops.shift()!;
+      const b = createLootMesh(drop.type);
+      b.group.position.set(drop.x, 0, drop.z);
+      this.worldGroup.add(b.group);
+      this.loots.push({
+        id: drop.id,
+        x: drop.x,
+        z: drop.z,
+        type: drop.type,
+        phase: 0,
+        collected: false,
+        bundle: b,
+      });
+      spent++;
+    }
   }
 
   private fireWeapon(s: SoldierEntity): void {
@@ -2103,7 +2152,16 @@ export class TacticalGameEngine {
         target.reviveProgress = 0;
         target.reloading = false;
         this.syncSoldierWeaponMesh(target);
-        if (target.isPlayer) this.audio.playDowned();
+        // Keep sim/camera moving — hitstop on the downed frame feels like a freeze
+        if (target.isPlayer) {
+          this.hitstopTimer = 0;
+          this.hudDirty = true;
+          // Defer stinger so it doesn't stack with hurt SFX / React work on this frame
+          const audio = this.audio;
+          queueMicrotask(() => audio.playDowned());
+        } else if (target.teamId === 0) {
+          this.hudDirty = true;
+        }
         if (target.teamId === 0) {
           this.showToast(target.isPlayer ? 'JSI ZRANĚN! ČEKEJ NA OŽIVENÍ' : `${target.name} POTŘEBUJE OŽIVENÍ!`);
         }
@@ -2122,30 +2180,31 @@ export class TacticalGameEngine {
     target.rig.downedRing.visible = false;
     target.rig.reviveRing.visible = false;
 
-    this.spawnDecal(target.x, target.z, 2.2, 'blood');
-    for (let i = 0; i < 16; i++) {
+    // Player elim: never freeze the transition frame with hitstop
+    if (target.isPlayer) {
+      this.hitstopTimer = 0;
+      this.hudDirty = true;
+    }
+
+    // Lightweight pooled particles only — decals + loot meshes are deferred off this frame
+    this.queueDecal(target.x, target.z, 2.2, 'blood');
+    for (let i = 0; i < 8; i++) {
       const a = Math.random() * Math.PI * 2;
       const sp = 2.5 + Math.random() * 6.5;
       this.spawnParticle(target.x, 0.9, target.z, Math.cos(a) * sp, 2 + Math.random() * 4, Math.sin(a) * sp, 0.42, 1.0, '#ef4444', 12);
     }
 
-    // Drop loot burst on elimination
+    // Queue loot burst — createLootMesh allocates ShaderMaterials and hitches if sync on death
     const dropSpecs: [number, number, LootType][] = [
       [-0.8, 0.6, 'ammo'],
       [0.8, -0.5, 'medkit'],
     ];
     for (const [dx, dz, t] of dropSpecs) {
-      const b = createLootMesh(t);
-      b.group.position.set(target.x + dx, 0, target.z + dz);
-      this.worldGroup.add(b.group);
-      this.loots.push({
-        id: 20000 + target.id * 10 + (t === 'ammo' ? 1 : 2),
+      this.pendingDeathDrops.push({
         x: target.x + dx,
         z: target.z + dz,
         type: t,
-        phase: 0,
-        collected: false,
-        bundle: b,
+        id: 20000 + target.id * 10 + (++this.deathDropSeq % 1000),
       });
     }
 
@@ -2158,6 +2217,7 @@ export class TacticalGameEngine {
       victimAlly: target.teamId === 0,
     });
     if (this.killFeed.length > 4) this.killFeed.pop();
+    this.hudDirty = true;
 
     if (attacker && attacker.isPlayer && target.teamId !== 0) {
       this.kills++;
@@ -2166,7 +2226,7 @@ export class TacticalGameEngine {
       this.showToast(this.kills >= 3 ? `SÉRIE ELIMINACÍ (${this.kills})!` : `ELIMINOVÁN: ${target.name}`);
     }
 
-    // Wipe remaining downed members if last standing member of squad fell
+    // Wipe remaining downed members if last standing member of squad fell (state only — no mesh/loot work)
     const anyStanding = this.soldiers.some((m) => m.alive && !m.downed && m.teamId === target.teamId);
     if (!anyStanding) {
       for (const m of this.soldiers) {
@@ -2175,12 +2235,14 @@ export class TacticalGameEngine {
           m.downed = false;
           m.koTimer = 0.5;
           m.rig.hpBarGroup.visible = false;
+          m.rig.downedRing.visible = false;
+          m.rig.reviveRing.visible = false;
         }
       }
     }
 
     this.checkMatchOutcome();
-    this.emitHud();
+    // HUD flushes after render — sync emitHud here forced a React commit mid-frame
   }
 
   private checkMatchOutcome(): void {
@@ -2474,13 +2536,22 @@ export class TacticalGameEngine {
     this.updateVisualShadersAndCamera(dt);
     this.renderer.render(this.scene, this.camera);
 
+    // After paint: spread death loot/decal allocations so the downed/elim frame stays smooth
+    if (this.phase === 'playing' || this.pendingDeathDrops.length > 0 || this.pendingDecals.length > 0) {
+      this.flushDeferredDeathFx(1);
+    }
+
     if (this.phase === 'playing') {
       this.renderMinimap();
       this.hudTimer += dt;
-      if (this.hudTimer >= 0.1) {
+      if (this.hudDirty || this.hudTimer >= 0.1) {
         this.hudTimer = 0;
+        this.hudDirty = false;
         this.emitHud();
       }
+    } else if (this.hudDirty) {
+      this.hudDirty = false;
+      this.emitHud();
     }
 
     this.scheduleNextFrame();
@@ -3121,8 +3192,11 @@ export class TacticalGameEngine {
     rig.uavRing.visible = uavActive && s.teamId !== 0;
 
     // Visibility fog-of-war: enemies are hidden in darkness outside flashlight beam & close radius
-    if (!s.isPlayer && s.teamId !== 0 && this.player && this.player.alive && this.phase === 'playing') {
-      rig.root.visible = this.isEnemyVisibleToPlayer(s);
+    if (!s.isPlayer && s.teamId !== 0 && this.player && this.phase === 'playing') {
+      if (this.player.alive) {
+        rig.root.visible = this.isEnemyVisibleToPlayer(s);
+      }
+      // When player is dead, leave last FOW visibility (avoid mass mesh reveal hitch)
     } else {
       rig.root.visible = true;
     }

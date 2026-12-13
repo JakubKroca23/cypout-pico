@@ -10,20 +10,29 @@ const DEFAULT_RECORDS: SavedRecords = {
   bestDamage: 0,
 };
 
+/** In-memory mirror so deferred localStorage writes still read back immediately. */
+let memoryCache: SavedRecords | null = null;
+
 export function loadRecords(): SavedRecords {
+  if (memoryCache) return { ...memoryCache };
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_RECORDS };
+    if (!raw) {
+      memoryCache = { ...DEFAULT_RECORDS };
+      return { ...memoryCache };
+    }
     const parsed = JSON.parse(raw) as Partial<SavedRecords>;
-    return {
+    memoryCache = {
       games: Number(parsed.games) || 0,
       wins: Number(parsed.wins) || 0,
       totalKills: Number(parsed.totalKills) || 0,
       bestKills: Number(parsed.bestKills) || 0,
       bestDamage: Number(parsed.bestDamage) || 0,
     };
+    return { ...memoryCache };
   } catch {
-    return { ...DEFAULT_RECORDS };
+    memoryCache = { ...DEFAULT_RECORDS };
+    return { ...memoryCache };
   }
 }
 
@@ -36,10 +45,19 @@ export function saveMatchRecord(victory: boolean, kills: number, damage: number)
     bestKills: Math.max(current.bestKills, kills),
     bestDamage: Math.max(current.bestDamage, damage),
   };
+  memoryCache = next;
+  // Defer sync disk write so gameover / elim transition frames stay smooth
+  const payload = JSON.stringify(next);
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    setTimeout(() => {
+      try {
+        localStorage.setItem(STORAGE_KEY, payload);
+      } catch {
+        // Ignore storage quota errors
+      }
+    }, 0);
   } catch {
-    // Ignore storage quota errors
+    // Ignore scheduling errors in restricted contexts
   }
   return next;
 }
