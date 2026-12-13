@@ -12,8 +12,11 @@ import {
   normalizeAngle,
   raycastObstaclesXZ,
   resolveCircleRectXZ,
+  arenaPivotForPlayer,
+  arenaYawForFacing,
   touchCameraYawFromFacing,
   updateFollowCameraYaw,
+  yawRotateXZ,
 } from './math';
 
 test('resolveCircleRectXZ pushes overlapping circle cleanly outside obstacle', () => {
@@ -136,6 +139,27 @@ test('touch camera locks to facing so aim stays screen-up while world yaws', () 
 
   // After turn, camera yaw must equal facing (screen-up lock)
   assert.equal(touchCameraYawFromFacing(yawed), yawed);
+});
+
+test('arena pivot maps facing onto screen-up and keeps the player at the origin', () => {
+  const samples = [0, -Math.PI * 0.25, 1.1, Math.PI * 0.8, -2.4];
+  for (const facing of samples) {
+    const yaw = arenaYawForFacing(facing);
+    const forward = yawRotateXZ(Math.cos(facing), Math.sin(facing), yaw);
+    assert.ok(Math.abs(forward.x) < 1e-6, `facing ${facing} screen x ${forward.x}`);
+    assert.ok(Math.abs(forward.z + 1) < 1e-6, `facing ${facing} screen z ${forward.z}`);
+
+    const px = 12.5;
+    const pz = -7.25;
+    const pivot = arenaPivotForPlayer(px, pz, facing);
+    const world = yawRotateXZ(px, pz, pivot.yaw);
+    assert.ok(Math.abs(world.x + pivot.x) < 1e-6);
+    assert.ok(Math.abs(world.z + pivot.z) < 1e-6);
+  }
+
+  const turned = applyTouchStickWorldYaw(-0.4, 1, 0.4, 2.05, 0.2);
+  const stillUp = yawRotateXZ(Math.cos(turned), Math.sin(turned), arenaYawForFacing(turned));
+  assert.ok(Math.abs(stillUp.x) < 1e-6 && Math.abs(stillUp.z + 1) < 1e-6);
 });
 
 test('moveInputToWorldXZ is screen-relative to facing (stick up = along aim)', () => {

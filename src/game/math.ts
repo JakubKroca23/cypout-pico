@@ -244,18 +244,48 @@ export function updateFollowCameraYaw(
 }
 
 /**
- * Battle-royale touch model (3D port):
- * - Player facing is world yaw (authority).
- * - Camera yaw locks to facing so the character + aim cone stay screen-up;
- *   turning therefore rotates the world/map under the player.
- * - Left-stick input is screen-relative (stick up = toward top of screen =
- *   along facing once the camera is locked).
- *
- * In 2D battle-royale this is `viewRot = -angle - PI/2` on the canvas.
- * In this isometric Three.js camera, locking yaw to facing is the equivalent.
+ * Minimap / gameplay facing authority. The 3D view does not orbit this yaw:
+ * the arena group is spun instead (`arenaYawForFacing`) so the rendered
+ * character stays glued to screen-up.
  */
 export function touchCameraYawFromFacing(facingAngle: number): number {
   return facingAngle;
+}
+
+/**
+ * Battle-royale `viewRot = -angle - PI/2` as a Three.js arena yaw.
+ *
+ * The touch camera stays on +Z looking toward -Z, so screen-up is scene (0, -1).
+ * Rotating the arena by `facing + PI/2` maps world facing `(cos a, sin a)` onto
+ * that axis. The character mesh is counter-rotated from the camera's actual
+ * screen-up each frame, so it cannot yaw relative to the view.
+ */
+export function arenaYawForFacing(facingAngle: number): number {
+  return facingAngle + Math.PI / 2;
+}
+
+/** Three.js positive-Y rotation of an XZ point (column 0 of Matrix4.makeRotationY). */
+export function yawRotateXZ(x: number, z: number, yaw: number): { x: number; z: number } {
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  return {
+    x: x * c + z * s,
+    z: -x * s + z * c,
+  };
+}
+
+/**
+ * Arena pivot that keeps the player at the scene origin while their facing
+ * points down screen-up (-Z).
+ */
+export function arenaPivotForPlayer(
+  px: number,
+  pz: number,
+  facingAngle: number,
+): { x: number; z: number; yaw: number } {
+  const yaw = arenaYawForFacing(facingAngle);
+  const spun = yawRotateXZ(px, pz, yaw);
+  return { x: -spun.x, z: -spun.z, yaw };
 }
 
 /**
