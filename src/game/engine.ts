@@ -275,13 +275,9 @@ function detectSoftwareWebGL(): boolean {
   }
 }
 
-/** Scales how far the right stick rotates aim from current facing (touch only). */
-const TOUCH_AIM_ANGLE_SCALE = 0.72;
-/** Turn-in speed toward touch aim target (lower = less twitchy). */
-const TOUCH_AIM_TURN_LAMBDA = 4.0;
-/** Keeps isometric view behind the player on touch (higher = tighter lock). */
-const TOUCH_CAM_BEHIND_LAMBDA = 14;
-const TOUCH_RIGHT_STICK_AIM_DEADZONE = 0.24;
+/** Touch: rotate world/camera yaw (rad/s) at full right-stick horizontal deflection. */
+const TOUCH_WORLD_YAW_SPEED = 2.05;
+const TOUCH_RIGHT_STICK_YAW_DEADZONE = 0.2;
 
 export class TacticalGameEngine {
   private mountEl: HTMLElement;
@@ -2562,13 +2558,25 @@ export class TacticalGameEngine {
     }
     this.updateStormLightning(dt);
 
-    // 2. Camera-aligned Player Input (touch: move left / aim+camera right; no aim assist)
+    // 2. Player input (touch: screen-up aim, left stick move, right stick spins world yaw; no aim assist)
     const p = this.player;
     if (p && p.alive) {
-      this.camera.getWorldDirection(_camForward);
-      _camForward.y = 0;
-      _camForward.normalize();
-      _camRight.set(-_camForward.z, 0, _camForward.x);
+      if (this.isTouchDevice) {
+        if (this.rightStick.active && Math.abs(this.rightStick.dx) > TOUCH_RIGHT_STICK_YAW_DEADZONE) {
+          const ax = Math.abs(this.rightStick.dx);
+          const deflect = (ax - TOUCH_RIGHT_STICK_YAW_DEADZONE) / (1 - TOUCH_RIGHT_STICK_YAW_DEADZONE);
+          const signed = Math.sign(this.rightStick.dx) * deflect;
+          this.camYaw = normalizeAngle(this.camYaw - signed * TOUCH_WORLD_YAW_SPEED * dt);
+        }
+        // Screen-relative move: map forward aligns with fixed screen-up (camYaw on XZ).
+        _camForward.set(Math.cos(this.camYaw), 0, Math.sin(this.camYaw));
+        _camRight.set(-_camForward.z, 0, _camForward.x);
+      } else {
+        this.camera.getWorldDirection(_camForward);
+        _camForward.y = 0;
+        _camForward.normalize();
+        _camRight.set(-_camForward.z, 0, _camForward.x);
+      }
 
       let screenX = 0;
       let screenY = 0;
@@ -2606,13 +2614,11 @@ export class TacticalGameEngine {
       if (!p.downed) {
         const wDef = WEAPONS[p.slots[p.activeSlot].weaponKey];
 
-        if (this.rightStick.active && this.rightStick.mag > TOUCH_RIGHT_STICK_AIM_DEADZONE) {
-          // Twin-stick aim relative to current facing; camera stays behind player (no orbit drift).
-          const relAng = Math.atan2(this.rightStick.dx, -this.rightStick.dy);
-          const aimAngle = normalizeAngle(p.angle + relAng * TOUCH_AIM_ANGLE_SCALE);
-          p.targetAngle = aimAngle;
-          p.angle = dampAngle(p.angle, p.targetAngle, TOUCH_AIM_TURN_LAMBDA, dt);
-        } else if (this.mouse.active && !this.isTouchDevice) {
+        if (this.isTouchDevice) {
+          // Fixed screen-up fire direction; world spins under the player via camYaw (right stick).
+          p.targetAngle = this.camYaw;
+          p.angle = this.camYaw;
+        } else if (this.mouse.active) {
           const rect = this.renderer.domElement.getBoundingClientRect();
           _ndc.x = ((this.mouse.x - rect.left) / Math.max(1, rect.width)) * 2 - 1;
           _ndc.y = -((this.mouse.y - rect.top) / Math.max(1, rect.height)) * 2 + 1;
@@ -3452,13 +3458,11 @@ export class TacticalGameEngine {
       const scopeMult = SCOPES[p.activeScope].zoomMult;
       this.camZoom = damp(this.camZoom, scopeMult * portraitPad, 5.5, dt);
 
-      if (this.isTouchDevice) {
-        // Touch: camera always trails directly behind player facing (no independent orbit).
-        this.camYaw = dampAngle(this.camYaw, p.angle, TOUCH_CAM_BEHIND_LAMBDA, dt);
-      } else {
+      if (!this.isTouchDevice) {
         // Desktop: soft follow with deadzone so mouse aim can peek around corners
         this.camYaw = updateFollowCameraYaw(this.camYaw, p.angle, 0.30, 2.3, 1.55, dt);
       }
+      // Touch: camYaw is driven by the right stick in updatePlaying (map rotates; aim stays screen-up).
 
       // Lead focus forward down your flashlight beam so looking around opens up deep corridors
       const lead = p.alive && !p.downed ? 4.4 * scopeMult : 0;
