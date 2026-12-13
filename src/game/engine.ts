@@ -590,6 +590,7 @@ export class TacticalGameEngine {
     this.resetTouchSticks();
     this.endResult = null;
     this.pendingEnd = null;
+    this.audio.setInStorm(false);
     this.audio.pauseAmbience(false);
     this.buildArenaAndSquads(this.selectedClass);
     this.emitHud();
@@ -2186,6 +2187,7 @@ export class TacticalGameEngine {
     this.keys.clear();
     this.mouse.down = false;
     this.resetTouchSticks();
+    this.audio.setInStorm(false);
 
     const elapsedSec = Math.max(1, Math.round(this.elapsedTime - this.matchStartTime));
     this.endResult = {
@@ -2637,6 +2639,7 @@ export class TacticalGameEngine {
 
     for (const s of this.soldiers) {
       if (!s.alive) {
+        if (s.isPlayer) this.audio.setInStorm(false);
         if (s.koTimer > 0) {
           s.koTimer = Math.max(0, s.koTimer - dt);
           s.rig.bodyPivot.rotation.z = lerp(Math.PI / 2, 0, s.koTimer / 0.5);
@@ -2671,6 +2674,10 @@ export class TacticalGameEngine {
         if (s.footstepTimer <= 0) {
           s.footstepTimer = 0.46;
           s.stepSide = s.stepSide === 1 ? -1 : 1;
+          const stepDist = dist2D(s.x, s.z, this.camFocusX, this.camFocusZ);
+          if (s.isPlayer || stepDist < 18) {
+            this.audio.playFootstep(stepDist, s.isPlayer);
+          }
           if (s.teamId === 0) {
             this.spawnSonarRipple(s.x, s.z, 2.2, false);
           } else if (this.player && this.player.alive) {
@@ -2743,9 +2750,11 @@ export class TacticalGameEngine {
       }
 
       // Storm & Fire DoT
-      if (dist2D(s.x, s.z, this.zone.x, this.zone.z) > this.zone.r) {
+      const inStorm = dist2D(s.x, s.z, this.zone.x, this.zone.z) > this.zone.r;
+      if (inStorm) {
         this.damageSoldier(s, this.zone.dps * dt, null, 'BOUŘE', null, null);
       }
+      if (s.isPlayer) this.audio.setInStorm(inStorm);
       for (const f of this.fires) {
         if (dist2D(s.x, s.z, f.x, f.z) < f.r) {
           const fOwner = this.soldiers.find((u) => u.id === f.ownerId) ?? null;

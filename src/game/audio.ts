@@ -1,10 +1,40 @@
 import type { WeaponDef } from './types';
 
+const SAMPLE_URLS: Record<string, string> = {
+  rain: '/sfx/rain.mp3',
+  wind: '/sfx/storm-wind.mp3',
+  rifle: '/sfx/rifle.mp3',
+  shotgun: '/sfx/shotgun.mp3',
+  pistol: '/sfx/pistol.mp3',
+  suppressed: '/sfx/suppressed.mp3',
+  dmr: '/sfx/dmr.mp3',
+  lmg: '/sfx/lmg.mp3',
+  rpg: '/sfx/rpg.mp3',
+  explosion: '/sfx/explosion.mp3',
+  ricochet: '/sfx/ricochet.mp3',
+  wood: '/sfx/break-wood.mp3',
+  concrete: '/sfx/break-concrete.mp3',
+  metal: '/sfx/break-metal.mp3',
+  reload: '/sfx/reload.mp3',
+  footstep: '/sfx/footstep.mp3',
+  pickup: '/sfx/pickup.mp3',
+  pickupWeapon: '/sfx/pickup-weapon.mp3',
+  heal: '/sfx/heal.mp3',
+};
+
 export class TacticalAudio {
   private ctx: AudioContext | null = null;
   private noiseBuf: AudioBuffer | null = null;
   private rainGain: GainNode | null = null;
+  private windGain: GainNode | null = null;
+  private noiseRain: AudioBufferSourceNode | null = null;
+  private sampleRain: AudioBufferSourceNode | null = null;
+  private sampleWind: AudioBufferSourceNode | null = null;
+  private samples = new Map<string, AudioBuffer>();
+  private loading: Promise<void> | null = null;
   private muted = false;
+  private ambiencePaused = false;
+  private inStorm = false;
 
   public init(): void {
     const ua = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation;
@@ -15,6 +45,7 @@ export class TacticalAudio {
       if (this.ctx.state === 'suspended') {
         void this.ctx.resume();
       }
+      void this.loadSamples();
       return;
     }
     try {
@@ -29,14 +60,37 @@ export class TacticalAudio {
       for (let i = 0; i < data.length; i++) {
         data[i] = Math.random() * 2 - 1;
       }
-      this.startRainAmbience();
+      this.startNoiseRain();
+      void this.loadSamples();
     } catch {
       // Audio unavailable in headless or restricted context
     }
   }
 
-  private startRainAmbience(): void {
-    if (!this.ctx || !this.noiseBuf) return;
+  private loadSamples(): Promise<void> {
+    if (this.loading || !this.ctx) return Promise.resolve();
+    const ctx = this.ctx;
+    this.loading = (async () => {
+      await Promise.all(
+        Object.entries(SAMPLE_URLS).map(async ([key, url]) => {
+          try {
+            const res = await fetch(url);
+            if (!res.ok) return;
+            const raw = await res.arrayBuffer();
+            const audio = await ctx.decodeAudioData(raw.slice(0));
+            this.samples.set(key, audio);
+          } catch {
+            // Missing sample keeps the synthesised fallback
+          }
+        }),
+      );
+      this.startSampleAmbience();
+    })();
+    return this.loading;
+  }
+
+  private startNoiseRain(): void {
+    if (!this.ctx || !this.noiseBuf || this.noiseRain || this.sampleRain) return;
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuf;
     src.loop = true;
@@ -47,19 +101,69 @@ export class TacticalAudio {
     filter.Q.value = 0.6;
 
     this.rainGain = this.ctx.createGain();
-    this.rainGain.gain.value = this.muted ? 0 : 0.025;
+    this.rainGain.gain.value = 0;
 
     src.connect(filter);
     filter.connect(this.rainGain);
     this.rainGain.connect(this.ctx.destination);
     src.start();
+    this.noiseRain = src;
+    this.applyAmbience(0.05);
+  }
+
+  private startSampleAmbience(): void {
+    if (!this.ctx) return;
+    const rain = this.samples.get('rain');
+    if (rain && !this.sampleRain) {
+      if (!this.rainGain) {
+        this.rainGain = this.ctx.createGain();
+        this.rainGain.gain.value = 0;
+        this.rainGain.connect(this.ctx.destination);
+      }
+      if (this.noiseRain) {
+        try {
+          this.noiseRain.stop();
+        } catch {
+          // Already stopped
+        }
+        this.noiseRain = null;
+      }
+      const src = this.ctx.createBufferSource();
+      src.buffer = rain;
+      src.loop = true;
+      src.connect(this.rainGain);
+      src.start();
+      this.sampleRain = src;
+    }
+
+    const wind = this.samples.get('wind');
+    if (wind && !this.sampleWind) {
+      this.windGain = this.ctx.createGain();
+      this.windGain.gain.value = 0;
+      const src = this.ctx.createBufferSource();
+      src.buffer = wind;
+      src.loop = true;
+      src.connect(this.windGain);
+      this.windGain.connect(this.ctx.destination);
+      src.start();
+      this.sampleWind = src;
+    }
+    this.applyAmbience(0.15);
+  }
+
+  private applyAmbience(timeConst = 0.08): void {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const silent = this.muted || this.ambiencePaused;
+    const rainVol = silent ? 0 : this.sampleRain ? 0.17 : 0.025;
+    const windVol = silent || !this.inStorm ? 0 : 0.14;
+    this.rainGain?.gain.setTargetAtTime(rainVol, now, timeConst);
+    this.windGain?.gain.setTargetAtTime(windVol, now, timeConst);
   }
 
   public setMuted(mute: boolean): void {
     this.muted = mute;
-    if (this.rainGain && this.ctx) {
-      this.rainGain.gain.setTargetAtTime(mute ? 0 : 0.025, this.ctx.currentTime, 0.05);
-    }
+    this.applyAmbience();
   }
 
   public isMuted(): boolean {
@@ -67,11 +171,166 @@ export class TacticalAudio {
   }
 
   public pauseAmbience(paused: boolean): void {
-    if (!this.rainGain || !this.ctx) return;
-    this.rainGain.gain.setTargetAtTime(paused || this.muted ? 0 : 0.025, this.ctx.currentTime, 0.05);
+    this.ambiencePaused = paused;
+    this.applyAmbience();
+  }
+
+  public setInStorm(active: boolean): void {
+    if (this.inStorm === active) return;
+    this.inStorm = active;
+    this.applyAmbience(0.2);
+  }
+
+  private playBuffer(buf: AudioBuffer, vol: number, rate: number, lowpassHz = 0): void {
+    if (!this.ctx || this.muted || vol <= 0.001) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.setValueAtTime(rate, now);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(vol, now);
+    if (lowpassHz > 0) {
+      const flt = this.ctx.createBiquadFilter();
+      flt.type = 'lowpass';
+      flt.frequency.setValueAtTime(lowpassHz, now);
+      src.connect(flt);
+      flt.connect(gain);
+    } else {
+      src.connect(gain);
+    }
+    gain.connect(this.ctx.destination);
+    src.start(now);
+    src.stop(now + buf.duration / Math.max(0.5, rate) + 0.03);
+  }
+
+  /** Plays a sample with distance falloff. True when the sample handled the event, including when it is too far to hear. */
+  private trySample(key: string, distMeters: number, maxDist: number, baseVol: number): boolean {
+    const atten = Math.max(0, 1 - distMeters / maxDist);
+    if (atten <= 0.03) return true;
+    const buf = this.samples.get(key);
+    if (!buf) return false;
+    const rate = 0.96 + Math.random() * 0.08;
+    const lowpass = distMeters < 4 ? 0 : Math.max(900, 12000 - distMeters * 170);
+    this.playBuffer(buf, baseVol * atten, rate, lowpass);
+    return true;
+  }
+
+  private tryClose(key: string, vol: number): boolean {
+    const buf = this.samples.get(key);
+    if (!buf) return false;
+    this.playBuffer(buf, vol, 0.97 + Math.random() * 0.06);
+    return true;
   }
 
   public playGunshot(sound: WeaponDef['sound'], distMeters: number, suppressed = false): void {
+    if (this.muted || !this.ctx) return;
+    const key =
+      sound === 'rpg'
+        ? 'rpg'
+        : sound === 'shotgun'
+          ? 'shotgun'
+          : sound === 'dmr'
+            ? 'dmr'
+            : sound === 'lmg'
+              ? 'lmg'
+              : sound === 'smg'
+                ? suppressed
+                  ? 'suppressed'
+                  : 'pistol'
+                : 'rifle';
+    const base =
+      key === 'shotgun'
+        ? 0.62
+        : key === 'rpg'
+          ? 0.68
+          : key === 'suppressed'
+            ? 0.3
+            : key === 'dmr'
+              ? 0.55
+              : key === 'lmg'
+                ? 0.46
+                : key === 'pistol'
+                  ? 0.42
+                  : 0.48;
+    const maxDist = key === 'suppressed' ? 26 : sound === 'rpg' ? 64 : 52;
+    if (this.trySample(key, distMeters, maxDist, base)) return;
+    this.synthGunshot(sound, distMeters, suppressed);
+  }
+
+  public playExplosion(distMeters: number): void {
+    if (this.muted || !this.ctx) return;
+    if (this.trySample('explosion', distMeters, 68, 0.75)) return;
+    this.synthExplosion(distMeters);
+  }
+
+  public playRicochet(distMeters: number): void {
+    if (this.muted || !this.ctx) return;
+    if (this.trySample('ricochet', distMeters, 30, 0.4)) return;
+    this.synthRicochet(distMeters);
+  }
+
+  public playDestruction(type: 'wood' | 'concrete' | 'metal', distMeters: number): void {
+    if (this.muted || !this.ctx) return;
+    if (this.trySample(type, distMeters, 48, 0.6)) return;
+    this.synthDestruction(type, distMeters);
+  }
+
+  public playFootstep(distMeters: number, isPlayer: boolean): void {
+    if (this.muted || !this.ctx) return;
+    const buf = this.samples.get('footstep');
+    if (!buf) return;
+    const atten = isPlayer ? 1 : Math.max(0, 1 - distMeters / 18);
+    if (!isPlayer && atten <= 0.08) return;
+    const vol = (isPlayer ? 0.28 : 0.18) * atten;
+    const lowpass = isPlayer ? 0 : Math.max(1400, 9000 - distMeters * 220);
+    this.playBuffer(buf, vol, 0.9 + Math.random() * 0.2, lowpass);
+  }
+
+  public playHitmarker(isKill = false): void {
+    this.tone(isKill ? 1380 : 960, isKill ? 2100 : 620, 0.065, 'triangle', 0.12);
+  }
+
+  public playPickup(highTier = false): void {
+    if (this.muted || !this.ctx) return;
+    if (this.tryClose(highTier ? 'pickupWeapon' : 'pickup', highTier ? 0.52 : 0.42)) return;
+    const notes = highTier ? [580, 860, 1180] : [520, 820];
+    notes.forEach((f, idx) => {
+      this.tone(f, f * 1.12, 0.11, 'sine', 0.1, idx * 0.055);
+    });
+  }
+
+  public playReload(): void {
+    if (this.tryClose('reload', 0.5)) return;
+    this.tone(310, 470, 0.08, 'square', 0.05);
+  }
+
+  public playAbility(): void {
+    this.tone(250, 780, 0.26, 'sawtooth', 0.09);
+  }
+
+  public playHeal(): void {
+    if (this.tryClose('heal', 0.48)) return;
+    this.tone(390, 780, 0.24, 'sine', 0.12);
+  }
+
+  public playRevive(): void {
+    this.tone(440, 660, 0.14, 'sine', 0.12, 0);
+    this.tone(660, 990, 0.22, 'sine', 0.12, 0.12);
+  }
+
+  public playSwitch(): void {
+    this.tone(430, 310, 0.055, 'triangle', 0.055);
+  }
+
+  public playVictory(): void {
+    [523, 659, 784, 1046].forEach((f, i) => this.tone(f, f, 0.22, 'triangle', 0.12, i * 0.11));
+  }
+
+  public playDefeat(): void {
+    [320, 260, 196].forEach((f, i) => this.tone(f, f * 0.9, 0.26, 'sawtooth', 0.09, i * 0.14));
+  }
+
+  private synthGunshot(sound: WeaponDef['sound'], distMeters: number, suppressed = false): void {
     if (this.muted || !this.ctx || !this.noiseBuf) return;
     const atten = Math.max(0, 1 - distMeters / 52);
     if (atten <= 0.03) return;
@@ -145,7 +404,7 @@ export class TacticalAudio {
     }
   }
 
-  public playExplosion(distMeters: number): void {
+  private synthExplosion(distMeters: number): void {
     if (this.muted || !this.ctx || !this.noiseBuf) return;
     const atten = Math.max(0.05, 1 - distMeters / 68);
     const now = this.ctx.currentTime;
@@ -179,7 +438,7 @@ export class TacticalAudio {
     sub.stop(now + 0.4);
   }
 
-  public playRicochet(distMeters: number): void {
+  private synthRicochet(distMeters: number): void {
     if (this.muted || !this.ctx) return;
     const atten = Math.max(0, 1 - distMeters / 30);
     if (atten <= 0.08) return;
@@ -198,7 +457,7 @@ export class TacticalAudio {
     osc.stop(now + 0.09);
   }
 
-  public playDestruction(type: 'wood' | 'concrete' | 'metal', distMeters: number): void {
+  private synthDestruction(type: 'wood' | 'concrete' | 'metal', distMeters: number): void {
     if (this.muted || !this.ctx || !this.noiseBuf) return;
     const atten = Math.max(0.06, 1 - distMeters / 48);
     const now = this.ctx.currentTime;
@@ -216,47 +475,6 @@ export class TacticalAudio {
     g.connect(this.ctx.destination);
     src.start(now);
     src.stop(now + 0.48);
-  }
-
-  public playHitmarker(isKill = false): void {
-    this.tone(isKill ? 1380 : 960, isKill ? 2100 : 620, 0.065, 'triangle', 0.12);
-  }
-
-  public playPickup(highTier = false): void {
-    if (this.muted || !this.ctx) return;
-    const notes = highTier ? [580, 860, 1180] : [520, 820];
-    notes.forEach((f, idx) => {
-      this.tone(f, f * 1.12, 0.11, 'sine', 0.1, idx * 0.055);
-    });
-  }
-
-  public playReload(): void {
-    this.tone(310, 470, 0.08, 'square', 0.05);
-  }
-
-  public playAbility(): void {
-    this.tone(250, 780, 0.26, 'sawtooth', 0.09);
-  }
-
-  public playHeal(): void {
-    this.tone(390, 780, 0.24, 'sine', 0.12);
-  }
-
-  public playRevive(): void {
-    this.tone(440, 660, 0.14, 'sine', 0.12, 0);
-    this.tone(660, 990, 0.22, 'sine', 0.12, 0.12);
-  }
-
-  public playSwitch(): void {
-    this.tone(430, 310, 0.055, 'triangle', 0.055);
-  }
-
-  public playVictory(): void {
-    [523, 659, 784, 1046].forEach((f, i) => this.tone(f, f, 0.22, 'triangle', 0.12, i * 0.11));
-  }
-
-  public playDefeat(): void {
-    [320, 260, 196].forEach((f, i) => this.tone(f, f * 0.9, 0.26, 'sawtooth', 0.09, i * 0.14));
   }
 
   private tone(
