@@ -1,0 +1,211 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  calculateDamageImpact,
+  computeConeRaycastPointsXZ,
+  evaluateMatchOutcome,
+  hasLineOfSightXZ,
+  isPointVisibleInDarkness,
+  makeRectObstacle,
+  normalizeAngle,
+  raycastObstaclesXZ,
+  resolveCircleRectXZ,
+  updateFollowCameraYaw,
+} from './math';
+
+test('resolveCircleRectXZ pushes overlapping circle cleanly outside obstacle', () => {
+  const wall = makeRectObstacle(1, 'container', 10, 10, 4, 2, 2.8, {
+    blocksVision: true,
+    destructible: false,
+    hp: 400,
+  });
+  const pos = { x: 7.7, z: 10 };
+  const hit = resolveCircleRectXZ(pos, 0.7, wall);
+  assert.equal(hit, true);
+  assert.ok(pos.x <= wall.minX - 0.69, `Expected pos.x (${pos.x}) <= ${wall.minX - 0.7}`);
+});
+
+test('destroyed obstacles no longer block movement or line of sight', () => {
+  const crate = makeRectObstacle(2, 'crate', 5, 0, 2, 2, 1.3, {
+    blocksVision: true,
+    destructible: true,
+    hp: 60,
+  });
+  assert.equal(hasLineOfSightXZ(0, 0, 10, 0, [crate], true), false);
+  crate.destroyed = true;
+  assert.equal(hasLineOfSightXZ(0, 0, 10, 0, [crate], true), true);
+  const pos = { x: 5, z: 0 };
+  assert.equal(resolveCircleRectXZ(pos, 0.6, crate), false);
+});
+
+test('raycastObstaclesXZ hits closest obstacle along ray with correct normal', () => {
+  const near = makeRectObstacle(1, 'barrier', 6, 0, 2, 4, 1.1, {
+    blocksVision: false,
+    destructible: true,
+    hp: 150,
+  });
+  const far = makeRectObstacle(2, 'container', 14, 0, 4, 4, 2.8, {
+    blocksVision: true,
+    destructible: true,
+    hp: 350,
+  });
+  const hit = raycastObstaclesXZ(0, 0, 20, 0, [far, near], false);
+  assert.ok(hit);
+  assert.equal(hit.obs.id, 1);
+  assert.ok(Math.abs(hit.x - 5) < 0.01);
+  assert.equal(hit.nx, -1);
+});
+
+test('computeConeRaycastPointsXZ clips flashlight rays against vision-blocking containers', () => {
+  const container = makeRectObstacle(1, 'container', 10, 0, 2, 6, 2.8, {
+    blocksVision: true,
+    destructible: true,
+    hp: 360,
+  });
+  const pts = computeConeRaycastPointsXZ(0, 0, 0, 0.3, 25, [container], 10);
+  assert.equal(pts.length, 11);
+  // Center ray (index 5) must stop at container minX (x = 9)
+  assert.ok(Math.abs(pts[5].x - 9) < 0.05, `Expected center ray clipped at x=9, got ${pts[5].x}`);
+});
+
+test('calculateDamageImpact absorbs 60% into armor and 75% mitigation with shield', () => {
+  const normal = calculateDamageImpact({
+    hp: 100,
+    armor: 80,
+    incomingDamage: 50,
+    shieldActive: false,
+  });
+  assert.equal(normal.armorAfter, 50);
+  assert.equal(normal.hpAfter, 80);
+  assert.equal(normal.downedOrEliminated, false);
+
+  const shielded = calculateDamageImpact({
+    hp: 100,
+    armor: 80,
+    incomingDamage: 100,
+    shieldActive: true,
+  });
+  assert.equal(shielded.appliedDamage, 25);
+  assert.equal(shielded.armorAfter, 65);
+  assert.equal(shielded.hpAfter, 90);
+});
+
+test('evaluateMatchOutcome detects victory when only player squad remains', () => {
+  const win = evaluateMatchOutcome([
+    { teamId: 0, alive: true, isPlayer: true },
+    { teamId: 0, alive: true, isPlayer: false },
+    { teamId: 1, alive: false, isPlayer: false },
+  ]);
+  assert.deepEqual(win, { finished: true, victory: true, place: 1 });
+
+  const loss = evaluateMatchOutcome([
+    { teamId: 0, alive: false, isPlayer: true },
+    { teamId: 1, alive: true, isPlayer: false },
+    { teamId: 2, alive: true, isPlayer: false },
+  ]);
+  assert.deepEqual(loss, { finished: true, victory: false, place: 3 });
+});
+
+test('normalizeAngle wraps angles cleanly into [-PI, PI]', () => {
+  assert.ok(Math.abs(normalizeAngle(Math.PI * 3) - Math.PI) < 1e-6 || Math.abs(normalizeAngle(Math.PI * 3) + Math.PI) < 1e-6);
+  assert.ok(Math.abs(normalizeAngle(-Math.PI * 2)) < 1e-6);
+});
+
+test('updateFollowCameraYaw respects deadzone and smoothly rotates toward player angle', () => {
+  // Within deadzone -> zero camera drift
+  const steady = updateFollowCameraYaw(0, 0.15, 0.25, 3.0, 2.0, 0.1);
+  assert.equal(steady, 0);
+
+  // Outside deadzone -> rotates smoothly toward player angle
+  const turned = updateFollowCameraYaw(0, 1.2, 0.25, 3.0, 2.0, 0.1);
+  assert.ok(turned > 0 && turned <= 0.2001, `Expected smooth capped rotation, got ${turned}`);
+});
+
+test('isPointVisibleInDarkness reveals inside flashlight cone or near radius and hides behind walls or in darkness', () => {
+  const container = makeRectObstacle(1, 'container', 10, 0, 2, 6, 2.8, {
+    blocksVision: true,
+    destructible: true,
+    hp: 360,
+  });
+
+  // In front inside flashlight cone, before container -> visible
+  assert.equal(
+    isPointVisibleInDarkness({
+      ox: 0,
+      oz: 0,
+      aimAngle: 0,
+      tx: 7,
+      tz: 0,
+      nearRadius: 6,
+      coneRange: 24,
+      halfConeAngle: 0.4,
+      obstacles: [container],
+    }),
+    true,
+  );
+
+  // In front inside flashlight cone, BEHIND container -> hidden
+  assert.equal(
+    isPointVisibleInDarkness({
+      ox: 0,
+      oz: 0,
+      aimAngle: 0,
+      tx: 14,
+      tz: 0,
+      nearRadius: 6,
+      coneRange: 24,
+      halfConeAngle: 0.4,
+      obstacles: [container],
+    }),
+    false,
+  );
+
+  // Behind player, within close awareness radius -> visible
+  assert.equal(
+    isPointVisibleInDarkness({
+      ox: 0,
+      oz: 0,
+      aimAngle: 0,
+      tx: -4.5,
+      tz: 0,
+      nearRadius: 6,
+      coneRange: 24,
+      halfConeAngle: 0.4,
+      obstacles: [container],
+    }),
+    true,
+  );
+
+  // Behind player, beyond close awareness radius -> hidden in darkness
+  assert.equal(
+    isPointVisibleInDarkness({
+      ox: 0,
+      oz: 0,
+      aimAngle: 0,
+      tx: -11,
+      tz: 0,
+      nearRadius: 6,
+      coneRange: 24,
+      halfConeAngle: 0.4,
+      obstacles: [container],
+    }),
+    false,
+  );
+
+  // UAV active -> visible through walls & darkness
+  assert.equal(
+    isPointVisibleInDarkness({
+      ox: 0,
+      oz: 0,
+      aimAngle: 0,
+      tx: 14,
+      tz: 0,
+      nearRadius: 6,
+      coneRange: 24,
+      halfConeAngle: 0.4,
+      obstacles: [container],
+      uavActive: true,
+    }),
+    true,
+  );
+});

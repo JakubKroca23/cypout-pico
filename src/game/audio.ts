@@ -1,0 +1,294 @@
+import type { WeaponDef } from './types';
+
+export class TacticalAudio {
+  private ctx: AudioContext | null = null;
+  private noiseBuf: AudioBuffer | null = null;
+  private rainGain: GainNode | null = null;
+  private muted = false;
+
+  public init(): void {
+    const ua = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation;
+    if (ua && !ua.hasBeenActive) {
+      return;
+    }
+    if (this.ctx) {
+      if (this.ctx.state === 'suspended') {
+        void this.ctx.resume();
+      }
+      return;
+    }
+    try {
+      const AC =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AC) return;
+      this.ctx = new AC();
+      const sr = this.ctx.sampleRate;
+      this.noiseBuf = this.ctx.createBuffer(1, sr * 2, sr);
+      const data = this.noiseBuf.getChannelData(0);
+      for (let i = 0; i < data.length; i++) {
+        data[i] = Math.random() * 2 - 1;
+      }
+      this.startRainAmbience();
+    } catch {
+      // Audio unavailable in headless or restricted context
+    }
+  }
+
+  private startRainAmbience(): void {
+    if (!this.ctx || !this.noiseBuf) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    src.loop = true;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 1150;
+    filter.Q.value = 0.6;
+
+    this.rainGain = this.ctx.createGain();
+    this.rainGain.gain.value = this.muted ? 0 : 0.025;
+
+    src.connect(filter);
+    filter.connect(this.rainGain);
+    this.rainGain.connect(this.ctx.destination);
+    src.start();
+  }
+
+  public setMuted(mute: boolean): void {
+    this.muted = mute;
+    if (this.rainGain && this.ctx) {
+      this.rainGain.gain.setTargetAtTime(mute ? 0 : 0.025, this.ctx.currentTime, 0.05);
+    }
+  }
+
+  public isMuted(): boolean {
+    return this.muted;
+  }
+
+  public pauseAmbience(paused: boolean): void {
+    if (!this.rainGain || !this.ctx) return;
+    this.rainGain.gain.setTargetAtTime(paused || this.muted ? 0 : 0.025, this.ctx.currentTime, 0.05);
+  }
+
+  public playGunshot(sound: WeaponDef['sound'], distMeters: number, suppressed = false): void {
+    if (this.muted || !this.ctx || !this.noiseBuf) return;
+    const atten = Math.max(0, 1 - distMeters / 52);
+    if (atten <= 0.03) return;
+
+    const now = this.ctx.currentTime;
+    const pitchJitter = 0.92 + Math.random() * 0.16;
+
+    if (sound === 'rpg') {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(320 * pitchJitter, now);
+      bp.frequency.exponentialRampToValueAtTime(1150, now + 0.34);
+      bp.Q.value = 0.7;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.36 * atten, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(this.ctx.destination);
+      src.start(now);
+      src.stop(now + 0.4);
+      return;
+    }
+
+    const vol = atten * (suppressed ? 0.12 : 0.28);
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuf;
+
+    const flt = this.ctx.createBiquadFilter();
+    flt.type = suppressed ? 'highpass' : 'bandpass';
+    const baseFreq =
+      suppressed
+        ? 1850
+        : sound === 'shotgun'
+          ? 520
+          : sound === 'dmr'
+            ? 840
+            : sound === 'lmg'
+              ? 960
+              : sound === 'smg'
+                ? 1520
+                : 1180;
+    flt.frequency.setValueAtTime(baseFreq * pitchJitter, now);
+    flt.Q.value = 0.85;
+
+    const decay = suppressed ? 0.065 : sound === 'shotgun' ? 0.22 : sound === 'dmr' ? 0.24 : 0.11;
+    const nGain = this.ctx.createGain();
+    nGain.gain.setValueAtTime(vol * (sound === 'shotgun' ? 1.35 : 1), now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + decay);
+
+    noise.connect(flt);
+    flt.connect(nGain);
+    nGain.connect(this.ctx.destination);
+    noise.start(now);
+    noise.stop(now + decay + 0.02);
+
+    if (!suppressed) {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime((sound === 'shotgun' ? 128 : 176) * pitchJitter, now);
+      osc.frequency.exponentialRampToValueAtTime(36, now + 0.085);
+      const oGain = this.ctx.createGain();
+      oGain.gain.setValueAtTime(vol * 0.72, now);
+      oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+      osc.connect(oGain);
+      oGain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.1);
+    }
+  }
+
+  public playExplosion(distMeters: number): void {
+    if (this.muted || !this.ctx || !this.noiseBuf) return;
+    const atten = Math.max(0.05, 1 - distMeters / 68);
+    const now = this.ctx.currentTime;
+
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuf;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(520, now);
+    lp.frequency.exponentialRampToValueAtTime(48, now + 0.7);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.55 * atten, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.78);
+    noise.connect(lp);
+    lp.connect(g);
+    g.connect(this.ctx.destination);
+    noise.start(now);
+    noise.stop(now + 0.8);
+
+    const sub = this.ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(92, now);
+    sub.frequency.exponentialRampToValueAtTime(26, now + 0.36);
+    const sg = this.ctx.createGain();
+    sg.gain.setValueAtTime(0.35 * atten, now);
+    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    sub.connect(sg);
+    sg.connect(this.ctx.destination);
+    sub.start(now);
+    sub.stop(now + 0.4);
+  }
+
+  public playRicochet(distMeters: number): void {
+    if (this.muted || !this.ctx) return;
+    const atten = Math.max(0, 1 - distMeters / 30);
+    if (atten <= 0.08) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    const base = 1700 + Math.random() * 1400;
+    osc.frequency.setValueAtTime(base, now);
+    osc.frequency.exponentialRampToValueAtTime(base * 0.42, now + 0.075);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.045 * atten, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.09);
+  }
+
+  public playDestruction(type: 'wood' | 'concrete' | 'metal', distMeters: number): void {
+    if (this.muted || !this.ctx || !this.noiseBuf) return;
+    const atten = Math.max(0.06, 1 - distMeters / 48);
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    const flt = this.ctx.createBiquadFilter();
+    flt.type = 'lowpass';
+    flt.frequency.setValueAtTime(type === 'wood' ? 1200 : type === 'concrete' ? 760 : 540, now);
+    flt.frequency.exponentialRampToValueAtTime(75, now + 0.42);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.34 * atten, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+    src.connect(flt);
+    flt.connect(g);
+    g.connect(this.ctx.destination);
+    src.start(now);
+    src.stop(now + 0.48);
+  }
+
+  public playHitmarker(isKill = false): void {
+    this.tone(isKill ? 1380 : 960, isKill ? 2100 : 620, 0.065, 'triangle', 0.12);
+  }
+
+  public playPickup(highTier = false): void {
+    if (this.muted || !this.ctx) return;
+    const notes = highTier ? [580, 860, 1180] : [520, 820];
+    notes.forEach((f, idx) => {
+      this.tone(f, f * 1.12, 0.11, 'sine', 0.1, idx * 0.055);
+    });
+  }
+
+  public playReload(): void {
+    this.tone(310, 470, 0.08, 'square', 0.05);
+  }
+
+  public playAbility(): void {
+    this.tone(250, 780, 0.26, 'sawtooth', 0.09);
+  }
+
+  public playHeal(): void {
+    this.tone(390, 780, 0.24, 'sine', 0.12);
+  }
+
+  public playRevive(): void {
+    this.tone(440, 660, 0.14, 'sine', 0.12, 0);
+    this.tone(660, 990, 0.22, 'sine', 0.12, 0.12);
+  }
+
+  public playSwitch(): void {
+    this.tone(430, 310, 0.055, 'triangle', 0.055);
+  }
+
+  public playVictory(): void {
+    [523, 659, 784, 1046].forEach((f, i) => this.tone(f, f, 0.22, 'triangle', 0.12, i * 0.11));
+  }
+
+  public playDefeat(): void {
+    [320, 260, 196].forEach((f, i) => this.tone(f, f * 0.9, 0.26, 'sawtooth', 0.09, i * 0.14));
+  }
+
+  private tone(
+    f1: number,
+    f2: number,
+    dur: number,
+    type: OscillatorType,
+    vol: number,
+    delay = 0,
+  ): void {
+    if (this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime + delay;
+    const osc = this.ctx.createOscillator();
+    osc.type = type;
+    osc.frequency.setValueAtTime(f1, now);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, f2), now + dur);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(vol, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    osc.connect(g);
+    g.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + dur + 0.01);
+  }
+}
+
+export function triggerHaptic(pattern: number | number[]): void {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(pattern);
+    }
+  } catch {
+    // Haptics not supported
+  }
+}

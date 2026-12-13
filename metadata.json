@@ -1,0 +1,6 @@
+{
+  "name": "Echo Zone: Storm Ops",
+  "description": "Izometrická 3D taktická Battle Royale střílečka s fotorealistickými shadery, zničitelným terénem, časticovými efekty a intuitivním dotykovým ovládáním pro mobil i PC.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

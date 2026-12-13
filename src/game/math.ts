@@ -1,0 +1,405 @@
+import type { RectObstacle } from './types';
+
+export interface Vec2 {
+  x: number;
+  z: number;
+}
+
+export function clamp(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, val));
+}
+
+export function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+export function damp(current: number, target: number, lambda: number, dt: number): number {
+  return lerp(current, target, 1 - Math.exp(-lambda * dt));
+}
+
+export function dist2D(x1: number, z1: number, x2: number, z2: number): number {
+  return Math.hypot(x2 - x1, z2 - z1);
+}
+
+export function distSq2D(x1: number, z1: number, x2: number, z2: number): number {
+  const dx = x2 - x1;
+  const dz = z2 - z1;
+  return dx * dx + dz * dz;
+}
+
+export function normalizeAngle(a: number): number {
+  let r = a;
+  while (r > Math.PI) r -= Math.PI * 2;
+  while (r < -Math.PI) r += Math.PI * 2;
+  return r;
+}
+
+export function dampAngle(current: number, target: number, lambda: number, dt: number): number {
+  const diff = normalizeAngle(target - current);
+  return current + diff * (1 - Math.exp(-lambda * dt));
+}
+
+export function resolveCircleRectXZ(
+  pos: { x: number; z: number },
+  radius: number,
+  rect: Pick<RectObstacle, 'minX' | 'maxX' | 'minZ' | 'maxZ' | 'destroyed'>,
+): boolean {
+  if (rect.destroyed) return false;
+  const closestX = clamp(pos.x, rect.minX, rect.maxX);
+  const closestZ = clamp(pos.z, rect.minZ, rect.maxZ);
+  const dx = pos.x - closestX;
+  const dz = pos.z - closestZ;
+  const dSq = dx * dx + dz * dz;
+
+  if (dSq >= radius * radius) return false;
+
+  const d = Math.sqrt(dSq);
+  if (d > 1e-5) {
+    const push = radius - d;
+    pos.x += (dx / d) * push;
+    pos.z += (dz / d) * push;
+  } else {
+    const left = pos.x - rect.minX;
+    const right = rect.maxX - pos.x;
+    const top = pos.z - rect.minZ;
+    const bottom = rect.maxZ - pos.z;
+    const m = Math.min(left, right, top, bottom);
+    if (m === left) pos.x = rect.minX - radius;
+    else if (m === right) pos.x = rect.maxX + radius;
+    else if (m === top) pos.z = rect.minZ - radius;
+    else pos.z = rect.maxZ + radius;
+  }
+  return true;
+}
+
+export function segmentRectIntersectXZ(
+  x1: number,
+  z1: number,
+  x2: number,
+  z2: number,
+  rect: Pick<RectObstacle, 'minX' | 'maxX' | 'minZ' | 'maxZ' | 'destroyed'>,
+): { t: number; x: number; z: number; nx: number; nz: number } | null {
+  if (rect.destroyed) return null;
+  const dx = x2 - x1;
+  const dz = z2 - z1;
+  let t0 = 0;
+  let t1 = 1;
+  let nx = 0;
+  let nz = 0;
+
+  const checks: [number, number, number, number][] = [
+    [-dx, x1 - rect.minX, -1, 0],
+    [dx, rect.maxX - x1, 1, 0],
+    [-dz, z1 - rect.minZ, 0, -1],
+    [dz, rect.maxZ - z1, 0, 1],
+  ];
+
+  for (let i = 0; i < 4; i++) {
+    const [p, q, cnx, cnz] = checks[i];
+    if (Math.abs(p) < 1e-8) {
+      if (q < 0) return null;
+    } else {
+      const t = q / p;
+      if (p < 0) {
+        if (t > t1) return null;
+        if (t > t0) {
+          t0 = t;
+          nx = cnx;
+          nz = cnz;
+        }
+      } else {
+        if (t < t0) return null;
+        if (t < t1) t1 = t;
+      }
+    }
+  }
+
+  return {
+    t: t0,
+    x: x1 + dx * t0,
+    z: z1 + dz * t0,
+    nx,
+    nz,
+  };
+}
+
+export function raySegmentIntersect2D(
+  ox: number,
+  oz: number,
+  dx: number,
+  dz: number,
+  x1: number,
+  z1: number,
+  x2: number,
+  z2: number,
+): number | null {
+  const sx = x2 - x1;
+  const sz = z2 - z1;
+  const denom = dx * sz - dz * sx;
+  if (Math.abs(denom) < 1e-7) return null;
+  const qpx = x1 - ox;
+  const qpz = z1 - oz;
+  const t = (qpx * sz - qpz * sx) / denom;
+  const u = (qpx * dz - qpz * dx) / denom;
+  if (t >= 0 && u >= 0 && u <= 1) return t;
+  return null;
+}
+
+export function raycastObstaclesXZ(
+  x1: number,
+  z1: number,
+  x2: number,
+  z2: number,
+  obstacles: RectObstacle[],
+  visionOnly = false,
+): { t: number; x: number; z: number; nx: number; nz: number; obs: RectObstacle } | null {
+  let best: { t: number; x: number; z: number; nx: number; nz: number; obs: RectObstacle } | null = null;
+  const minX = Math.min(x1, x2);
+  const maxX = Math.max(x1, x2);
+  const minZ = Math.min(z1, z2);
+  const maxZ = Math.max(z1, z2);
+
+  for (let i = 0; i < obstacles.length; i++) {
+    const obs = obstacles[i];
+    if (obs.destroyed) continue;
+    if (visionOnly && !obs.blocksVision) continue;
+    if (obs.maxX < minX || obs.minX > maxX || obs.maxZ < minZ || obs.minZ > maxZ) continue;
+    const hit = segmentRectIntersectXZ(x1, z1, x2, z2, obs);
+    if (hit && (!best || hit.t < best.t)) {
+      best = { ...hit, obs };
+    }
+  }
+  return best;
+}
+
+export function hasLineOfSightXZ(
+  x1: number,
+  z1: number,
+  x2: number,
+  z2: number,
+  obstacles: RectObstacle[],
+  visionOnly = true,
+): boolean {
+  return raycastObstaclesXZ(x1, z1, x2, z2, obstacles, visionOnly) === null;
+}
+
+export function computeConeRaycastPointsXZ(
+  ox: number,
+  oz: number,
+  aimAngle: number,
+  halfAngle: number,
+  range: number,
+  obstacles: RectObstacle[],
+  steps = 28,
+): Vec2[] {
+  const nearbySegs: [number, number, number, number][] = [];
+  const pad = range + 2;
+  for (let i = 0; i < obstacles.length; i++) {
+    const o = obstacles[i];
+    if (o.destroyed || !o.blocksVision) continue;
+    if (o.minX > ox + pad || o.maxX < ox - pad || o.minZ > oz + pad || o.maxZ < oz - pad) continue;
+    for (let s = 0; s < o.segments.length; s++) {
+      nearbySegs.push(o.segments[s]);
+    }
+  }
+
+  const pts: Vec2[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const a = aimAngle - halfAngle + (halfAngle * 2 * i) / steps;
+    const dx = Math.cos(a);
+    const dz = Math.sin(a);
+    let closest = range;
+    for (let s = 0; s < nearbySegs.length; s++) {
+      const seg = nearbySegs[s];
+      const t = raySegmentIntersect2D(ox, oz, dx, dz, seg[0], seg[1], seg[2], seg[3]);
+      if (t !== null && t < closest) closest = t;
+    }
+    pts.push({ x: ox + dx * closest, z: oz + dz * closest });
+  }
+  return pts;
+}
+
+/**
+ * Smoothly rotates camera yaw to follow the player's facing angle once
+ * the player looks beyond a forward deadzone cone, capped to a comfortable
+ * max angular speed so looking around corners feels steady and natural.
+ */
+export function updateFollowCameraYaw(
+  currentYaw: number,
+  playerAngle: number,
+  deadzoneRad: number,
+  followLambda: number,
+  maxSpeedRadPerSec: number,
+  dt: number,
+): number {
+  const diff = normalizeAngle(playerAngle - currentYaw);
+  const absDiff = Math.abs(diff);
+  if (absDiff <= deadzoneRad) return currentYaw;
+
+  const excess = diff - Math.sign(diff) * deadzoneRad;
+  const rawStep = excess * (1 - Math.exp(-followLambda * dt));
+  const maxStep = maxSpeedRadPerSec * dt;
+  const clampedStep = clamp(rawStep, -maxStep, maxStep);
+  return normalizeAngle(currentYaw + clampedStep);
+}
+
+/**
+ * Pure darkness / fog-of-war visibility check:
+ * Visible if UAV active, or within close awareness radius (with LOS),
+ * or inside the flashlight beam cone (with LOS).
+ */
+export function isPointVisibleInDarkness(params: {
+  ox: number;
+  oz: number;
+  aimAngle: number;
+  tx: number;
+  tz: number;
+  nearRadius: number;
+  coneRange: number;
+  halfConeAngle: number;
+  obstacles: RectObstacle[];
+  uavActive?: boolean;
+}): boolean {
+  if (params.uavActive) return true;
+  const dx = params.tx - params.ox;
+  const dz = params.tz - params.oz;
+  const dist = Math.hypot(dx, dz);
+
+  if (dist > Math.max(params.nearRadius, params.coneRange)) {
+    return false;
+  }
+
+  const inNear = dist <= params.nearRadius;
+  let inCone = false;
+  if (!inNear && dist <= params.coneRange) {
+    const angToTarget = Math.atan2(dz, dx);
+    const angDiff = Math.abs(normalizeAngle(angToTarget - params.aimAngle));
+    inCone = angDiff <= params.halfConeAngle;
+  }
+
+  if (!inNear && !inCone) return false;
+  return hasLineOfSightXZ(params.ox, params.oz, params.tx, params.tz, params.obstacles, true);
+}
+
+export interface DamageResult {
+  hpAfter: number;
+  armorAfter: number;
+  appliedDamage: number;
+  downedOrEliminated: boolean;
+}
+
+export function calculateDamageImpact(params: {
+  hp: number;
+  armor: number;
+  incomingDamage: number;
+  shieldActive: boolean;
+  ignoreArmor?: boolean;
+}): DamageResult {
+  let dmg = Math.max(0, params.incomingDamage);
+  if (params.shieldActive && !params.ignoreArmor) {
+    dmg *= 0.25;
+  }
+
+  let armorAfter = params.armor;
+  let hpDmg = dmg;
+  if (!params.ignoreArmor && armorAfter > 0) {
+    const absorbed = Math.min(armorAfter, dmg * 0.6);
+    armorAfter = Math.max(0, armorAfter - absorbed);
+    hpDmg = dmg - absorbed;
+  }
+
+  const hpAfter = Math.max(0, params.hp - hpDmg);
+  return {
+    hpAfter,
+    armorAfter,
+    appliedDamage: dmg,
+    downedOrEliminated: hpAfter <= 0,
+  };
+}
+
+export function evaluateMatchOutcome(
+  units: { teamId: number; alive: boolean; isPlayer: boolean }[],
+): { finished: boolean; victory: boolean; place: number } {
+  const player = units.find((u) => u.isPlayer);
+  const aliveTeams = new Set<number>();
+  for (const u of units) {
+    if (u.alive) aliveTeams.add(u.teamId);
+  }
+  const playerTeamAlive = aliveTeams.has(0);
+
+  if (!player || !player.alive) {
+    return {
+      finished: true,
+      victory: false,
+      place: clamp(aliveTeams.size + (playerTeamAlive ? 0 : 1), 1, 6),
+    };
+  }
+  if (aliveTeams.size <= 1 && playerTeamAlive) {
+    return {
+      finished: true,
+      victory: true,
+      place: 1,
+    };
+  }
+  return {
+    finished: false,
+    victory: false,
+    place: aliveTeams.size,
+  };
+}
+
+export function makeRectObstacle(
+  id: number,
+  type: RectObstacle['type'],
+  x: number,
+  z: number,
+  w: number,
+  d: number,
+  h: number,
+  opts: {
+    blocksVision: boolean;
+    destructible: boolean;
+    hp: number;
+    explosive?: boolean;
+    styleIndex?: number;
+    serial?: string;
+  },
+): RectObstacle {
+  const minX = x - w / 2;
+  const maxX = x + w / 2;
+  const minZ = z - d / 2;
+  const maxZ = z + d / 2;
+  return {
+    id,
+    type,
+    x,
+    z,
+    w,
+    d,
+    h,
+    minX,
+    maxX,
+    minZ,
+    maxZ,
+    blocksVision: opts.blocksVision,
+    destructible: opts.destructible,
+    explosive: opts.explosive,
+    hp: opts.hp,
+    maxHp: opts.hp,
+    destroyed: false,
+    styleIndex: opts.styleIndex ?? 0,
+    serial: opts.serial ?? '',
+    segments: [
+      [minX, minZ, maxX, minZ],
+      [maxX, minZ, maxX, maxZ],
+      [maxX, maxZ, minX, maxZ],
+      [minX, maxZ, minX, minZ],
+    ],
+    corners: [
+      [minX, minZ],
+      [maxX, minZ],
+      [maxX, maxZ],
+      [minX, maxZ],
+    ],
+  };
+}
