@@ -256,3 +256,19 @@ export const AutoFireIcon: React.FC<{ className?: string }> = ({ className = 'w-
     <path d="M12 2v3M12 19v3M2 12h3M19 12h3" strokeLinecap="round" />
   </svg>
 );
+
+export const MeleeIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={className} aria-hidden="true">
+    <path d="M5 19L14.5 9.5" strokeLinecap="round" />
+    <path d="M13.2 8.2l2.6-2.6 2.6 2.6-2.6 2.6-2.6-2.6z" />
+    <path d="M19 5L9.5 14.5" strokeLinecap="round" />
+    <path d="M8.2 13.2l-2.6 2.6 2.6 2.6 2.6-2.6-2.6-2.6z" />
+  </svg>
+);
+
+export const ShieldIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={className} aria-hidden="true">
+    <path d="M12 3l7 3v5.5c0 4.2-2.7 7.4-7 9.5-4.3-2.1-7-5.3-7-9.5V6l7-3z" />
+    <path d="M9.5 12.2l1.8 1.8 3.4-3.6" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);

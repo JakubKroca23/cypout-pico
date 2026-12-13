@@ -134,7 +134,7 @@ test('touch camera locks to facing so aim stays screen-up while world yaws', () 
   // Right stick horizontal turns world yaw; deadzone ignores thumb noise
   assert.equal(applyTouchStickWorldYaw(facing, 0.1, 0.016, 2.05, 0.2), facing);
   const yawed = applyTouchStickWorldYaw(facing, 1, 0.5, 2.05, 0.2);
-  assert.ok(normalizeAngle(yawed - facing) < 0, 'stick right should decrease yaw (clockwise on XZ)');
+  assert.ok(normalizeAngle(yawed - facing) > 0, 'stick right should increase yaw (match finger)');
   assert.ok(Math.abs(normalizeAngle(yawed - facing)) > 0.5);
 
   // After turn, camera yaw must equal facing (screen-up lock)

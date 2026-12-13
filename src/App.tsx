@@ -11,6 +11,27 @@ import { TitleScreen } from './components/TitleScreen';
 import { GameHUD } from './components/GameHUD';
 import { LoadingScreen } from './components/LoadingScreen';
 import { GameOverModal, PauseModal } from './components/Modals';
+import { RotateLandscapeOverlay } from './components/RotateLandscapeOverlay';
+
+function isPortraitOrientation(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.matchMedia?.('(orientation: portrait)').matches) return true;
+  return window.innerHeight > window.innerWidth;
+}
+
+async function tryLockLandscape(): Promise<boolean> {
+  const orientation = screen.orientation as ScreenOrientation & {
+    lock?: (orientation: string) => Promise<void>;
+  };
+  if (!orientation?.lock) return false;
+  try {
+    await orientation.lock('landscape');
+    return true;
+  } catch {
+    // Browsers often reject lock outside fullscreen / without user gesture.
+    return false;
+  }
+}
 
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -22,6 +43,41 @@ export default function App() {
   const [records, setRecords] = useState<SavedRecords>(() => loadRecords());
   /** Covers match rebuild gap so TitleScreen does not freeze without feedback */
   const [matchLoading, setMatchLoading] = useState(false);
+  const [portraitBlocked, setPortraitBlocked] = useState(() => isPortraitOrientation());
+
+  // Landscape-only: try Screen Orientation lock; fall back to rotate overlay.
+  useEffect(() => {
+    const syncPortrait = () => {
+      const portrait = isPortraitOrientation();
+      setPortraitBlocked(portrait);
+      if (!portrait) {
+        void tryLockLandscape();
+      }
+    };
+
+    syncPortrait();
+    void tryLockLandscape();
+
+    const onGestureLock = () => {
+      void tryLockLandscape();
+    };
+
+    window.addEventListener('orientationchange', syncPortrait);
+    window.addEventListener('resize', syncPortrait);
+    window.addEventListener('pointerdown', onGestureLock, { passive: true });
+    window.addEventListener('touchstart', onGestureLock, { passive: true });
+
+    const orientation = screen.orientation;
+    orientation?.addEventListener?.('change', syncPortrait);
+
+    return () => {
+      window.removeEventListener('orientationchange', syncPortrait);
+      window.removeEventListener('resize', syncPortrait);
+      window.removeEventListener('pointerdown', onGestureLock);
+      window.removeEventListener('touchstart', onGestureLock);
+      orientation?.removeEventListener?.('change', syncPortrait);
+    };
+  }, []);
 
   // Initialize Three.js WebGL engine exactly once in an isolated mount ref
   useEffect(() => {
@@ -145,6 +201,10 @@ export default function App() {
       )}
 
       {showLoading && <LoadingScreen detail={loadingDetail} />}
+
+      <div className="ez-rotate-host">
+        {portraitBlocked && <RotateLandscapeOverlay />}
+      </div>
     </main>
   );
 }
