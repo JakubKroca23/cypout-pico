@@ -230,7 +230,8 @@
 @media (prefers-reduced-motion: reduce) {
   .ez-radar-sweep,
   .ez-radar-blip,
-  .ez-load-dot {
+  .ez-load-dot,
+  .ez-rotate-overlay__phone {
     animation: none;
   }
 
@@ -241,5 +242,156 @@
   .ez-radar-blip,
   .ez-load-dot {
     opacity: 0.7;
+  }
+}
+
+/* —— Landscape-only lock / portrait rotate gate —— */
+.ez-rotate-overlay {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background:
+    radial-gradient(ellipse at 50% 40%, rgba(14, 28, 44, 0.96) 0%, #070b10 100%);
+  pointer-events: auto;
+}
+
+.ez-rotate-overlay__card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.ez-rotate-overlay__phone {
+  width: 42px;
+  height: 68px;
+  border-radius: 8px;
+  border: 2px solid rgba(148, 186, 224, 0.55);
+  background: rgba(11, 17, 25, 0.9);
+  position: relative;
+  animation: ez-rotate-hint 1.6s ease-in-out infinite;
+}
+
+.ez-rotate-overlay__phone::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: 6px;
+  width: 10px;
+  height: 3px;
+  margin-left: -5px;
+  border-radius: 2px;
+  background: rgba(148, 186, 224, 0.45);
+}
+
+.ez-rotate-overlay__arrow {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 18px;
+  height: 18px;
+  border-top: 2px solid #38bdf8;
+  border-right: 2px solid #38bdf8;
+  transform: rotate(45deg);
+  opacity: 0.9;
+}
+
+@keyframes ez-rotate-hint {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  40% {
+    transform: rotate(90deg);
+  }
+  55% {
+    transform: rotate(90deg);
+  }
+}
+
+@media (orientation: portrait) {
+  .ez-rotate-overlay {
+    display: flex;
+  }
+}
+
+/*
+ * Landscape phones are often wider than Tailwind `sm` (640px) but short.
+ * Size the combat column by viewport height so it clears the radar.
+ */
+.ez-combat-stack {
+  gap: 0.35rem;
+}
+
+.ez-combat-btn {
+  width: 2.15rem;
+  height: 2.15rem;
+}
+
+.ez-combat-btn--reload {
+  width: 2.4rem;
+  height: 2.4rem;
+}
+
+.ez-combat-auto {
+  height: 1.45rem;
+  padding-inline: 0.4rem;
+  font-size: 9px;
+}
+
+.ez-minimap {
+  width: 4.6rem;
+  height: 4.6rem;
+}
+
+@media (min-height: 480px) {
+  .ez-combat-stack {
+    gap: 0.55rem;
+  }
+
+  .ez-combat-btn {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+
+  .ez-combat-btn--reload {
+    width: 3.25rem;
+    height: 3.25rem;
+  }
+
+  .ez-combat-auto {
+    height: 1.85rem;
+    padding-inline: 0.5rem;
+    font-size: 10px;
+  }
+
+  .ez-minimap {
+    width: 6.5rem;
+    height: 6.5rem;
+  }
+}
+
+@media (min-height: 700px) {
+  .ez-combat-stack {
+    gap: 0.65rem;
+  }
+
+  .ez-combat-btn {
+    width: 3rem;
+    height: 3rem;
+  }
+
+  .ez-combat-btn--reload {
+    width: 3.5rem;
+    height: 3.5rem;
+  }
+
+  .ez-minimap {
+    width: 8.25rem;
+    height: 8.25rem;
   }
 }

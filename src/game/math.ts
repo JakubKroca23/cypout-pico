@@ -302,9 +302,9 @@ export function applyTouchStickWorldYaw(
   if (Math.abs(stickDx) <= deadzone) return currentAngle;
   const deflect = (Math.abs(stickDx) - deadzone) / (1 - deadzone);
   const signed = Math.sign(stickDx) * deflect;
-  // Stick right (positive dx) turns clockwise in XZ → negative yaw delta,
-  // matching the previous echo-zone / natural thumb feel.
-  return normalizeAngle(currentAngle - signed * yawSpeedRadPerSec * dt);
+  // Stick right (positive dx) increases yaw so the arena turn matches finger
+  // direction under the fixed screen-up camera (character stays facing up).
+  return normalizeAngle(currentAngle + signed * yawSpeedRadPerSec * dt);
 }
 
 /**
