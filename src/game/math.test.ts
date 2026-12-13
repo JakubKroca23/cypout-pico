@@ -1,15 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  applyTouchStickWorldYaw,
   calculateDamageImpact,
   computeConeRaycastPointsXZ,
   evaluateMatchOutcome,
   hasLineOfSightXZ,
   isPointVisibleInDarkness,
   makeRectObstacle,
+  moveInputToWorldXZ,
   normalizeAngle,
   raycastObstaclesXZ,
   resolveCircleRectXZ,
+  touchCameraYawFromFacing,
   updateFollowCameraYaw,
 } from './math';
 
@@ -119,6 +122,33 @@ test('updateFollowCameraYaw respects deadzone and smoothly rotates toward player
   // Outside deadzone -> rotates smoothly toward player angle
   const turned = updateFollowCameraYaw(0, 1.2, 0.25, 3.0, 2.0, 0.1);
   assert.ok(turned > 0 && turned <= 0.2001, `Expected smooth capped rotation, got ${turned}`);
+});
+
+test('touch camera locks to facing so aim stays screen-up while world yaws', () => {
+  const facing = -Math.PI * 0.25;
+  assert.equal(touchCameraYawFromFacing(facing), facing);
+
+  // Right stick horizontal turns world yaw; deadzone ignores thumb noise
+  assert.equal(applyTouchStickWorldYaw(facing, 0.1, 0.016, 2.05, 0.2), facing);
+  const yawed = applyTouchStickWorldYaw(facing, 1, 0.5, 2.05, 0.2);
+  assert.ok(normalizeAngle(yawed - facing) < 0, 'stick right should decrease yaw (clockwise on XZ)');
+  assert.ok(Math.abs(normalizeAngle(yawed - facing)) > 0.5);
+
+  // After turn, camera yaw must equal facing (screen-up lock)
+  assert.equal(touchCameraYawFromFacing(yawed), yawed);
+});
+
+test('moveInputToWorldXZ is screen-relative to facing (stick up = along aim)', () => {
+  // Facing +X (angle 0): stick up → +X, stick right → +Z
+  const forward = moveInputToWorldXZ(0, 1, 0);
+  assert.ok(Math.abs(forward.x - 1) < 1e-9 && Math.abs(forward.z) < 1e-9);
+
+  const strafe = moveInputToWorldXZ(1, 0, 0);
+  assert.ok(Math.abs(strafe.x) < 1e-9 && Math.abs(strafe.z - 1) < 1e-9);
+
+  // Facing +Z (angle PI/2): stick up → +Z
+  const alongZ = moveInputToWorldXZ(0, 1, Math.PI / 2);
+  assert.ok(Math.abs(alongZ.x) < 1e-9 && Math.abs(alongZ.z - 1) < 1e-9);
 });
 
 test('isPointVisibleInDarkness reveals inside flashlight cone or near radius and hides behind walls or in darkness', () => {

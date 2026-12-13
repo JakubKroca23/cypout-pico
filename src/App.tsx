@@ -9,15 +9,19 @@ import { loadRecords } from './game/records';
 import type { ClassKey, HudSnapshot, SavedRecords, ScopeLevel } from './game/types';
 import { TitleScreen } from './components/TitleScreen';
 import { GameHUD } from './components/GameHUD';
+import { LoadingScreen } from './components/LoadingScreen';
 import { GameOverModal, PauseModal } from './components/Modals';
 
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<TacticalGameEngine | null>(null);
+  const matchLoadGenRef = useRef(0);
 
   const [selectedClass, setSelectedClass] = useState<ClassKey>('assault');
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [records, setRecords] = useState<SavedRecords>(() => loadRecords());
+  /** Covers match rebuild gap so TitleScreen does not freeze without feedback */
+  const [matchLoading, setMatchLoading] = useState(false);
 
   // Initialize Three.js WebGL engine exactly once in an isolated mount ref
   useEffect(() => {
@@ -48,8 +52,26 @@ export default function App() {
   }, []);
 
   const handleStart = useCallback(() => {
-    engineRef.current?.startMatch(selectedClass);
-  }, [selectedClass]);
+    const engine = engineRef.current;
+    if (!engine || matchLoading) return;
+
+    const gen = ++matchLoadGenRef.current;
+    setMatchLoading(true);
+
+    // Paint the loading overlay for at least one frame before the sync arena rebuild
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (matchLoadGenRef.current !== gen) return;
+        try {
+          engine.startMatch(selectedClass);
+        } finally {
+          if (matchLoadGenRef.current === gen) {
+            setMatchLoading(false);
+          }
+        }
+      });
+    });
+  }, [selectedClass, matchLoading]);
 
   const handleMinimapRef = useCallback((canvas: HTMLCanvasElement | null) => {
     engineRef.current?.setMinimapCanvas(canvas);
@@ -68,12 +90,16 @@ export default function App() {
   const handleFirePulse = useCallback(() => engineRef.current?.triggerFirePulse(), []);
   const handleReturnTitle = useCallback(() => engineRef.current?.returnToTitle(), []);
 
+  const bootLoading = !hud;
+  const showLoading = bootLoading || matchLoading;
+  const loadingDetail = bootLoading ? 'INICIALIZACE SYSTÉMŮ' : 'NASAZENÍ DO BOJE';
+
   return (
     <main className="relative w-full h-full overflow-hidden bg-[#070b10]">
       {/* Dedicated WebGL canvas mount — React never renders children inside */}
       <div ref={mountRef} className="fixed inset-0 w-full h-full" />
 
-      {hud && hud.phase === 'title' && (
+      {hud && hud.phase === 'title' && !matchLoading && (
         <TitleScreen
           selectedClass={selectedClass}
           records={records}
@@ -83,7 +109,7 @@ export default function App() {
         />
       )}
 
-      {hud && (hud.phase === 'playing' || hud.phase === 'paused') && (
+      {hud && (hud.phase === 'playing' || hud.phase === 'paused') && !matchLoading && (
         <GameHUD
           hud={hud}
           onMinimapRef={handleMinimapRef}
@@ -101,7 +127,7 @@ export default function App() {
         />
       )}
 
-      {hud && hud.phase === 'paused' && (
+      {hud && hud.phase === 'paused' && !matchLoading && (
         <PauseModal
           onResume={handleTogglePause}
           onRestart={handleStart}
@@ -109,7 +135,7 @@ export default function App() {
         />
       )}
 
-      {hud && hud.phase === 'gameover' && hud.endResult && (
+      {hud && hud.phase === 'gameover' && hud.endResult && !matchLoading && (
         <GameOverModal
           result={hud.endResult}
           records={records}
@@ -117,6 +143,8 @@ export default function App() {
           onReturnTitle={handleReturnTitle}
         />
       )}
+
+      {showLoading && <LoadingScreen detail={loadingDetail} />}
     </main>
   );
 }
