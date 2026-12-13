@@ -207,9 +207,86 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       </div>
 
       {/* ================================================================ */}
-      {/* TOP-LEFT KILLFEED & STORM WARNING                                */}
+      {/* TOP-LEFT: MOBILE VITALS (HP / ARMOR / SQUAD) + KILLFEED           */}
+      {/* Desktop keeps vitals bottom-left; killfeed stays top on both.    */}
       {/* ================================================================ */}
       <div className="fixed top-9 left-2.5 sm:top-3.5 sm:left-4 flex flex-col gap-1 max-w-[165px] sm:max-w-[260px]">
+        {/* Mobile-only vitals — frees bottom-left for the move stick */}
+        <div className="sm:hidden flex flex-col gap-1 w-[142px]">
+          <div className="flex flex-col gap-1">
+            {hud.squad.map((mate) => {
+              const matePct = mate.maxHp > 0 ? Math.max(0, Math.min(100, (mate.hp / mate.maxHp) * 100)) : 0;
+              return (
+                <div
+                  key={mate.id}
+                  className="flex items-center gap-1.5 px-1.5 py-1 rounded-sm tac-hud-surface"
+                  style={{ opacity: mate.alive ? 1 : 0.48 }}
+                >
+                  <SquadAvatar alive={mate.alive} downed={mate.downed} className="w-4 h-4 shrink-0" />
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between text-[9px] leading-none mb-0.5">
+                      <span className="font-mono-num font-semibold text-slate-200 truncate">{mate.name}</span>
+                      {mate.downed && mate.alive && (
+                        <span className="text-red-400 font-bold">
+                          {mate.reviveProgress > 0 ? `${Math.round(mate.reviveProgress * 100)}%` : 'KO'}
+                        </span>
+                      )}
+                      {!mate.alive && <span className="text-slate-500">KIA</span>}
+                    </div>
+                    <div className="h-1 bg-slate-800 rounded-xs overflow-hidden">
+                      <div
+                        className="h-full transition-all duration-150"
+                        style={{
+                          width: `${mate.alive ? (mate.downed ? Math.max(8, mate.bleedHp) : matePct) : 0}%`,
+                          background: mate.downed ? '#ef4444' : '#e2e8f0',
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="px-2 py-1.5 rounded-sm tac-hud-surface flex flex-col gap-1">
+            <div className="flex items-center gap-1.5">
+              <span className="w-6 text-[9px] font-mono-num font-semibold text-slate-300">HP</span>
+              <div className="relative flex-1 h-2 bg-slate-900 rounded-xs overflow-hidden border border-slate-700/70">
+                <div
+                  className="absolute inset-y-0 left-0 bg-amber-200/80 transition-all duration-300"
+                  style={{ width: `${hpGhostPct}%` }}
+                />
+                <div
+                  className="absolute inset-y-0 left-0 transition-all duration-100"
+                  style={{
+                    width: `${hpPct}%`,
+                    background: hpPct <= 30 ? '#ef4444' : 'linear-gradient(90deg, #22c55e, #4ade80)',
+                  }}
+                />
+              </div>
+              <span className="w-9 text-right font-mono-num text-[9px] font-bold text-slate-100">
+                {Math.ceil(hud.hp)}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <span className="w-6 text-[9px] font-mono-num font-semibold text-slate-400">BRN</span>
+              <div className="relative flex-1 h-1.5 bg-slate-900 rounded-xs overflow-hidden border border-slate-700/70">
+                <div
+                  className="h-full transition-all duration-150"
+                  style={{
+                    width: `${armorPct}%`,
+                    background: 'linear-gradient(90deg, #0284c7, #38bdf8)',
+                  }}
+                />
+              </div>
+              <span className="w-9 text-right font-mono-num text-[9px] font-semibold text-sky-300">
+                {Math.ceil(hud.armor)}
+              </span>
+            </div>
+          </div>
+        </div>
+
         {hud.killFeed.slice(0, 3).map((item) => (
           <div
             key={item.id}
@@ -362,9 +439,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {/* ================================================================ */}
       {/* RESTING & ACTIVE DUAL-THUMBSTICK VISUALS (MOBILE / TOUCH)        */}
       {/* ================================================================ */}
+      {/* Resting move stick — bottom-left only; vitals live at top on mobile */}
       {hud.isTouchDevice && !hud.leftStick.active && (
         <div
-          className="fixed left-5 bottom-36 w-20 h-20 rounded-full flex items-center justify-center opacity-35"
+          className="fixed left-5 bottom-8 w-20 h-20 rounded-full flex items-center justify-center opacity-35"
           style={{
             border: '1.5px solid rgba(186, 214, 242, 0.55)',
             background: 'radial-gradient(circle, rgba(15,23,35,0.18), rgba(15,23,35,0.48))',
@@ -425,10 +503,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       )}
 
       {/* ================================================================ */}
-      {/* BOTTOM-LEFT SQUAD STATUS + HP / ARMOR BARS                       */}
+      {/* DESKTOP-ONLY BOTTOM-LEFT SQUAD + HP / ARMOR                      */}
+      {/* Mobile vitals live in the top-left column above.                 */}
       {/* ================================================================ */}
-      <div className="fixed bottom-2.5 left-2.5 sm:bottom-4 sm:left-4 flex flex-col gap-1 sm:gap-1.5 w-[142px] sm:w-[238px]">
-        {/* Squadmates */}
+      <div className="hidden sm:flex fixed bottom-4 left-4 flex-col gap-1.5 w-[238px]">
         <div className="flex flex-col gap-1">
           {hud.squad.map((mate) => {
             const matePct = mate.maxHp > 0 ? Math.max(0, Math.min(100, (mate.hp / mate.maxHp) * 100)) : 0;
@@ -438,9 +516,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 className="flex items-center gap-1.5 px-1.5 py-1 rounded-sm tac-hud-surface"
                 style={{ opacity: mate.alive ? 1 : 0.48 }}
               >
-                <SquadAvatar alive={mate.alive} downed={mate.downed} className="w-4 h-4 sm:w-6 sm:h-6 shrink-0" />
+                <SquadAvatar alive={mate.alive} downed={mate.downed} className="w-6 h-6 shrink-0" />
                 <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between text-[9px] sm:text-[10px] leading-none mb-0.5 sm:mb-1">
+                  <div className="flex items-center justify-between text-[10px] leading-none mb-1">
                     <span className="font-mono-num font-semibold text-slate-200 truncate">{mate.name}</span>
                     {mate.downed && mate.alive && (
                       <span className="text-red-400 font-bold">
@@ -464,14 +542,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           })}
         </div>
 
-        {/* Player HP & ARMOR */}
-        <div className="px-2 py-1.5 sm:px-2.5 sm:py-2 rounded-sm tac-hud-surface flex flex-col gap-1 sm:gap-1.5">
-          {/* HP */}
-          <div className="flex items-center gap-1.5 sm:gap-2">
-            <span className="w-6 sm:w-10 text-[9px] sm:text-[10px] font-mono-num font-semibold text-slate-300">
-              HP
-            </span>
-            <div className="relative flex-1 h-2 sm:h-3 bg-slate-900 rounded-xs overflow-hidden border border-slate-700/70">
+        <div className="px-2.5 py-2 rounded-sm tac-hud-surface flex flex-col gap-1.5">
+          <div className="flex items-center gap-2">
+            <span className="w-10 text-[10px] font-mono-num font-semibold text-slate-300">HP</span>
+            <div className="relative flex-1 h-3 bg-slate-900 rounded-xs overflow-hidden border border-slate-700/70">
               <div
                 className="absolute inset-y-0 left-0 bg-amber-200/80 transition-all duration-300"
                 style={{ width: `${hpGhostPct}%` }}
@@ -484,18 +558,15 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 }}
               />
             </div>
-            <span className="w-9 sm:w-14 text-right font-mono-num text-[9px] sm:text-[11px] font-bold text-slate-100">
+            <span className="w-14 text-right font-mono-num text-[11px] font-bold text-slate-100">
               {Math.ceil(hud.hp)}
-              <span className="hidden sm:inline text-slate-400">/{hud.maxHp}</span>
+              <span className="text-slate-400">/{hud.maxHp}</span>
             </span>
           </div>
 
-          {/* ARMOR */}
-          <div className="flex items-center gap-1.5 sm:gap-2">
-            <span className="w-6 sm:w-10 text-[9px] sm:text-[10px] font-mono-num font-semibold text-slate-400">
-              BRN
-            </span>
-            <div className="relative flex-1 h-1.5 sm:h-2.5 bg-slate-900 rounded-xs overflow-hidden border border-slate-700/70">
+          <div className="flex items-center gap-2">
+            <span className="w-10 text-[10px] font-mono-num font-semibold text-slate-400">BRN</span>
+            <div className="relative flex-1 h-2.5 bg-slate-900 rounded-xs overflow-hidden border border-slate-700/70">
               <div
                 className="h-full transition-all duration-150"
                 style={{
@@ -504,31 +575,81 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 }}
               />
             </div>
-            <span className="w-9 sm:w-14 text-right font-mono-num text-[9px] sm:text-[11px] font-semibold text-sky-300">
+            <span className="w-14 text-right font-mono-num text-[11px] font-semibold text-sky-300">
               {Math.ceil(hud.armor)}
-              <span className="hidden sm:inline text-slate-400">/{hud.maxArmor}</span>
+              <span className="text-slate-400">/{hud.maxArmor}</span>
             </span>
           </div>
         </div>
       </div>
 
       {/* ================================================================ */}
-      {/* BOTTOM-RIGHT TACTICAL ACTIONS & WEAPON SWITCHER                  */}
-      {/* Ergonomic 2-tier arc on narrow mobile so ZERO overlap with left! */}
+      {/* RIGHT TACTICAL ACTIONS & WEAPON SWITCHER                         */}
+      {/* Mobile: raised mid-right for thumb reach, clear of bezel+stick.  */}
+      {/* Desktop: classic bottom-right cluster.                           */}
       {/* ================================================================ */}
-      <div className="fixed bottom-2.5 right-2.5 sm:bottom-4 sm:right-4 flex flex-col items-end gap-1.5 sm:gap-2">
-        {/* Top row on mobile: Fire pulse + Class Ability; on desktop all 4 sit in one row */}
-        <div className="pointer-events-auto flex flex-col sm:flex-row items-end gap-1.5 sm:gap-2">
-          {/* Touch Fire pulse + Utility trio arranged compactly */}
-          <div className="flex items-center gap-1.5 sm:gap-2 order-2 sm:order-1">
-            {/* Reload */}
+      <div className="fixed bottom-28 right-2.5 sm:bottom-4 sm:right-4 flex flex-col items-end gap-2.5 sm:gap-2 pb-[env(safe-area-inset-bottom,0px)]">
+        {/* Weapon card above combat buttons on mobile so ammo stays readable */}
+        <div className="pointer-events-auto flex items-stretch gap-1.5 sm:gap-1.5 order-1 sm:order-2">
+          <button
+            type="button"
+            tabIndex={-1}
+            onClick={blurAfterClick(() => onSwitchWeapon(secondarySlotIdx))}
+            aria-label={`Přepnout na ${secondaryWeapon.name}`}
+            className="px-1.5 sm:px-2 py-1.5 sm:py-1.5 rounded-sm tac-hud-surface flex flex-col justify-center sm:justify-between items-center sm:items-end opacity-80 hover:opacity-100 cursor-pointer"
+          >
+            <span className="text-[9px] font-mono-num font-bold text-sky-300 sm:text-slate-400">
+              <span className="sm:hidden">{secondarySlotIdx + 1}</span>
+              <span className="hidden sm:inline">[{secondarySlotIdx + 1}] {secondaryWeapon.name}</span>
+            </span>
+            <span className="hidden sm:inline text-[10px] font-mono-num font-bold text-slate-300">
+              {secondarySlot.ammo}/{secondarySlot.reserve}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            tabIndex={-1}
+            onClick={blurAfterClick(() => onSwitchWeapon())}
+            aria-label={`Aktivní zbraň ${activeWeapon.name}, náboje ${activeSlot.ammo} z ${activeSlot.reserve}`}
+            className="relative px-2.5 sm:px-3 py-1.5 sm:py-1.5 rounded-sm tac-hud-surface flex items-center gap-2 sm:gap-3 min-w-[136px] sm:min-w-[196px] cursor-pointer overflow-hidden"
+            style={{ borderColor: `${activeWeapon.tierColor}66` }}
+          >
+            <div className="flex flex-col items-start">
+              <span className="font-display font-bold text-[11px] sm:text-sm tracking-wide text-slate-100 leading-tight">
+                {activeWeapon.name}
+              </span>
+              <div className="font-mono-num text-[11px] sm:text-sm font-bold leading-tight">
+                <span className={activeSlot.ammo <= Math.max(2, activeWeapon.mag * 0.2) ? 'text-red-400' : 'text-slate-50'}>
+                  {activeSlot.ammo}
+                </span>
+                <span className="text-slate-400 text-[9px] sm:text-xs">/{activeSlot.reserve}</span>
+              </div>
+            </div>
+
+            <WeaponSilhouette
+              weapon={activeSlot.weaponKey}
+              className="w-11 sm:w-16 h-4 sm:h-5 text-slate-200 ml-auto shrink-0"
+            />
+
+            {hud.reloading && (
+              <div
+                className="absolute bottom-0 left-0 h-1 bg-sky-400"
+                style={{ width: `${Math.max(4, hud.reloadProgress * 100)}%` }}
+              />
+            )}
+          </button>
+        </div>
+
+        <div className="pointer-events-auto flex flex-col sm:flex-row items-end gap-2.5 sm:gap-2 order-2 sm:order-1">
+          <div className="flex items-center gap-2.5 sm:gap-2 order-2 sm:order-1">
             <button
               type="button"
               tabIndex={-1}
               onClick={blurAfterClick(onReload)}
               aria-label="Přebít zbraň"
               title="Přebít (R)"
-              className="tac-touch-btn relative w-10 h-10 sm:w-12 sm:h-12 rounded-full flex items-center justify-center text-slate-200 cursor-pointer"
+              className="tac-touch-btn relative w-11 h-11 sm:w-12 sm:h-12 rounded-full flex items-center justify-center text-slate-200 cursor-pointer"
             >
               <ReloadIcon className={`w-4 h-4 sm:w-5 sm:h-5 ${hud.reloading ? 'animate-spin text-sky-300' : ''}`} />
               <span className="hidden sm:block absolute -bottom-1 right-0 text-[9px] font-mono-num text-slate-400">
@@ -536,7 +657,6 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               </span>
             </button>
 
-            {/* Grenade */}
             <button
               type="button"
               tabIndex={-1}
@@ -544,7 +664,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               aria-label={`Hodit granát, zbývá ${hud.grenades}`}
               title="Granát (G)"
               disabled={hud.grenades <= 0}
-              className="tac-touch-btn relative w-10 h-10 sm:w-12 sm:h-12 rounded-full flex items-center justify-center text-amber-300 disabled:opacity-40 cursor-pointer"
+              className="tac-touch-btn relative w-11 h-11 sm:w-12 sm:h-12 rounded-full flex items-center justify-center text-amber-300 disabled:opacity-40 cursor-pointer"
             >
               <GrenadeIcon className="w-4 h-4 sm:w-5 sm:h-5" />
               <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-slate-950 border border-amber-400/70 text-[9px] font-mono-num font-bold text-amber-200 flex items-center justify-center">
@@ -552,7 +672,6 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               </span>
             </button>
 
-            {/* Medkit */}
             <button
               type="button"
               tabIndex={-1}
@@ -560,7 +679,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               aria-label={`Použít lékárničku, zbývá ${hud.medkits}`}
               title="Lékárnička (Q)"
               disabled={hud.medkits <= 0}
-              className="tac-touch-btn relative w-10 h-10 sm:w-12 sm:h-12 rounded-full flex items-center justify-center text-emerald-300 disabled:opacity-40 cursor-pointer"
+              className="tac-touch-btn relative w-11 h-11 sm:w-12 sm:h-12 rounded-full flex items-center justify-center text-emerald-300 disabled:opacity-40 cursor-pointer"
             >
               <MedkitIcon className="w-4 h-4 sm:w-5 sm:h-5" />
               <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-slate-950 border border-emerald-400/70 text-[9px] font-mono-num font-bold text-emerald-200 flex items-center justify-center">
@@ -569,29 +688,27 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             </button>
           </div>
 
-          {/* Primary combat buttons: Touch Fire + Class Ability */}
-          <div className="flex items-center gap-2 order-1 sm:order-2">
+          <div className="flex items-center gap-2.5 sm:gap-2 order-1 sm:order-2">
             {hud.isTouchDevice && (
               <button
                 type="button"
                 tabIndex={-1}
                 onClick={blurAfterClick(onFirePulse)}
                 aria-label="Vystřelit"
-                className="tac-touch-btn w-12 h-12 rounded-full flex items-center justify-center text-orange-300 cursor-pointer"
+                className="tac-touch-btn w-[3.25rem] h-[3.25rem] sm:w-12 sm:h-12 rounded-full flex items-center justify-center text-orange-300 cursor-pointer"
                 style={{ borderColor: 'rgba(249, 115, 22, 0.72)' }}
               >
                 <FireBurstIcon className="w-5 h-5" />
               </button>
             )}
 
-            {/* Class Ability */}
             <button
               type="button"
               tabIndex={-1}
               onClick={blurAfterClick(onAbility)}
               aria-label={`Aktivovat schopnost ${hud.abilityName}`}
               title={`${hud.abilityName} (Mezerník)`}
-              className="tac-touch-btn relative w-12 h-12 sm:w-14 sm:h-14 rounded-full flex items-center justify-center overflow-hidden cursor-pointer"
+              className="tac-touch-btn relative w-[3.25rem] h-[3.25rem] sm:w-14 sm:h-14 rounded-full flex items-center justify-center overflow-hidden cursor-pointer"
               style={{
                 borderColor: abilityActive
                   ? '#34d399'
@@ -622,60 +739,6 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               </span>
             </button>
           </div>
-        </div>
-
-        {/* Weapon Card + Quick Swap Slot */}
-        <div className="pointer-events-auto flex items-stretch gap-1 sm:gap-1.5">
-          {/* Secondary slot mini-button (compact badge on mobile, full card on sm+) */}
-          <button
-            type="button"
-            tabIndex={-1}
-            onClick={blurAfterClick(() => onSwitchWeapon(secondarySlotIdx))}
-            aria-label={`Přepnout na ${secondaryWeapon.name}`}
-            className="px-1.5 sm:px-2 py-1 sm:py-1.5 rounded-sm tac-hud-surface flex flex-col justify-center sm:justify-between items-center sm:items-end opacity-80 hover:opacity-100 cursor-pointer"
-          >
-            <span className="text-[9px] font-mono-num font-bold text-sky-300 sm:text-slate-400">
-              <span className="sm:hidden">{secondarySlotIdx + 1}</span>
-              <span className="hidden sm:inline">[{secondarySlotIdx + 1}] {secondaryWeapon.name}</span>
-            </span>
-            <span className="hidden sm:inline text-[10px] font-mono-num font-bold text-slate-300">
-              {secondarySlot.ammo}/{secondarySlot.reserve}
-            </span>
-          </button>
-
-          {/* Active weapon primary card */}
-          <button
-            type="button"
-            tabIndex={-1}
-            onClick={blurAfterClick(() => onSwitchWeapon())}
-            aria-label={`Aktivní zbraň ${activeWeapon.name}, náboje ${activeSlot.ammo} z ${activeSlot.reserve}`}
-            className="relative px-2 sm:px-3 py-1 sm:py-1.5 rounded-sm tac-hud-surface flex items-center gap-2 sm:gap-3 min-w-[136px] sm:min-w-[196px] cursor-pointer overflow-hidden"
-            style={{ borderColor: `${activeWeapon.tierColor}66` }}
-          >
-            <div className="flex flex-col items-start">
-              <span className="font-display font-bold text-[11px] sm:text-sm tracking-wide text-slate-100 leading-tight">
-                {activeWeapon.name}
-              </span>
-              <div className="font-mono-num text-[11px] sm:text-sm font-bold leading-tight">
-                <span className={activeSlot.ammo <= Math.max(2, activeWeapon.mag * 0.2) ? 'text-red-400' : 'text-slate-50'}>
-                  {activeSlot.ammo}
-                </span>
-                <span className="text-slate-400 text-[9px] sm:text-xs">/{activeSlot.reserve}</span>
-              </div>
-            </div>
-
-            <WeaponSilhouette
-              weapon={activeSlot.weaponKey}
-              className="w-11 sm:w-16 h-4 sm:h-5 text-slate-200 ml-auto shrink-0"
-            />
-
-            {hud.reloading && (
-              <div
-                className="absolute bottom-0 left-0 h-1 bg-sky-400"
-                style={{ width: `${Math.max(4, hud.reloadProgress * 100)}%` }}
-              />
-            )}
-          </button>
         </div>
       </div>
     </div>
