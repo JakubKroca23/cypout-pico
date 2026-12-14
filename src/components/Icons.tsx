@@ -512,10 +512,9 @@ export const AdsIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5
 
 export const MeleeIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={className} aria-hidden="true">
-    <path d="M5 19L14.5 9.5" strokeLinecap="round" />
-    <path d="M13.2 8.2l2.6-2.6 2.6 2.6-2.6 2.6-2.6-2.6z" />
-    <path d="M19 5L9.5 14.5" strokeLinecap="round" />
-    <path d="M8.2 13.2l-2.6 2.6 2.6 2.6 2.6-2.6-2.6-2.6z" />
+    <path d="M14.5 3.5l6 6-9.2 9.2c-.4.4-1 .6-1.6.5l-3.4-.5.5-3.4c.1-.6.3-1.2.7-1.6L14.5 3.5z" strokeLinejoin="round" />
+    <path d="M13.2 5.8l5 5" strokeLinecap="round" />
+    <path d="M4.2 19.8l2.4-2.4" strokeLinecap="round" />
   </svg>
 );
 

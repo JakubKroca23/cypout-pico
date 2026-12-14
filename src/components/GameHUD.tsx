@@ -853,25 +853,6 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           <button
             type="button"
             tabIndex={-1}
-            onPointerDown={tapAction(onMedkit)}
-            aria-label={`Lékárnička, zbývá ${hud.medkits}`}
-            title="Lékárnička (Q)"
-            disabled={hud.medkits <= 0}
-            className="pointer-events-auto tac-touch-btn ez-arc-btn rounded-full flex items-center justify-center text-emerald-300 disabled:opacity-40 cursor-pointer touch-none"
-            style={{
-              borderColor: medkitUsable ? 'rgba(52, 211, 153, 0.85)' : 'rgba(52, 211, 153, 0.35)',
-              opacity: hud.medkits > 0 && !medkitUsable ? 0.55 : undefined,
-            }}
-          >
-            <MedkitIcon className="w-[54%] h-[54%]" />
-            <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-slate-950 border border-emerald-400/80 text-[9px] font-mono-num font-bold text-emerald-200 flex items-center justify-center">
-              {hud.medkits}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            tabIndex={-1}
             onPointerDown={tapAction(onMelee)}
             disabled={hud.meleeCd > 0.05}
             aria-label="Útok zblízka (V)"
@@ -890,43 +871,64 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
 
         <div className="ez-combat-fire-row pointer-events-none">
-          <button
-            type="button"
-            tabIndex={-1}
-            onPointerDown={tapAction(onAbility)}
-            aria-label={`Schopnost ${hud.abilityName}`}
-            title={`${hud.abilityName} (Mezerník)`}
-            className="pointer-events-auto tac-touch-btn ez-arc-anchor relative rounded-full flex items-center justify-center overflow-hidden cursor-pointer touch-none"
-            style={{
-              borderColor: abilityActive ? '#fbbf24' : abilityReady ? '#c084fc' : 'rgba(192, 132, 252, 0.35)',
-              color: abilityActive ? '#fde68a' : abilityReady ? '#e9d5ff' : '#64748b',
-              boxShadow: abilityActive
-                ? '0 0 22px rgba(251, 191, 36, 0.5)'
-                : abilityReady
-                  ? '0 0 16px rgba(192, 132, 252, 0.4)'
-                  : undefined,
-              background: abilityReady || abilityActive
-                ? 'radial-gradient(circle at 35% 28%, rgba(88, 28, 135, 0.88), rgba(15, 10, 28, 0.96))'
-                : undefined,
-            }}
-          >
-            {!abilityReady && !abilityActive && (
-              <div
-                className="absolute inset-x-0 bottom-0 bg-slate-950/75 pointer-events-none"
-                style={{ height: `${abilityCdPct}%` }}
-              />
-            )}
-            <span className="relative z-10 flex flex-col items-center justify-center gap-0.5">
-              <AbilityIcon className="w-6 h-6" />
-              <span className="font-mono-num text-[8px] font-bold leading-none tracking-wide uppercase opacity-90">
-                {abilityActive
-                  ? `${hud.abilityTimer.toFixed(1)}s`
-                  : !abilityReady
-                    ? `${Math.ceil(hud.abilityCd)}s`
-                    : hud.abilityName.slice(0, 5)}
+          <div className="ez-combat-ability-col pointer-events-none">
+            <button
+              type="button"
+              tabIndex={-1}
+              onPointerDown={tapAction(onMedkit)}
+              aria-label={`Lékárnička, zbývá ${hud.medkits}`}
+              title="Lékárnička (Q)"
+              disabled={hud.medkits <= 0}
+              className="pointer-events-auto tac-touch-btn ez-arc-btn rounded-full flex items-center justify-center text-emerald-300 disabled:opacity-40 cursor-pointer touch-none"
+              style={{
+                borderColor: medkitUsable ? 'rgba(52, 211, 153, 0.85)' : 'rgba(52, 211, 153, 0.35)',
+                opacity: hud.medkits > 0 && !medkitUsable ? 0.55 : undefined,
+              }}
+            >
+              <MedkitIcon className="w-[54%] h-[54%]" />
+              <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-slate-950 border border-emerald-400/80 text-[9px] font-mono-num font-bold text-emerald-200 flex items-center justify-center">
+                {hud.medkits}
               </span>
-            </span>
-          </button>
+            </button>
+
+            <button
+              type="button"
+              tabIndex={-1}
+              onPointerDown={tapAction(onAbility)}
+              aria-label={`Schopnost ${hud.abilityName}`}
+              title={`${hud.abilityName} (Mezerník)`}
+              className="pointer-events-auto tac-touch-btn ez-arc-anchor relative rounded-full flex items-center justify-center overflow-hidden cursor-pointer touch-none"
+              style={{
+                borderColor: abilityActive ? '#fbbf24' : abilityReady ? '#c084fc' : 'rgba(192, 132, 252, 0.35)',
+                color: abilityActive ? '#fde68a' : abilityReady ? '#e9d5ff' : '#64748b',
+                boxShadow: abilityActive
+                  ? '0 0 22px rgba(251, 191, 36, 0.5)'
+                  : abilityReady
+                    ? '0 0 16px rgba(192, 132, 252, 0.4)'
+                    : undefined,
+                background: abilityReady || abilityActive
+                  ? 'radial-gradient(circle at 35% 28%, rgba(88, 28, 135, 0.88), rgba(15, 10, 28, 0.96))'
+                  : undefined,
+              }}
+            >
+              {!abilityReady && !abilityActive && (
+                <div
+                  className="absolute inset-x-0 bottom-0 bg-slate-950/75 pointer-events-none"
+                  style={{ height: `${abilityCdPct}%` }}
+                />
+              )}
+              <span className="relative z-10 flex flex-col items-center justify-center gap-0.5">
+                <AbilityIcon className="w-6 h-6" />
+                <span className="font-mono-num text-[8px] font-bold leading-none tracking-wide uppercase opacity-90">
+                  {abilityActive
+                    ? `${hud.abilityTimer.toFixed(1)}s`
+                    : !abilityReady
+                      ? `${Math.ceil(hud.abilityCd)}s`
+                      : hud.abilityName.slice(0, 5)}
+                </span>
+              </span>
+            </button>
+          </div>
 
           <button
             type="button"
