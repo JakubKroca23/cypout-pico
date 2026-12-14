@@ -392,6 +392,106 @@ export function moveInputToWorldXZ(
 }
 
 /**
+ * Unit aim direction from yaw (0 = +X) and elevation (positive = up).
+ * Matches Three.js XZ facing used elsewhere in the sim.
+ */
+export function aimDirectionFromYawPitch(
+  yaw: number,
+  elevation: number,
+): { x: number; y: number; z: number } {
+  const cosE = Math.cos(elevation);
+  return {
+    x: Math.cos(yaw) * cosE,
+    y: Math.sin(elevation),
+    z: Math.sin(yaw) * cosE,
+  };
+}
+
+/**
+ * Closest distance from a point to a ray (origin + t*dir, t>=0).
+ * Returns null when the point is behind the origin.
+ */
+export function pointToRayDistance(
+  ox: number,
+  oy: number,
+  oz: number,
+  dx: number,
+  dy: number,
+  dz: number,
+  px: number,
+  py: number,
+  pz: number,
+): { t: number; dist: number } | null {
+  const vx = px - ox;
+  const vy = py - oy;
+  const vz = pz - oz;
+  const t = vx * dx + vy * dy + vz * dz;
+  if (t < 0) return null;
+  const cx = ox + dx * t;
+  const cy = oy + dy * t;
+  const cz = oz + dz * t;
+  return { t, dist: Math.hypot(px - cx, py - cy, pz - cz) };
+}
+
+/** Soldier torso hit band (metres above ground). */
+export const SOLDIER_HIT_Y_MIN = 0.25;
+export const SOLDIER_HIT_Y_MAX = 1.85;
+export const SOLDIER_CHEST_Y = 1.15;
+
+/**
+ * True when a target chest is close enough to the aim ray for soft autofire lock.
+ * `aimRadius` is metres of allowed miss at the target.
+ * Also rejects rays whose closest point misses the torso height band (looking over heads).
+ */
+export function isTargetOnAimRay(params: {
+  ox: number;
+  oy: number;
+  oz: number;
+  dirX: number;
+  dirY: number;
+  dirZ: number;
+  tx: number;
+  ty: number;
+  tz: number;
+  maxRange: number;
+  aimRadius: number;
+  targetRadius: number;
+}): boolean {
+  const hit = pointToRayDistance(
+    params.ox,
+    params.oy,
+    params.oz,
+    params.dirX,
+    params.dirY,
+    params.dirZ,
+    params.tx,
+    params.ty,
+    params.tz,
+  );
+  if (!hit || hit.t > params.maxRange) return false;
+  const closestY = params.oy + params.dirY * hit.t;
+  if (closestY < SOLDIER_HIT_Y_MIN - 0.15 || closestY > SOLDIER_HIT_Y_MAX + 0.2) {
+    return false;
+  }
+  const slack = params.aimRadius + params.targetRadius * 0.85;
+  return hit.dist <= slack;
+}
+
+/** Bullet hits a standing soldier if inside horizontal radius and torso height band. */
+export function bulletHitsSoldierCapsule(
+  bx: number,
+  by: number,
+  bz: number,
+  sx: number,
+  sz: number,
+  soldierRadius: number,
+  bulletRadius = 0.26,
+): boolean {
+  if (by < SOLDIER_HIT_Y_MIN || by > SOLDIER_HIT_Y_MAX) return false;
+  return distSq2D(bx, bz, sx, sz) < (soldierRadius + bulletRadius) ** 2;
+}
+
+/**
  * Pure darkness / fog-of-war visibility check:
  * Visible if UAV active, or within close awareness radius (with LOS),
  * or inside the flashlight main cone / soft peripheral band (with LOS).

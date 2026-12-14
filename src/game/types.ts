@@ -188,6 +188,8 @@ export interface HudSnapshot {
   adsActive: boolean;
   /** Player can ADS with current optic/weapon. */
   adsAvailable: boolean;
+  /** Soft autofire lock — aim ray is on an enemy. */
+  aimLock: boolean;
   kills: number;
   damage: number;
   revives: number;
