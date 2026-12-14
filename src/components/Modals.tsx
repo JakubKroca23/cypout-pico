@@ -42,6 +42,10 @@ export const PauseModal: React.FC<PauseModalProps> = ({
           <span className="text-slate-100">Klik / Pravá strana</span>
         </div>
         <div className="flex justify-between">
+          <span className="text-slate-400">Autostřelba</span>
+          <span className="text-slate-100">F / tlačítko vpravo nahoře</span>
+        </div>
+        <div className="flex justify-between">
           <span className="text-slate-400">Schopnost · Granát · Melee</span>
           <span className="text-slate-100">Space · G · V</span>
         </div>

@@ -191,6 +191,7 @@ export default function App() {
 
   const handleTogglePause = useCallback(() => engineRef.current?.togglePause(), []);
   const handleToggleMute = useCallback(() => engineRef.current?.toggleMute(), []);
+  const handleToggleAutoFire = useCallback(() => engineRef.current?.toggleAutoFire(), []);
   const handleReload = useCallback(() => engineRef.current?.triggerReload(), []);
   const handleMedkit = useCallback(() => engineRef.current?.triggerMedkit(), []);
   const handleGrenade = useCallback(() => engineRef.current?.triggerGrenade(), []);
@@ -256,6 +257,7 @@ export default function App() {
           onMinimapRef={handleMinimapRef}
           onTogglePause={handleTogglePause}
           onToggleMute={handleToggleMute}
+          onToggleAutoFire={handleToggleAutoFire}
           onReload={handleReload}
           onMedkit={handleMedkit}
           onGrenade={handleGrenade}

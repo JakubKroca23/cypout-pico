@@ -29,10 +29,12 @@ import {
   type WeaponSlotState,
 } from './types';
 import {
+  aimDirectionFromMuzzleToRayPoint,
   aimDirectionFromYawPitch,
   applyTouchStickPitch,
   applyTouchStickWorldYaw,
   arenaPivotForPlayer,
+  blendAimTowardTarget,
   bulletHitsSoldierCapsule,
   calculateDamageImpact,
   clamp,
@@ -126,8 +128,14 @@ const _invParentQuat = new THREE.Quaternion();
 const _vFacing = new THREE.Vector3();
 const _titleLocal = new THREE.Vector3();
 
-/** Soft autofire: metres of allowed miss at the target (before soldier radius). */
-const AUTOFIRE_AIM_RADIUS = 0.88;
+/** Soft autofire / aim-assist: metres of allowed miss at the target (before soldier radius). */
+const AUTOFIRE_AIM_RADIUS = 1.45;
+/** How far along the reticle ray to place the default aim point (metres). */
+const RETICLE_AIM_DISTANCE = 28;
+/** Bullet magnetism toward an enemy near the reticle (0–1). */
+const AIM_ASSIST_STRENGTH = 0.55;
+/** Extra horizontal forgiveness on player bullet vs soldier capsules. */
+const PLAYER_BULLET_HIT_PAD = 0.14;
 
 interface SoldierEntity {
   id: number;
@@ -343,10 +351,11 @@ function detectSoftwareWebGL(): boolean {
 }
 
 /** Touch: rotate facing yaw (rad/s) at full right-stick / fire-look horizontal deflection. */
-const TOUCH_WORLD_YAW_SPEED = 2.25;
-const TOUCH_WORLD_PITCH_SPEED = 1.65;
-const TOUCH_RIGHT_STICK_YAW_DEADZONE = 0.16;
-const TOUCH_RIGHT_STICK_PITCH_DEADZONE = 0.16;
+const TOUCH_WORLD_YAW_SPEED = 2.55;
+const TOUCH_WORLD_PITCH_SPEED = 1.85;
+const TOUCH_RIGHT_STICK_YAW_DEADZONE = 0.12;
+const TOUCH_RIGHT_STICK_PITCH_DEADZONE = 0.12;
+const TOUCH_STICK_RESPONSE_EXP = 1.35;
 /** PUBG-style look pitch: negative = look up, positive = look down. */
 const CAM_PITCH_MIN = -0.35;
 const CAM_PITCH_MAX = 0.72;
@@ -529,6 +538,8 @@ export class TacticalGameEngine {
   private adsBlend = 0;
   /** Soft autofire lock this frame (aim ray on an enemy). */
   private aimLockActive = false;
+  /** Soft autofire toggle — when on, fires automatically on aim lock. */
+  private autoFireEnabled = true;
   private desktopGrenadeHeld = false;
   private lastMouseMoveTime = -10;
 
@@ -2936,17 +2947,134 @@ export class TacticalGameEngine {
   }
 
   /**
-   * Aim unit vector for shots. Player follows the camera (screen-centre);
-   * AI aims at the nearest hostile chest (or flat facing when idle).
+   * Reticle ray in world space (screen centre through the camera).
+   * Used so hip/ADS crosshair matches where shots should land.
+   */
+  private getReticleWorldRay(): { ox: number; oy: number; oz: number; dx: number; dy: number; dz: number } {
+    _ndc.set(0, 0);
+    _raycaster.setFromCamera(_ndc, this.camera);
+    const origin = _raycaster.ray.origin;
+    const dir = _raycaster.ray.direction;
+    if (dir.lengthSq() < 1e-8) {
+      this.camera.getWorldDirection(_aimDir);
+      if (_aimDir.lengthSq() < 1e-8) {
+        const flat = aimDirectionFromYawPitch(this.player?.angle ?? 0, -this.camPitch);
+        return {
+          ox: this.camera.position.x,
+          oy: this.camera.position.y,
+          oz: this.camera.position.z,
+          dx: flat.x,
+          dy: flat.y,
+          dz: flat.z,
+        };
+      }
+      _aimDir.normalize();
+      return {
+        ox: this.camera.position.x,
+        oy: this.camera.position.y,
+        oz: this.camera.position.z,
+        dx: _aimDir.x,
+        dy: _aimDir.y,
+        dz: _aimDir.z,
+      };
+    }
+    return {
+      ox: origin.x,
+      oy: origin.y,
+      oz: origin.z,
+      dx: dir.x,
+      dy: dir.y,
+      dz: dir.z,
+    };
+  }
+
+  /**
+   * Soft lock against the reticle ray (camera → screen centre), not muzzle-parallel.
+   * That matches what the player sees under the crosshair.
+   */
+  private findPlayerAutofireTarget(p: SoldierEntity): SoldierEntity | null {
+    const slot = p.slots[p.activeSlot];
+    const w = WEAPONS[slot.weaponKey];
+    if (slot.weaponKey === 'fists') return null;
+
+    const ray = this.getReticleWorldRay();
+    const maxRange = w.range * 0.98;
+    let best: SoldierEntity | null = null;
+    let bestT = Infinity;
+
+    for (const e of this.soldiers) {
+      if (!e.alive || e.teamId === p.teamId) continue;
+      const onRay = isTargetOnAimRay({
+        ox: ray.ox,
+        oy: ray.oy,
+        oz: ray.oz,
+        dirX: ray.dx,
+        dirY: ray.dy,
+        dirZ: ray.dz,
+        tx: e.x,
+        ty: SOLDIER_CHEST_Y,
+        tz: e.z,
+        maxRange,
+        aimRadius: AUTOFIRE_AIM_RADIUS,
+        targetRadius: e.radius,
+      });
+      if (!onRay) continue;
+      if (!hasLineOfSightXZ(p.x, p.z, e.x, e.z, this.obstacles, true)) continue;
+      const t = dist2D(p.x, p.z, e.x, e.z);
+      if (t < bestT) {
+        bestT = t;
+        best = e;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Aim unit vector for shots.
+   * Player: muzzle → reticle world point (+ soft assist to locked enemy chest).
+   * AI: nearest hostile chest (or flat facing when idle).
    */
   private getSoldierAimDirection(s: SoldierEntity): { x: number; y: number; z: number } {
     if (s.isPlayer) {
-      this.camera.getWorldDirection(_aimDir);
-      if (_aimDir.lengthSq() < 1e-8) {
-        return aimDirectionFromYawPitch(s.angle, -this.camPitch);
+      const ray = this.getReticleWorldRay();
+      const mx = s.x;
+      const my = SOLDIER_CHEST_Y;
+      const mz = s.z;
+      const slot = s.slots[s.activeSlot];
+      const w = WEAPONS[slot.weaponKey];
+      const aimDist = clamp(w.range * 0.85, 12, RETICLE_AIM_DISTANCE);
+      let aim = aimDirectionFromMuzzleToRayPoint(
+        mx,
+        my,
+        mz,
+        ray.ox,
+        ray.oy,
+        ray.oz,
+        ray.dx,
+        ray.dy,
+        ray.dz,
+        aimDist,
+      );
+
+      const assistTarget = this.findPlayerAutofireTarget(s);
+      if (assistTarget) {
+        const dist = dist2D(s.x, s.z, assistTarget.x, assistTarget.z);
+        // Stronger pull when close / under the reticle; still leaves room to miss wide.
+        const nearBoost = clamp(1.15 - dist / Math.max(8, w.range), 0.35, 1);
+        aim = blendAimTowardTarget(
+          aim.x,
+          aim.y,
+          aim.z,
+          mx,
+          my,
+          mz,
+          assistTarget.x,
+          SOLDIER_CHEST_Y,
+          assistTarget.z,
+          AIM_ASSIST_STRENGTH * nearBoost,
+        );
       }
-      _aimDir.normalize();
-      return { x: _aimDir.x, y: _aimDir.y, z: _aimDir.z };
+      return aim;
     }
 
     let best: SoldierEntity | null = null;
@@ -2967,45 +3095,11 @@ export class TacticalGameEngine {
     return aimDirectionFromYawPitch(s.angle, 0);
   }
 
-  /** Soft lock: any living enemy near the player's aim ray within weapon range + LOS. */
-  private findPlayerAutofireTarget(p: SoldierEntity): SoldierEntity | null {
-    const slot = p.slots[p.activeSlot];
-    const w = WEAPONS[slot.weaponKey];
-    if (slot.weaponKey === 'fists') return null;
-
-    const aim = this.getSoldierAimDirection(p);
-    const ox = p.x + aim.x * 0.55;
-    const oy = SOLDIER_CHEST_Y;
-    const oz = p.z + aim.z * 0.55;
-    const maxRange = w.range * 0.98;
-    let best: SoldierEntity | null = null;
-    let bestT = Infinity;
-
-    for (const e of this.soldiers) {
-      if (!e.alive || e.teamId === p.teamId) continue;
-      const onRay = isTargetOnAimRay({
-        ox,
-        oy,
-        oz,
-        dirX: aim.x,
-        dirY: aim.y,
-        dirZ: aim.z,
-        tx: e.x,
-        ty: SOLDIER_CHEST_Y,
-        tz: e.z,
-        maxRange,
-        aimRadius: AUTOFIRE_AIM_RADIUS,
-        targetRadius: e.radius,
-      });
-      if (!onRay) continue;
-      if (!hasLineOfSightXZ(p.x, p.z, e.x, e.z, this.obstacles, true)) continue;
-      const t = dist2D(p.x, p.z, e.x, e.z);
-      if (t < bestT) {
-        bestT = t;
-        best = e;
-      }
-    }
-    return best;
+  /** Toggle soft autofire (HUD button / Key F). */
+  public toggleAutoFire(): void {
+    this.autoFireEnabled = !this.autoFireEnabled;
+    this.showToast(this.autoFireEnabled ? 'AUTOSTŘELBA ZAPNUTÁ' : 'AUTOSTŘELBA VYPNUTÁ');
+    this.emitHud();
   }
 
   private fireWeapon(s: SoldierEntity): void {
@@ -4270,6 +4364,7 @@ export class TacticalGameEngine {
           dt,
           TOUCH_WORLD_YAW_SPEED,
           TOUCH_RIGHT_STICK_YAW_DEADZONE,
+          TOUCH_STICK_RESPONSE_EXP,
         );
         if (next !== p.angle) {
           p.angle = next;
@@ -4284,6 +4379,7 @@ export class TacticalGameEngine {
           TOUCH_RIGHT_STICK_PITCH_DEADZONE,
           CAM_PITCH_MIN,
           CAM_PITCH_MAX,
+          TOUCH_STICK_RESPONSE_EXP,
         );
         if (nextPitch !== this.camPitch) {
           this.camPitch = nextPitch;
@@ -4368,14 +4464,42 @@ export class TacticalGameEngine {
           p.angle = dampAngle(p.angle, p.targetAngle, 16, dt);
         }
 
-        // Manual fire (button/mouse) OR soft autofire when aim ray is on an enemy.
+        // Manual fire (button/mouse) OR toggled soft autofire on reticle lock.
         const autoTarget = this.findPlayerAutofireTarget(p);
         this.aimLockActive = !!autoTarget;
+        // Light sticky look while firing / autofire — helps track without fighting hard flicks.
+        const stickyLook =
+          !!autoTarget &&
+          (this.hudFireHeld ||
+            this.mouse.down ||
+            this.rightTapFireTimer > 0 ||
+            this.autoFireEnabled);
+        if (stickyLook && autoTarget) {
+          const stickMag = Math.hypot(
+            this.rightStick.active ? this.rightStick.dx : this.hudFireLookDx,
+            this.rightStick.active ? this.rightStick.dy : this.hudFireLookDy,
+          );
+          if (!this.isTouchDevice || stickMag < 0.42) {
+            const wantYaw = Math.atan2(autoTarget.z - p.z, autoTarget.x - p.x);
+            p.angle = dampAngle(p.angle, wantYaw, this.isTouchDevice ? 3.8 : 5.2, dt);
+            p.targetAngle = p.angle;
+            if (this.isTouchDevice) {
+              const horiz = Math.max(0.8, dist2D(p.x, p.z, autoTarget.x, autoTarget.z));
+              // camPitch+: look down. Keep reticle near chest height at typical ranges.
+              const wantPitch = clamp(
+                Math.atan2(0.08, horiz) + CAM_PITCH_DEFAULT * 0.35,
+                CAM_PITCH_MIN,
+                CAM_PITCH_MAX,
+              );
+              this.camPitch = damp(this.camPitch, wantPitch, 2.8, dt);
+            }
+          }
+        }
         const wantFire =
           this.hudFireHeld ||
           (!this.isTouchDevice && this.mouse.down) ||
           this.rightTapFireTimer > 0 ||
-          !!autoTarget;
+          (this.autoFireEnabled && !!autoTarget);
         if (wantFire) {
           this.fireWeapon(p);
         }
@@ -4722,7 +4846,8 @@ export class TacticalGameEngine {
       if (!remove) {
         for (const s of this.soldiers) {
           if (!s.alive || s.teamId === b.teamId) continue;
-          if (bulletHitsSoldierCapsule(b.x, b.y, b.z, s.x, s.z, s.radius)) {
+          const hitPad = owner?.isPlayer ? PLAYER_BULLET_HIT_PAD : 0;
+          if (bulletHitsSoldierCapsule(b.x, b.y, b.z, s.x, s.z, s.radius + hitPad)) {
             remove = true;
             if (b.isRocket) {
               rocketDetonate = true;
@@ -5666,9 +5791,10 @@ export class TacticalGameEngine {
       if (this.isTouchDevice) {
         this.camYaw = touchCameraYawFromFacing(p.angle);
       } else {
-        this.camYaw = updateFollowCameraYaw(this.camYaw, p.angle, 0.28, 2.45, 1.65, dt);
+        // Snappier follow so screen-centre aim tracks the mouse turn without lag mud.
+        this.camYaw = updateFollowCameraYaw(this.camYaw, p.angle, 0.18, 3.6, 2.6, dt);
         // Desktop keeps a comfortable default pitch (mouse aims on ground XZ).
-        this.camPitch = damp(this.camPitch, CAM_PITCH_DEFAULT, 4.5, dt);
+        this.camPitch = damp(this.camPitch, CAM_PITCH_DEFAULT, 5.5, dt);
       }
 
       const groundY = this.selectedMap === 'svinov' ? sampleSvinovGroundY(p.x, p.z) : 0;
@@ -6209,6 +6335,7 @@ export class TacticalGameEngine {
         p.activeScope >= 2 &&
         WEAPONS[p.slots[p.activeSlot].weaponKey].key !== 'fists',
       aimLock: this.aimLockActive,
+      autoFire: this.autoFireEnabled,
       kills: this.kills,
       damage: this.damageDealt,
       revives: this.revives,
@@ -6315,6 +6442,7 @@ export class TacticalGameEngine {
       else if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat) {
         this.toggleHudAds();
       } else if (e.code === 'KeyM') this.toggleMute();
+      else if (e.code === 'KeyF') this.toggleAutoFire();
       else if (e.code === 'Space') {
         e.preventDefault();
         this.triggerAbility();

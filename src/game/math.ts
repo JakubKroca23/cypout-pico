@@ -289,6 +289,21 @@ export function arenaPivotForPlayer(
 }
 
 /**
+ * Stick deflection with deadzone + ease-in curve.
+ * exponent > 1 = finer control near centre, full speed at the rim.
+ */
+export function stickDeflection(
+  value: number,
+  deadzone: number,
+  exponent = 1.45,
+): number {
+  const a = Math.abs(value);
+  if (a <= deadzone) return 0;
+  const t = (a - deadzone) / Math.max(1e-6, 1 - deadzone);
+  return Math.sign(value) * Math.pow(clamp(t, 0, 1), exponent);
+}
+
+/**
  * Right-look stick: horizontal deflection (−1…1) → continuous world yaw rate.
  * Hold further from center to turn faster; deadzone keeps small jitter from turning.
  */
@@ -298,10 +313,10 @@ export function applyTouchStickWorldYaw(
   dt: number,
   yawSpeedRadPerSec: number,
   deadzone: number,
+  responseExponent = 1.45,
 ): number {
-  if (Math.abs(stickDx) <= deadzone) return currentAngle;
-  const deflect = (Math.abs(stickDx) - deadzone) / (1 - deadzone);
-  const signed = Math.sign(stickDx) * deflect;
+  const signed = stickDeflection(stickDx, deadzone, responseExponent);
+  if (signed === 0) return currentAngle;
   // Stick right (positive dx) increases yaw so the arena turn matches finger
   // direction under the fixed screen-up camera (character stays facing up).
   return normalizeAngle(currentAngle + signed * yawSpeedRadPerSec * dt);
@@ -319,11 +334,72 @@ export function applyTouchStickPitch(
   deadzone: number,
   minPitch: number,
   maxPitch: number,
+  responseExponent = 1.45,
 ): number {
-  if (Math.abs(stickDy) <= deadzone) return currentPitch;
-  const deflect = (Math.abs(stickDy) - deadzone) / (1 - deadzone);
-  const signed = Math.sign(stickDy) * deflect;
+  const signed = stickDeflection(stickDy, deadzone, responseExponent);
+  if (signed === 0) return currentPitch;
   return clamp(currentPitch + signed * pitchSpeedRadPerSec * dt, minPitch, maxPitch);
+}
+
+/**
+ * Unit direction from muzzle to a point along the camera/reticle ray.
+ * Fixes third-person shoulder-cam parallax so bullets land under the crosshair.
+ */
+export function aimDirectionFromMuzzleToRayPoint(
+  mx: number,
+  my: number,
+  mz: number,
+  rayOx: number,
+  rayOy: number,
+  rayOz: number,
+  rayDx: number,
+  rayDy: number,
+  rayDz: number,
+  aimDistance: number,
+): { x: number; y: number; z: number } {
+  const ax = rayOx + rayDx * aimDistance;
+  const ay = rayOy + rayDy * aimDistance;
+  const az = rayOz + rayDz * aimDistance;
+  let vx = ax - mx;
+  let vy = ay - my;
+  let vz = az - mz;
+  const len = Math.hypot(vx, vy, vz) || 1;
+  return { x: vx / len, y: vy / len, z: vz / len };
+}
+
+/**
+ * Soft sticky assist: blend current aim toward a target chest when the reticle
+ * ray already passes near them. strength 0 = none, 1 = full snap.
+ */
+export function blendAimTowardTarget(
+  aimX: number,
+  aimY: number,
+  aimZ: number,
+  mx: number,
+  my: number,
+  mz: number,
+  tx: number,
+  ty: number,
+  tz: number,
+  strength: number,
+): { x: number; y: number; z: number } {
+  const s = clamp(strength, 0, 1);
+  if (s <= 0) {
+    const len = Math.hypot(aimX, aimY, aimZ) || 1;
+    return { x: aimX / len, y: aimY / len, z: aimZ / len };
+  }
+  let txv = tx - mx;
+  let tyv = ty - my;
+  let tzv = tz - mz;
+  const tLen = Math.hypot(txv, tyv, tzv) || 1;
+  txv /= tLen;
+  tyv /= tLen;
+  tzv /= tLen;
+  let ax = aimX * (1 - s) + txv * s;
+  let ay = aimY * (1 - s) + tyv * s;
+  let az = aimZ * (1 - s) + tzv * s;
+  const aLen = Math.hypot(ax, ay, az) || 1;
+  return { x: ax / aLen, y: ay / aLen, z: az / aLen };
 }
 
 /**
