@@ -1,7 +1,7 @@
 import React from 'react';
 import type { ClassKey, WeaponKey } from '../game/types';
 
-/** Wordmark: layered Ostrava industrial steel crest + bolted CYPOUT plate + spray-paint PÍČO! */
+/** Wordmark: layered Ostrava industrial steel crest + bolted CYP:OUT plate + spray-paint PÍČO! */
 export const EchoZoneLogo: React.FC<{ className?: string }> = ({
   className = 'w-full max-w-[480px] h-auto',
 }) => (
@@ -11,7 +11,7 @@ export const EchoZoneLogo: React.FC<{ className?: string }> = ({
     xmlns="http://www.w3.org/2000/svg"
     className={className}
     role="img"
-    aria-label="CYPOUT: Píčo!"
+    aria-label="CYP:OUT — Píčo!"
   >
     <defs>
       {/* Brushed steel letter fill */}
@@ -167,53 +167,53 @@ export const EchoZoneLogo: React.FC<{ className?: string }> = ({
       <path d="M46 18 V24 M46 80 V86 M22 52 H28 M64 52 H70" stroke="#38bdf8" strokeWidth="1.2" opacity="0.8" />
     </g>
 
-    {/* === INDUSTRIAL 3D METALLIC CYPOUT WORDMARK === */}
+    {/* === INDUSTRIAL 3D METALLIC CYP:OUT WORDMARK === */}
     <g>
       {/* Deep iron extrusion shadow */}
       <text
-        x="93"
+        x="90"
         y="74"
         fill="#020617"
         fontFamily="'Chakra Petch', sans-serif"
         fontWeight="700"
-        fontSize="58"
-        letterSpacing="3"
+        fontSize="54"
+        letterSpacing="1.5"
         transform="translate(2.5 3.5)"
         opacity="0.9"
       >
-        CYPOUT
+        CYP:OUT
       </text>
       {/* Mid bevel edge */}
       <text
-        x="93"
+        x="90"
         y="74"
         fill="#334155"
         fontFamily="'Chakra Petch', sans-serif"
         fontWeight="700"
-        fontSize="58"
-        letterSpacing="3"
+        fontSize="54"
+        letterSpacing="1.5"
         transform="translate(1.2 1.6)"
       >
-        CYPOUT
+        CYP:OUT
       </text>
       {/* Main brushed steel face */}
       <text
-        x="93"
+        x="90"
         y="74"
         fill="url(#cyp-steel)"
         fontFamily="'Chakra Petch', sans-serif"
         fontWeight="700"
-        fontSize="58"
-        letterSpacing="3"
+        fontSize="54"
+        letterSpacing="1.5"
         stroke="#0f172a"
         strokeWidth="1.35"
         paintOrder="stroke fill"
       >
-        CYPOUT
+        CYP:OUT
       </text>
-      {/* Subtle orange ember rim along bottom edge of CYPOUT */}
+      {/* Subtle orange ember rim along bottom edge of CYP:OUT */}
       <path
-        d="M98 74 H338"
+        d="M95 74 H348"
         stroke="#f97316"
         strokeWidth="1.1"
         strokeDasharray="18 8 34 6 22 10"
@@ -221,13 +221,13 @@ export const EchoZoneLogo: React.FC<{ className?: string }> = ({
       />
       {/* Battle wear scratches */}
       <path
-        d="M108 42 L132 39 M156 56 L178 52 M204 40 L232 43 M258 58 L280 54 M302 44 L326 41"
+        d="M108 42 L132 39 M156 56 L178 52 M204 40 L232 43 M258 58 L280 54 M302 44 L336 41"
         stroke="rgba(15,23,42,0.42)"
         strokeWidth="1.25"
         strokeLinecap="round"
       />
       <path
-        d="M118 62 L138 60 M214 52 L236 50 M274 42 L292 40"
+        d="M118 62 L138 60 M214 52 L236 50 M274 42 L302 40"
         stroke="rgba(248,250,252,0.28)"
         strokeWidth="0.9"
         strokeLinecap="round"
