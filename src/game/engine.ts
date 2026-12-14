@@ -1229,6 +1229,12 @@ export class TacticalGameEngine {
     this.hudFireHeld = held && this.phase === 'playing';
   }
 
+  /** Horizontal drag on the fire button → same look path as right-pad swipe. */
+  public addHudFireLookDelta(deltaPixelsX: number): void {
+    if (this.phase !== 'playing' || !this.hudFireHeld) return;
+    this.rightStick.lookDeltaX += deltaPixelsX;
+  }
+
   /** Hold/release ADS — needs active optic 2x+ for behind-shoulder zoom. */
   public setHudAdsHeld(held: boolean): void {
     this.hudAdsHeld = held && this.phase === 'playing';
@@ -4096,17 +4102,19 @@ export class TacticalGameEngine {
     //    right pad yaws facing via finger delta; left stick moves screen-relative.
     const p = this.player;
     if (p && p.alive) {
+      // Fire-button drag and right-pad swipe share lookDeltaX (works even before touch flag flips).
+      if (this.rightStick.lookDeltaX !== 0) {
+        p.angle = applyTouchLookDeltaYaw(
+          p.angle,
+          this.rightStick.lookDeltaX,
+          TOUCH_LOOK_RAD_PER_PX,
+        );
+        p.targetAngle = p.angle;
+        this.rightStick.lookDeltaX = 0;
+        if (this.hudFireHeld) this.isTouchDevice = true;
+      }
+
       if (this.isTouchDevice) {
-        // Right pad → proportional look from finger movement (hold still = no turn).
-        if (this.rightStick.active || this.rightStick.lookDeltaX !== 0) {
-          p.angle = applyTouchLookDeltaYaw(
-            p.angle,
-            this.rightStick.lookDeltaX,
-            TOUCH_LOOK_RAD_PER_PX,
-          );
-          p.targetAngle = p.angle;
-          this.rightStick.lookDeltaX = 0;
-        }
         this.camYaw = touchCameraYawFromFacing(p.angle);
         _camForward.set(Math.cos(this.camYaw), 0, Math.sin(this.camYaw));
         _camRight.set(-_camForward.z, 0, _camForward.x);

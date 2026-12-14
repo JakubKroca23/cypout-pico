@@ -206,6 +206,10 @@ export default function App() {
   );
   const handleAbility = useCallback(() => engineRef.current?.triggerAbility(), []);
   const handleFireHold = useCallback((held: boolean) => engineRef.current?.setHudFireHeld(held), []);
+  const handleFireLookDelta = useCallback(
+    (dx: number) => engineRef.current?.addHudFireLookDelta(dx),
+    [],
+  );
   const handleAdsHold = useCallback((held: boolean) => engineRef.current?.setHudAdsHeld(held), []);
   const handleSwitchWeapon = useCallback((slot?: 0 | 1) => engineRef.current?.triggerSwitchWeapon(slot), []);
   const handlePickup = useCallback(() => engineRef.current?.triggerPickup(), []);
@@ -259,6 +263,7 @@ export default function App() {
           onGrenadeAimThrow={handleGrenadeAimThrow}
           onAbility={handleAbility}
           onFireHold={handleFireHold}
+          onFireLookDelta={handleFireLookDelta}
           onAdsHold={handleAdsHold}
           onSwitchWeapon={handleSwitchWeapon}
           onPickup={handlePickup}

@@ -26,6 +26,8 @@ interface GameHUDProps {
   onGrenadeAimThrow: (screenX: number, screenY: number, power: number) => void;
   onAbility: () => void;
   onFireHold: (held: boolean) => void;
+  /** Finger drag on fire button — aim while shooting (px delta X). */
+  onFireLookDelta: (deltaPixelsX: number) => void;
   onAdsHold: (held: boolean) => void;
   onSwitchWeapon: (slot?: 0 | 1) => void;
   onPickup: () => void;
@@ -52,6 +54,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onGrenadeAimThrow,
   onAbility,
   onFireHold,
+  onFireLookDelta,
   onAdsHold,
   onSwitchWeapon,
   onPickup,
@@ -61,6 +64,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const minimapCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [hpGhostPct, setHpGhostPct] = useState(100);
   const [fireHeld, setFireHeld] = useState(false);
+  const fireLastXRef = useRef(0);
   const [adsHeld, setAdsHeld] = useState(false);
   const [grenadeDrag, setGrenadeDrag] = useState<{
     pointerId: number;
@@ -130,8 +134,17 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     e.stopPropagation();
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
+    fireLastXRef.current = e.clientX;
     setFireHeld(true);
     onFireHold(true);
+  };
+
+  const handleFirePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!fireHeld) return;
+    e.stopPropagation();
+    const dx = e.clientX - fireLastXRef.current;
+    fireLastXRef.current = e.clientX;
+    if (dx !== 0) onFireLookDelta(dx);
   };
 
   const handleFirePointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -813,196 +826,197 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       </div>
 
       {/* ================================================================ */}
-      {/* RIGHT: 2×2 utils + fire + ability — own lane, no overlap         */}
+      {/* RIGHT: fire toward center (drag=aim+fire) + action cluster edge  */}
       {/* ================================================================ */}
       <div className="pointer-events-none ez-combat-arc fixed right-2 sm:right-3 bottom-2 sm:bottom-3">
-        <div className="ez-combat-grid pointer-events-none">
-          <button
-            type="button"
-            tabIndex={-1}
-            onPointerDown={tapAction(onReload)}
-            aria-label="Přebít zbraň"
-            title="Přebít (R)"
-            className="pointer-events-auto tac-touch-btn ez-arc-btn rounded-full flex items-center justify-center text-slate-100 cursor-pointer touch-none"
-          >
-            <ReloadIcon className={`w-[54%] h-[54%] ${hud.reloading ? 'animate-spin text-sky-300' : ''}`} />
-          </button>
+        {/* Fire sits left of action buttons → closer to screen center */}
+        <button
+          type="button"
+          tabIndex={-1}
+          onPointerDown={handleFirePointerDown}
+          onPointerMove={handleFirePointerMove}
+          onPointerUp={handleFirePointerUp}
+          onPointerCancel={handleFirePointerUp}
+          disabled={hud.downed}
+          aria-label="Střílet — podrž a táhni do stran míříš"
+          title="Podrž = palba · táhni do stran = míření"
+          className="pointer-events-auto tac-touch-btn ez-fire-btn rounded-full flex flex-col items-center justify-center text-orange-100 cursor-pointer touch-none disabled:opacity-40"
+          style={{
+            borderColor: fireHeld || hud.rightStick.firing ? '#fdba74' : 'rgba(249, 115, 22, 0.85)',
+            background: fireHeld || hud.rightStick.firing
+              ? 'radial-gradient(circle at 35% 28%, rgba(234, 88, 12, 0.95), rgba(67, 20, 7, 0.98))'
+              : 'radial-gradient(circle at 35% 28%, rgba(154, 52, 18, 0.92), rgba(28, 12, 8, 0.96))',
+            boxShadow: fireHeld || hud.rightStick.firing
+              ? '0 0 28px rgba(249, 115, 22, 0.75)'
+              : '0 0 16px rgba(249, 115, 22, 0.35)',
+            transform: fireHeld ? 'scale(0.96)' : undefined,
+          }}
+        >
+          <FireBurstIcon className="w-[42%] h-[42%]" />
+          <span className="font-display font-bold text-[10px] sm:text-xs tracking-[0.14em] uppercase mt-0.5">
+            {fireHeld || hud.rightStick.firing ? 'PALBA' : 'STŘELBA'}
+          </span>
+        </button>
 
-          <button
-            type="button"
-            tabIndex={-1}
-            onPointerDown={handleGrenadePointerDown}
-            onPointerMove={handleGrenadePointerMove}
-            onPointerUp={handleGrenadePointerUp}
-            onPointerCancel={handleGrenadePointerCancel}
-            aria-label={`Podrž a táhni pro hod granátu, zbývá ${hud.grenades}`}
-            title="Granát (G)"
-            disabled={hud.grenades <= 0}
-            className="pointer-events-auto tac-touch-btn ez-arc-btn ez-arc-btn--grenade rounded-full flex items-center justify-center text-amber-300 disabled:opacity-40 cursor-pointer touch-none"
-            style={{
-              borderColor: grenadeDrag ? '#fbbf24' : 'rgba(245, 158, 11, 0.72)',
-              boxShadow: grenadeDrag ? '0 0 22px rgba(245, 158, 11, 0.7)' : undefined,
-            }}
-          >
-            <GrenadeIcon className="w-[56%] h-[56%]" />
-            <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-slate-950 border border-amber-400/85 text-[9px] font-mono-num font-bold text-amber-200 flex items-center justify-center">
-              {hud.grenades}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            tabIndex={-1}
-            onPointerDown={tapAction(onMelee)}
-            disabled={hud.meleeCd > 0.05}
-            aria-label="Útok zblízka (V)"
-            title="Útok zblízka (V)"
-            className="pointer-events-auto tac-touch-btn ez-arc-btn relative overflow-hidden rounded-full flex items-center justify-center text-orange-300 disabled:opacity-60 cursor-pointer touch-none"
-            style={{ borderColor: 'rgba(249, 115, 22, 0.72)' }}
-          >
-            {hud.meleeCd > 0.05 && hud.meleeMaxCd > 0 && (
-              <div
-                className="absolute inset-x-0 bottom-0 bg-slate-950/75 pointer-events-none"
-                style={{ height: `${Math.min(100, (hud.meleeCd / hud.meleeMaxCd) * 100)}%` }}
-              />
-            )}
-            <MeleeIcon className="relative z-10 w-[54%] h-[54%]" />
-          </button>
-        </div>
-
-        <div className="ez-combat-fire-row pointer-events-none">
-          <div className="ez-combat-ability-col pointer-events-none">
+        <div className="ez-combat-actions pointer-events-none">
+          <div className="ez-combat-grid pointer-events-none">
             <button
               type="button"
               tabIndex={-1}
-              onPointerDown={tapAction(onMedkit)}
-              aria-label={`Lékárnička, zbývá ${hud.medkits}`}
-              title="Lékárnička (Q)"
-              disabled={hud.medkits <= 0}
-              className="pointer-events-auto tac-touch-btn ez-arc-btn rounded-full flex items-center justify-center text-emerald-300 disabled:opacity-40 cursor-pointer touch-none"
+              onPointerDown={tapAction(onReload)}
+              aria-label="Přebít zbraň"
+              title="Přebít (R)"
+              className="pointer-events-auto tac-touch-btn ez-arc-btn rounded-full flex items-center justify-center text-slate-100 cursor-pointer touch-none"
+            >
+              <ReloadIcon className={`w-[54%] h-[54%] ${hud.reloading ? 'animate-spin text-sky-300' : ''}`} />
+            </button>
+
+            <button
+              type="button"
+              tabIndex={-1}
+              onPointerDown={handleGrenadePointerDown}
+              onPointerMove={handleGrenadePointerMove}
+              onPointerUp={handleGrenadePointerUp}
+              onPointerCancel={handleGrenadePointerCancel}
+              aria-label={`Podrž a táhni pro hod granátu, zbývá ${hud.grenades}`}
+              title="Granát (G)"
+              disabled={hud.grenades <= 0}
+              className="pointer-events-auto tac-touch-btn ez-arc-btn ez-arc-btn--grenade rounded-full flex items-center justify-center text-amber-300 disabled:opacity-40 cursor-pointer touch-none"
               style={{
-                borderColor: medkitUsable ? 'rgba(52, 211, 153, 0.85)' : 'rgba(52, 211, 153, 0.35)',
-                opacity: hud.medkits > 0 && !medkitUsable ? 0.55 : undefined,
+                borderColor: grenadeDrag ? '#fbbf24' : 'rgba(245, 158, 11, 0.72)',
+                boxShadow: grenadeDrag ? '0 0 22px rgba(245, 158, 11, 0.7)' : undefined,
               }}
             >
-              <MedkitIcon className="w-[54%] h-[54%]" />
-              <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-slate-950 border border-emerald-400/80 text-[9px] font-mono-num font-bold text-emerald-200 flex items-center justify-center">
-                {hud.medkits}
+              <GrenadeIcon className="w-[56%] h-[56%]" />
+              <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-slate-950 border border-amber-400/85 text-[9px] font-mono-num font-bold text-amber-200 flex items-center justify-center">
+                {hud.grenades}
               </span>
             </button>
 
             <button
               type="button"
               tabIndex={-1}
-              onPointerDown={tapAction(onAbility)}
-              aria-label={`Schopnost ${hud.abilityName}`}
-              title={`${hud.abilityName} (Mezerník)`}
-              className="pointer-events-auto tac-touch-btn ez-arc-anchor relative rounded-full flex items-center justify-center overflow-hidden cursor-pointer touch-none"
-              style={{
-                borderColor: abilityActive ? '#fbbf24' : abilityReady ? '#c084fc' : 'rgba(192, 132, 252, 0.35)',
-                color: abilityActive ? '#fde68a' : abilityReady ? '#e9d5ff' : '#64748b',
-                boxShadow: abilityActive
-                  ? '0 0 22px rgba(251, 191, 36, 0.5)'
-                  : abilityReady
-                    ? '0 0 16px rgba(192, 132, 252, 0.4)'
-                    : undefined,
-                background: abilityReady || abilityActive
-                  ? 'radial-gradient(circle at 35% 28%, rgba(88, 28, 135, 0.88), rgba(15, 10, 28, 0.96))'
-                  : undefined,
-              }}
+              onPointerDown={tapAction(onMelee)}
+              disabled={hud.meleeCd > 0.05}
+              aria-label="Útok zblízka (V)"
+              title="Útok zblízka (V)"
+              className="pointer-events-auto tac-touch-btn ez-arc-btn relative overflow-hidden rounded-full flex items-center justify-center text-orange-300 disabled:opacity-60 cursor-pointer touch-none"
+              style={{ borderColor: 'rgba(249, 115, 22, 0.72)' }}
             >
-              {!abilityReady && !abilityActive && (
+              {hud.meleeCd > 0.05 && hud.meleeMaxCd > 0 && (
                 <div
                   className="absolute inset-x-0 bottom-0 bg-slate-950/75 pointer-events-none"
-                  style={{ height: `${abilityCdPct}%` }}
+                  style={{ height: `${Math.min(100, (hud.meleeCd / hud.meleeMaxCd) * 100)}%` }}
                 />
               )}
-              <span className="relative z-10 flex flex-col items-center justify-center gap-0.5">
-                <AbilityIcon className="w-6 h-6" />
-                <span className="font-mono-num text-[8px] font-bold leading-none tracking-wide uppercase opacity-90">
-                  {abilityActive
-                    ? `${hud.abilityTimer.toFixed(1)}s`
-                    : !abilityReady
-                      ? `${Math.ceil(hud.abilityCd)}s`
-                      : hud.abilityName.slice(0, 5)}
-                </span>
-              </span>
+              <MeleeIcon className="relative z-10 w-[54%] h-[54%]" />
             </button>
           </div>
 
-          <button
-            type="button"
-            tabIndex={-1}
-            onPointerDown={handleAdsPointerDown}
-            onPointerUp={handleAdsPointerUp}
-            onPointerCancel={handleAdsPointerUp}
-            onPointerLeave={(e) => {
-              if (adsHeld) handleAdsPointerUp(e);
-            }}
-            disabled={!hud.adsAvailable}
-            aria-label={
-              hud.adsAvailable
-                ? `ADS ${SCOPES[hud.activeScope].label} — podrž`
-                : 'ADS potřebuje optiku 2x+'
-            }
-            title={
-              hud.adsAvailable
-                ? `ADS ${SCOPES[hud.activeScope].label} (Shift)`
-                : 'ADS — najdi optiku 2x / 3x / 4x'
-            }
-            className="pointer-events-auto tac-touch-btn ez-ads-btn rounded-full flex flex-col items-center justify-center cursor-pointer touch-none disabled:opacity-35"
-            style={{
-              borderColor:
-                adsHeld || hud.adsActive
-                  ? SCOPES[hud.activeScope].color
-                  : 'rgba(56, 189, 248, 0.55)',
-              color: adsHeld || hud.adsActive ? SCOPES[hud.activeScope].color : '#7dd3fc',
-              background:
-                adsHeld || hud.adsActive
-                  ? `radial-gradient(circle at 35% 28%, ${SCOPES[hud.activeScope].color}55, rgba(8, 18, 28, 0.96))`
-                  : 'radial-gradient(circle at 35% 28%, rgba(30, 58, 78, 0.9), rgba(10, 15, 23, 0.96))',
-              boxShadow:
-                adsHeld || hud.adsActive
-                  ? `0 0 22px ${SCOPES[hud.activeScope].color}88`
-                  : undefined,
-              transform: adsHeld ? 'scale(0.94)' : undefined,
-            }}
-          >
-            <AdsIcon className="w-[46%] h-[46%]" />
-            <span className="font-display font-bold text-[9px] tracking-[0.12em] uppercase mt-0.5">
-              {adsHeld || hud.adsActive ? SCOPES[hud.activeScope].label : 'ADS'}
-            </span>
-          </button>
+          <div className="ez-combat-fire-row pointer-events-none">
+            <div className="ez-combat-ability-col pointer-events-none">
+              <button
+                type="button"
+                tabIndex={-1}
+                onPointerDown={tapAction(onMedkit)}
+                aria-label={`Lékárnička, zbývá ${hud.medkits}`}
+                title="Lékárnička (Q)"
+                disabled={hud.medkits <= 0}
+                className="pointer-events-auto tac-touch-btn ez-arc-btn rounded-full flex items-center justify-center text-emerald-300 disabled:opacity-40 cursor-pointer touch-none"
+                style={{
+                  borderColor: medkitUsable ? 'rgba(52, 211, 153, 0.85)' : 'rgba(52, 211, 153, 0.35)',
+                  opacity: hud.medkits > 0 && !medkitUsable ? 0.55 : undefined,
+                }}
+              >
+                <MedkitIcon className="w-[54%] h-[54%]" />
+                <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-slate-950 border border-emerald-400/80 text-[9px] font-mono-num font-bold text-emerald-200 flex items-center justify-center">
+                  {hud.medkits}
+                </span>
+              </button>
 
-          <button
-            type="button"
-            tabIndex={-1}
-            onPointerDown={handleFirePointerDown}
-            onPointerUp={handleFirePointerUp}
-            onPointerCancel={handleFirePointerUp}
-            onPointerLeave={(e) => {
-              if (fireHeld) handleFirePointerUp(e);
-            }}
-            disabled={hud.downed}
-            aria-label="Střílet — podrž"
-            title="Střílej (podrž)"
-            className="pointer-events-auto tac-touch-btn ez-fire-btn rounded-full flex flex-col items-center justify-center text-orange-100 cursor-pointer touch-none disabled:opacity-40"
-            style={{
-              borderColor: fireHeld || hud.rightStick.firing ? '#fdba74' : 'rgba(249, 115, 22, 0.85)',
-              background: fireHeld || hud.rightStick.firing
-                ? 'radial-gradient(circle at 35% 28%, rgba(234, 88, 12, 0.95), rgba(67, 20, 7, 0.98))'
-                : 'radial-gradient(circle at 35% 28%, rgba(154, 52, 18, 0.92), rgba(28, 12, 8, 0.96))',
-              boxShadow: fireHeld || hud.rightStick.firing
-                ? '0 0 28px rgba(249, 115, 22, 0.75)'
-                : '0 0 16px rgba(249, 115, 22, 0.35)',
-              transform: fireHeld ? 'scale(0.94)' : undefined,
-            }}
-          >
-            <FireBurstIcon className="w-[42%] h-[42%]" />
-            <span className="font-display font-bold text-[10px] sm:text-xs tracking-[0.14em] uppercase mt-0.5">
-              {fireHeld || hud.rightStick.firing ? 'PALBA' : 'STŘELBA'}
-            </span>
-          </button>
+              <button
+                type="button"
+                tabIndex={-1}
+                onPointerDown={tapAction(onAbility)}
+                aria-label={`Schopnost ${hud.abilityName}`}
+                title={`${hud.abilityName} (Mezerník)`}
+                className="pointer-events-auto tac-touch-btn ez-arc-anchor relative rounded-full flex items-center justify-center overflow-hidden cursor-pointer touch-none"
+                style={{
+                  borderColor: abilityActive ? '#fbbf24' : abilityReady ? '#c084fc' : 'rgba(192, 132, 252, 0.35)',
+                  color: abilityActive ? '#fde68a' : abilityReady ? '#e9d5ff' : '#64748b',
+                  boxShadow: abilityActive
+                    ? '0 0 22px rgba(251, 191, 36, 0.5)'
+                    : abilityReady
+                      ? '0 0 16px rgba(192, 132, 252, 0.4)'
+                      : undefined,
+                  background: abilityReady || abilityActive
+                    ? 'radial-gradient(circle at 35% 28%, rgba(88, 28, 135, 0.88), rgba(15, 10, 28, 0.96))'
+                    : undefined,
+                }}
+              >
+                {!abilityReady && !abilityActive && (
+                  <div
+                    className="absolute inset-x-0 bottom-0 bg-slate-950/75 pointer-events-none"
+                    style={{ height: `${abilityCdPct}%` }}
+                  />
+                )}
+                <span className="relative z-10 flex flex-col items-center justify-center gap-0.5">
+                  <AbilityIcon className="w-6 h-6" />
+                  <span className="font-mono-num text-[8px] font-bold leading-none tracking-wide uppercase opacity-90">
+                    {abilityActive
+                      ? `${hud.abilityTimer.toFixed(1)}s`
+                      : !abilityReady
+                        ? `${Math.ceil(hud.abilityCd)}s`
+                        : hud.abilityName.slice(0, 5)}
+                  </span>
+                </span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              tabIndex={-1}
+              onPointerDown={handleAdsPointerDown}
+              onPointerUp={handleAdsPointerUp}
+              onPointerCancel={handleAdsPointerUp}
+              onPointerLeave={(e) => {
+                if (adsHeld) handleAdsPointerUp(e);
+              }}
+              disabled={!hud.adsAvailable}
+              aria-label={
+                hud.adsAvailable
+                  ? `ADS ${SCOPES[hud.activeScope].label} — podrž`
+                  : 'ADS potřebuje optiku 2x+'
+              }
+              title={
+                hud.adsAvailable
+                  ? `ADS ${SCOPES[hud.activeScope].label} (Shift)`
+                  : 'ADS — najdi optiku 2x / 3x / 4x'
+              }
+              className="pointer-events-auto tac-touch-btn ez-ads-btn rounded-full flex flex-col items-center justify-center cursor-pointer touch-none disabled:opacity-35"
+              style={{
+                borderColor:
+                  adsHeld || hud.adsActive
+                    ? SCOPES[hud.activeScope].color
+                    : 'rgba(56, 189, 248, 0.55)',
+                color: adsHeld || hud.adsActive ? SCOPES[hud.activeScope].color : '#7dd3fc',
+                background:
+                  adsHeld || hud.adsActive
+                    ? `radial-gradient(circle at 35% 28%, ${SCOPES[hud.activeScope].color}55, rgba(8, 18, 28, 0.96))`
+                    : 'radial-gradient(circle at 35% 28%, rgba(30, 58, 78, 0.9), rgba(10, 15, 23, 0.96))',
+                boxShadow:
+                  adsHeld || hud.adsActive
+                    ? `0 0 22px ${SCOPES[hud.activeScope].color}88`
+                    : undefined,
+                transform: adsHeld ? 'scale(0.94)' : undefined,
+              }}
+            >
+              <AdsIcon className="w-[46%] h-[46%]" />
+              <span className="font-display font-bold text-[9px] tracking-[0.12em] uppercase mt-0.5">
+                {adsHeld || hud.adsActive ? SCOPES[hud.activeScope].label : 'ADS'}
+              </span>
+            </button>
+          </div>
         </div>
       </div>
     </div>
