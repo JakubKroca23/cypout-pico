@@ -1,7 +1,7 @@
 # Lobby mode splash (Solo / Squad)
 
 **Date:** 2026-12-14  
-**Status:** approved in chat — pending file review  
+**Status:** implemented  
 **Repo:** cypout-pico
 
 ## Goal
