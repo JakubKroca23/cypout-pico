@@ -739,6 +739,10 @@ export class TacticalGameEngine {
 
   public setMatchMode(mode: MatchMode): void {
     this.matchMode = mode;
+    if (this.phase === 'title') {
+      this.audio.init();
+      this.audio.setLobby(true);
+    }
   }
 
   public setTitleStep(step: 'mode' | 'class' | 'map'): void {

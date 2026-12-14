@@ -34,6 +34,9 @@ const SAMPLE_URLS: Record<string, string> = {
   dryFire: '/sfx/dry-fire.mp3',
   downed: '/sfx/downed.mp3',
   matchStart: '/sfx/match-start.mp3',
+};
+
+const LOBBY_SAMPLE_URLS = {
   lobbyMusic: '/music/lobby.mp3',
   lobbyHum: '/sfx/lobby-hum.mp3',
 };
@@ -136,31 +139,30 @@ export class TacticalAudio {
     if (ua && !ua.hasBeenActive) {
       return;
     }
-    if (this.ctx) {
-      if (this.ctx.state === 'suspended') {
-        void this.ctx.resume();
+    if (!this.ctx) {
+      try {
+        const AC =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (!AC) return;
+        this.ctx = new AC();
+        const sr = this.ctx.sampleRate;
+        this.noiseBuf = this.ctx.createBuffer(1, sr * 2, sr);
+        const data = this.noiseBuf.getChannelData(0);
+        for (let i = 0; i < data.length; i++) {
+          data[i] = Math.random() * 2 - 1;
+        }
+      } catch {
+        // Audio unavailable in headless or restricted context
+        return;
       }
-      void this.loadSamples();
-      return;
     }
-    try {
-      const AC =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AC) return;
-      this.ctx = new AC();
-      const sr = this.ctx.sampleRate;
-      this.noiseBuf = this.ctx.createBuffer(1, sr * 2, sr);
-      const data = this.noiseBuf.getChannelData(0);
-      for (let i = 0; i < data.length; i++) {
-        data[i] = Math.random() * 2 - 1;
-      }
-      void this.loadSamples().then(() => {
-        if (this.lobbyActive) this.startLobbyBeds();
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume().catch(() => {
+        // A later gesture can retry if the browser blocks audio.
       });
-    } catch {
-      // Audio unavailable in headless or restricted context
     }
+    this.loadSamples();
   }
 
   private fetchAndDecode(key: string, url: string): Promise<AudioBuffer | null> {
@@ -221,9 +223,15 @@ export class TacticalAudio {
     return p;
   }
 
-  private loadSamples(): Promise<void> {
-    if (this.loading || !this.ctx) return Promise.resolve();
+  private loadSamples(): void {
+    if (this.loading || !this.ctx) return;
     this.loading = (async () => {
+      // Start each lobby loop as soon as it decodes, independent of other samples.
+      for (const [key, url] of Object.entries(LOBBY_SAMPLE_URLS)) {
+        void this.fetchAndDecode(key, url).then((sample) => {
+          if (sample) this.startLobbyBeds();
+        });
+      }
       const lobbyEntries: [string, string][] = ALL_CLASSES.flatMap((cls) =>
         Array.from({ length: QUIP_COUNTS.lobby }, (_, i) => [
           quipSampleKey(cls, 'lobby', i),
@@ -236,9 +244,7 @@ export class TacticalAudio {
         this.preloadClassQuips(this.currentClass),
       ]);
       this.startSampleAmbience();
-      if (this.lobbyActive) this.startLobbyBeds();
     })();
-    return this.loading;
   }
 
   private startNoiseRain(): void {
@@ -801,7 +807,7 @@ export class TacticalAudio {
   }
 
   private startLobbyBeds(): void {
-    if (!this.ctx || this.muted) return;
+    if (!this.ctx || !this.lobbyActive || this.muted) return;
     const music = this.samples.get('lobbyMusic');
     if (music && !this.lobbyMusicSrc) {
       this.lobbyMusicGain = this.ctx.createGain();

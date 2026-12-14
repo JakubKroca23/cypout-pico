@@ -7,7 +7,7 @@ import {
   type MatchMode,
   type TimeOfDay,
 } from '../game/types';
-import { EchoZoneLogo } from './Icons';
+import { EchoZoneLogo } from './LobbyLogo';
 
 interface TitleScreenProps {
   selectedClass: ClassKey;
