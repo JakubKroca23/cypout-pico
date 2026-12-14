@@ -484,6 +484,44 @@ export function aimDirectionFromYawPitch(
 }
 
 /**
+ * Arcade fixed look-down combat aim: yaw only (elevation 0).
+ * Camera pitch must not tilt bullets into the ground — soft assist stays at chest height.
+ */
+export function resolveArcadeCombatAim(params: {
+  yaw: number;
+  mx: number;
+  my: number;
+  mz: number;
+  assistTx?: number;
+  assistTy?: number;
+  assistTz?: number;
+  assistStrength?: number;
+}): { x: number; y: number; z: number } {
+  let aim = aimDirectionFromYawPitch(params.yaw, 0);
+  const strength = params.assistStrength ?? 0;
+  if (
+    strength > 0 &&
+    params.assistTx !== undefined &&
+    params.assistTy !== undefined &&
+    params.assistTz !== undefined
+  ) {
+    aim = blendAimTowardTarget(
+      aim.x,
+      aim.y,
+      aim.z,
+      params.mx,
+      params.my,
+      params.mz,
+      params.assistTx,
+      params.assistTy,
+      params.assistTz,
+      strength,
+    );
+  }
+  return aim;
+}
+
+/**
  * Closest distance from a point to a ray (origin + t*dir, t>=0).
  * Returns null when the point is behind the origin.
  */

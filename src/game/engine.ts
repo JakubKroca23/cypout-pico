@@ -29,12 +29,10 @@ import {
   type WeaponSlotState,
 } from './types';
 import {
-  aimDirectionFromMuzzleToRayPoint,
   aimDirectionFromYawPitch,
   applyTouchStickPitch,
   applyTouchStickWorldYaw,
   arenaPivotForPlayer,
-  blendAimTowardTarget,
   bulletHitsSoldierCapsule,
   calculateDamageImpact,
   clamp,
@@ -53,6 +51,7 @@ import {
   moveInputToWorldXZ,
   normalizeAngle,
   raycastObstaclesXZ,
+  resolveArcadeCombatAim,
   resolveCircleRectXZ,
   SOLDIER_CHEST_Y,
   thirdPersonOrbitPose,
@@ -123,16 +122,13 @@ const _groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const _planeHit = new THREE.Vector3();
 const _camForward = new THREE.Vector3();
 const _camRight = new THREE.Vector3();
-const _aimDir = new THREE.Vector3();
 const _invParentQuat = new THREE.Quaternion();
 const _vFacing = new THREE.Vector3();
 const _titleLocal = new THREE.Vector3();
 
 /** Soft autofire / aim-assist: metres of allowed miss at the target (before soldier radius). */
 const AUTOFIRE_AIM_RADIUS = 1.45;
-/** How far along the reticle ray to place the default aim point (metres). */
-const RETICLE_AIM_DISTANCE = 28;
-/** Bullet magnetism toward an enemy near the reticle (0–1). */
+/** Bullet magnetism toward an enemy near the facing ray (0–1). */
 const AIM_ASSIST_STRENGTH = 0.55;
 /** Extra horizontal forgiveness on player bullet vs soldier capsules. */
 const PLAYER_BULLET_HIT_PAD = 0.14;
@@ -540,6 +536,8 @@ export class TacticalGameEngine {
   private hudFireLookDy = 0;
   /** Touch/UI ADS toggle — behind-shoulder optic zoom. */
   private hudAdsOn = false;
+  /** Desktop RMB hold — ADS while pressed. */
+  private mouseAdsHeld = false;
   /** 0 = hip-fire over-shoulder, 1 = full ADS. */
   private adsBlend = 0;
   /** Soft autofire lock this frame (aim ray on an enemy). */
@@ -1084,6 +1082,7 @@ export class TacticalGameEngine {
     this.hudFireLookDx = 0;
     this.hudFireLookDy = 0;
     this.hudAdsOn = false;
+    this.mouseAdsHeld = false;
     this.adsBlend = 0;
     this.aimLockActive = false;
     this.camera.fov = 48;
@@ -2958,57 +2957,18 @@ export class TacticalGameEngine {
   }
 
   /**
-   * Reticle ray in world space (screen centre through the camera).
-   * Used so hip/ADS crosshair matches where shots should land.
-   */
-  private getReticleWorldRay(): { ox: number; oy: number; oz: number; dx: number; dy: number; dz: number } {
-    _ndc.set(0, 0);
-    _raycaster.setFromCamera(_ndc, this.camera);
-    const origin = _raycaster.ray.origin;
-    const dir = _raycaster.ray.direction;
-    if (dir.lengthSq() < 1e-8) {
-      this.camera.getWorldDirection(_aimDir);
-      if (_aimDir.lengthSq() < 1e-8) {
-        const flat = aimDirectionFromYawPitch(this.player?.angle ?? 0, -this.camPitch);
-        return {
-          ox: this.camera.position.x,
-          oy: this.camera.position.y,
-          oz: this.camera.position.z,
-          dx: flat.x,
-          dy: flat.y,
-          dz: flat.z,
-        };
-      }
-      _aimDir.normalize();
-      return {
-        ox: this.camera.position.x,
-        oy: this.camera.position.y,
-        oz: this.camera.position.z,
-        dx: _aimDir.x,
-        dy: _aimDir.y,
-        dz: _aimDir.z,
-      };
-    }
-    return {
-      ox: origin.x,
-      oy: origin.y,
-      oz: origin.z,
-      dx: dir.x,
-      dy: dir.y,
-      dz: dir.z,
-    };
-  }
-
-  /**
-   * Soft lock against the reticle ray (camera → screen centre), not muzzle-parallel.
-   * That matches what the player sees under the crosshair.
+   * Soft lock against the horizontal facing ray (arcade yaw-only aim).
+   * Camera look-down must not drive combat lock into the ground.
    */
   private findPlayerAutofireTarget(p: SoldierEntity): SoldierEntity | null {
     const slot = p.slots[p.activeSlot];
     const w = WEAPONS[slot.weaponKey];
     if (slot.weaponKey === 'fists') return null;
 
-    const ray = this.getReticleWorldRay();
+    const dir = aimDirectionFromYawPitch(p.angle, 0);
+    const ox = p.x + dir.x * 0.55;
+    const oy = SOLDIER_CHEST_Y;
+    const oz = p.z + dir.z * 0.55;
     const maxRange = w.range * 0.98;
     let best: SoldierEntity | null = null;
     let bestT = Infinity;
@@ -3016,12 +2976,12 @@ export class TacticalGameEngine {
     for (const e of this.soldiers) {
       if (!e.alive || e.teamId === p.teamId) continue;
       const onRay = isTargetOnAimRay({
-        ox: ray.ox,
-        oy: ray.oy,
-        oz: ray.oz,
-        dirX: ray.dx,
-        dirY: ray.dy,
-        dirZ: ray.dz,
+        ox,
+        oy,
+        oz,
+        dirX: dir.x,
+        dirY: dir.y,
+        dirZ: dir.z,
         tx: e.x,
         ty: SOLDIER_CHEST_Y,
         tz: e.z,
@@ -3042,50 +3002,34 @@ export class TacticalGameEngine {
 
   /**
    * Aim unit vector for shots.
-   * Player: muzzle → reticle world point (+ soft assist to locked enemy chest).
+   * Player: arcade yaw-only facing (+ soft assist to locked enemy chest).
    * AI: nearest hostile chest (or flat facing when idle).
    */
   private getSoldierAimDirection(s: SoldierEntity): { x: number; y: number; z: number } {
     if (s.isPlayer) {
-      const ray = this.getReticleWorldRay();
       const mx = s.x;
       const my = SOLDIER_CHEST_Y;
       const mz = s.z;
       const slot = s.slots[s.activeSlot];
       const w = WEAPONS[slot.weaponKey];
-      const aimDist = clamp(w.range * 0.85, 12, RETICLE_AIM_DISTANCE);
-      let aim = aimDirectionFromMuzzleToRayPoint(
+      const assistTarget = this.findPlayerAutofireTarget(s);
+      let assistStrength = 0;
+      if (assistTarget) {
+        const dist = dist2D(s.x, s.z, assistTarget.x, assistTarget.z);
+        // Stronger pull when close / on the facing ray; still leaves room to miss wide.
+        const nearBoost = clamp(1.15 - dist / Math.max(8, w.range), 0.35, 1);
+        assistStrength = AIM_ASSIST_STRENGTH * nearBoost;
+      }
+      return resolveArcadeCombatAim({
+        yaw: s.angle,
         mx,
         my,
         mz,
-        ray.ox,
-        ray.oy,
-        ray.oz,
-        ray.dx,
-        ray.dy,
-        ray.dz,
-        aimDist,
-      );
-
-      const assistTarget = this.findPlayerAutofireTarget(s);
-      if (assistTarget) {
-        const dist = dist2D(s.x, s.z, assistTarget.x, assistTarget.z);
-        // Stronger pull when close / under the reticle; still leaves room to miss wide.
-        const nearBoost = clamp(1.15 - dist / Math.max(8, w.range), 0.35, 1);
-        aim = blendAimTowardTarget(
-          aim.x,
-          aim.y,
-          aim.z,
-          mx,
-          my,
-          mz,
-          assistTarget.x,
-          SOLDIER_CHEST_Y,
-          assistTarget.z,
-          AIM_ASSIST_STRENGTH * nearBoost,
-        );
-      }
-      return aim;
+        assistTx: assistTarget?.x,
+        assistTy: SOLDIER_CHEST_Y,
+        assistTz: assistTarget?.z,
+        assistStrength,
+      });
     }
 
     let best: SoldierEntity | null = null;
@@ -3106,7 +3050,7 @@ export class TacticalGameEngine {
     return aimDirectionFromYawPitch(s.angle, 0);
   }
 
-  /** Toggle soft autofire (HUD button / Key F). */
+  /** Toggle soft autofire (HUD button top-right). */
   public toggleAutoFire(): void {
     this.autoFireEnabled = !this.autoFireEnabled;
     this.showToast(this.autoFireEnabled ? 'AUTOSTŘELBA ZAPNUTÁ' : 'AUTOSTŘELBA VYPNUTÁ');
@@ -3827,7 +3771,7 @@ export class TacticalGameEngine {
         });
         this.showToast(
           target.selfRezAvailable
-            ? 'LEŽÍŠ V PIČI! MEZERNÍK = SELF-REZ'
+            ? 'LEŽÍŠ V PIČI! F / MEZERNÍK = SELF-REZ'
             : 'LEŽÍŠ V PIČI! SELF-REZ UŽ NENÍ',
         );
       } else if (Math.random() < 0.45) {
@@ -5769,8 +5713,12 @@ export class TacticalGameEngine {
       const scope = SCOPES[p.activeScope];
       const canAds =
         p.alive && !p.downed && p.activeScope >= 2 && WEAPONS[p.slots[p.activeSlot].weaponKey].key !== 'fists';
-      if (!canAds) this.hudAdsOn = false;
-      const wantAds = canAds && this.hudAdsOn;
+      if (!canAds) {
+        this.hudAdsOn = false;
+        this.mouseAdsHeld = false;
+      }
+      // Touch: HUD toggle. Desktop: RMB hold (Shift still toggles hudAdsOn).
+      const wantAds = canAds && (this.hudAdsOn || this.mouseAdsHeld);
       this.adsBlend = damp(this.adsBlend, wantAds ? 1 : 0, 11, dt);
       const ads = clamp(this.adsBlend, 0, 1);
 
@@ -6387,6 +6335,7 @@ export class TacticalGameEngine {
     this.hudFireLookDx = 0;
     this.hudFireLookDy = 0;
     this.hudAdsOn = false;
+    this.mouseAdsHeld = false;
   }
 
   private handleResize(): void {
@@ -6436,28 +6385,37 @@ export class TacticalGameEngine {
       this.keys.add(e.code);
       if (this.phase !== 'playing' || !this.player || !this.player.alive) return;
 
-      if (e.code === 'KeyR') this.startReload(this.player);
-      else if (e.code === 'KeyH' || e.code === 'KeyQ') this.useMedkit(this.player);
-      else if (e.code === 'KeyG' && !e.repeat) {
+      if (e.code === 'KeyQ') {
+        this.switchWeapon(this.player, this.player.activeSlot === 0 ? 1 : 0);
+      } else if (e.code === 'KeyE') {
+        this.triggerPickup();
+      } else if (e.code === 'KeyR') {
+        this.startReload(this.player);
+      } else if (e.code === 'KeyF' || e.code === 'Space') {
+        e.preventDefault();
+        this.triggerAbility();
+      } else if (e.code === 'KeyG' && !e.repeat) {
         if (this.player.grenades > 0) {
           this.desktopGrenadeHeld = true;
           this.grenadeAimState.active = true;
           this.grenadeAimState.useWorldTarget = true;
           this.updateDesktopGrenadeTarget();
         }
-      } else if (e.code === 'KeyE') this.triggerPickup();
-      else if (e.code === 'KeyV') this.triggerMelee();
-      else if (e.code === 'KeyC') this.cycleScope();
-      else if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat) {
+      } else if (e.code === 'KeyH') {
+        this.useMedkit(this.player);
+      } else if (e.code === 'KeyV') {
+        this.triggerMelee();
+      } else if (e.code === 'KeyC') {
+        this.cycleScope();
+      } else if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat) {
         this.toggleHudAds();
-      } else if (e.code === 'KeyM') this.toggleMute();
-      else if (e.code === 'KeyF') this.toggleAutoFire();
-      else if (e.code === 'Space') {
-        e.preventDefault();
-        this.triggerAbility();
-      } else if (e.code === 'Digit1') this.switchWeapon(this.player, 0);
-      else if (e.code === 'Digit2') this.switchWeapon(this.player, 1);
-      else if (e.code === 'Tab') {
+      } else if (e.code === 'KeyM') {
+        this.toggleMute();
+      } else if (e.code === 'Digit1') {
+        this.switchWeapon(this.player, 0);
+      } else if (e.code === 'Digit2') {
+        this.switchWeapon(this.player, 1);
+      } else if (e.code === 'Tab') {
         e.preventDefault();
         this.switchWeapon(this.player, this.player.activeSlot === 0 ? 1 : 0);
       }
@@ -6475,6 +6433,7 @@ export class TacticalGameEngine {
     on(window, 'blur', () => {
       this.keys.clear();
       this.mouse.down = false;
+      this.mouseAdsHeld = false;
       this.desktopGrenadeHeld = false;
       this.grenadeAimState.active = false;
       this.resetTouchSticks();
@@ -6484,6 +6443,7 @@ export class TacticalGameEngine {
       if (document.hidden) {
         this.keys.clear();
         this.mouse.down = false;
+        this.mouseAdsHeld = false;
         this.desktopGrenadeHeld = false;
         this.grenadeAimState.active = false;
         this.resetTouchSticks();
@@ -6502,35 +6462,16 @@ export class TacticalGameEngine {
 
     on(dom, 'mousedown', (ev: Event) => {
       const e = ev as MouseEvent;
-      if (e.button === 0 && this.phase === 'playing') {
+      if (this.phase !== 'playing') return;
+      if (e.button === 0) {
+        // Desktop: pure mouse fire + aim-at-cursor (no virtual right look pad).
         this.audio.init();
-        const w = window.innerWidth;
-        // Right half: PUBG look stick (yaw + pitch) via pointer — works without touch events.
-        if (e.clientX >= w * 0.5 && !this.rightStick.active) {
-          e.preventDefault();
-          this.rightStick.active = true;
-          this.rightStick.id = -2; // pointer-driven (not a Touch identifier)
-          this.rightStick.originX = e.clientX;
-          this.rightStick.originY = e.clientY;
-          this.rightStick.knobX = 0;
-          this.rightStick.knobY = 0;
-          this.rightStick.dx = 0;
-          this.rightStick.dy = 0;
-          this.rightStick.mag = 0;
-          this.rightStick.firing = false;
-          this.rightStick.pushUpRatio = 0;
-          this.mouse.down = false;
-          this.mouse.active = false;
-          this.isTouchDevice = true;
-          this.emitHud();
-          return;
-        }
         this.mouse.down = true;
         this.mouse.active = true;
         this.isTouchDevice = false;
-      } else if (e.button === 2 && this.phase === 'playing') {
+      } else if (e.button === 2) {
         e.preventDefault();
-        this.cycleScope();
+        this.mouseAdsHeld = true;
       }
     });
 
@@ -6538,40 +6479,10 @@ export class TacticalGameEngine {
       if (this.phase === 'playing') ev.preventDefault();
     });
 
-    on(window, 'mousemove', (ev: Event) => {
-      if (!this.rightStick.active || this.rightStick.id !== -2) return;
+    on(window, 'mouseup', (ev: Event) => {
       const e = ev as MouseEvent;
-      const MAX_R = 104;
-      let dx = e.clientX - this.rightStick.originX;
-      let dy = e.clientY - this.rightStick.originY;
-      const d = Math.hypot(dx, dy);
-      const clamped = Math.min(d, MAX_R);
-      if (d > MAX_R) {
-        dx = (dx / d) * MAX_R;
-        dy = (dy / d) * MAX_R;
-      }
-      this.rightStick.knobX = dx;
-      this.rightStick.knobY = dy;
-      this.rightStick.dx = dx / MAX_R;
-      this.rightStick.dy = dy / MAX_R;
-      this.rightStick.mag = clamped / MAX_R;
-      this.hudDirty = true;
-    });
-
-    on(window, 'mouseup', () => {
-      this.mouse.down = false;
-      if (this.rightStick.active && this.rightStick.id === -2) {
-        this.rightStick.active = false;
-        this.rightStick.id = -1;
-        this.rightStick.dx = 0;
-        this.rightStick.dy = 0;
-        this.rightStick.knobX = 0;
-        this.rightStick.knobY = 0;
-        this.rightStick.mag = 0;
-        this.rightStick.firing = false;
-        this.rightStick.pushUpRatio = 0;
-        this.emitHud();
-      }
+      if (e.button === 0) this.mouse.down = false;
+      if (e.button === 2) this.mouseAdsHeld = false;
     });
 
     on(

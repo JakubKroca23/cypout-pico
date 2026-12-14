@@ -34,24 +34,24 @@ export const PauseModal: React.FC<PauseModalProps> = ({
           OVLÁDÁNÍ
         </div>
         <div className="flex justify-between">
-          <span className="text-slate-400">Pohyb + míření</span>
-          <span className="text-slate-100">WASD / Levá strana</span>
+          <span className="text-slate-400">Pohyb · míření</span>
+          <span className="text-slate-100">WASD · myš</span>
         </div>
         <div className="flex justify-between">
-          <span className="text-slate-400">Střelba</span>
-          <span className="text-slate-100">Klik / Pravá strana</span>
+          <span className="text-slate-400">Střelba · ADS</span>
+          <span className="text-slate-100">LMB · RMB</span>
         </div>
         <div className="flex justify-between">
-          <span className="text-slate-400">Autostřelba</span>
-          <span className="text-slate-100">F / tlačítko vpravo nahoře</span>
+          <span className="text-slate-400">Zbraň · sebrat · přebít</span>
+          <span className="text-slate-100">Q · E · R</span>
         </div>
         <div className="flex justify-between">
-          <span className="text-slate-400">Schopnost · Granát · Melee</span>
-          <span className="text-slate-100">Space · G · V</span>
+          <span className="text-slate-400">Schopnost · granát</span>
+          <span className="text-slate-100">F · G</span>
         </div>
         <div className="flex justify-between">
-          <span className="text-slate-400">Lékárna · Přebít · Optika</span>
-          <span className="text-slate-100">Q · R · C / RMB</span>
+          <span className="text-slate-400">Autostřelba · lékárna · melee</span>
+          <span className="text-slate-100">tlačítko · H · V</span>
         </div>
       </div>
 

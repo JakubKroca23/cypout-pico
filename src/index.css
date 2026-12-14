@@ -404,9 +404,23 @@
   height: var(--fire-sz);
 }
 
+/* Desktop: no fire/ADS pads — tighter action columns only */
+.ez-combat-arc--desktop {
+  --combat-width: var(--actions-width);
+  --ads-sz: var(--btn-sz);
+}
+
+.ez-combat-arc--desktop .ez-combat-col--mid {
+  padding-bottom: 0;
+}
+
 .ez-weapon-strip {
   /* Clear lane for fire (center-ward) + mid/outer action columns on the right */
   right: 14.25rem;
+}
+
+.ez-weapon-strip--desktop {
+  right: 8.75rem;
 }
 
 .ez-minimap {
@@ -428,6 +442,10 @@
     right: 15.5rem;
   }
 
+  .ez-weapon-strip--desktop {
+    right: 9.25rem;
+  }
+
   .ez-minimap {
     width: 7.25rem;
     height: 7.25rem;
@@ -446,6 +464,10 @@
 
   .ez-weapon-strip {
     right: 16.5rem;
+  }
+
+  .ez-weapon-strip--desktop {
+    right: 9.75rem;
   }
 
   .ez-minimap {

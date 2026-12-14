@@ -281,7 +281,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       {step === 'mode' ? (
         <div className="relative h-full flex flex-col items-center justify-between pointer-events-none">
           <div className="pt-2 sm:pt-4 pointer-events-auto">
-            <EchoZoneLogo className="w-[280px] sm:w-[420px] h-auto shrink-0 mx-auto" />
+            <EchoZoneLogo className="w-[360px] sm:w-[560px] h-auto shrink-0 mx-auto" />
           </div>
 
           <div className="flex flex-col items-center gap-3 sm:gap-4 pb-[max(28px,env(safe-area-inset-bottom,0px))] pointer-events-auto w-full max-w-[520px] px-4">
@@ -331,7 +331,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         <>
           <div className="relative h-full flex flex-col justify-between">
             <div className="w-full max-w-[560px] pointer-events-auto">
-              <EchoZoneLogo className="w-[315px] sm:w-[470px] h-auto shrink-0" />
+              <EchoZoneLogo className="w-[400px] sm:w-[600px] h-auto shrink-0" />
             </div>
 
             <div className="absolute top-[28%] sm:top-[32%] left-4 sm:left-8 max-w-[380px] sm:max-w-[420px] pointer-events-auto">

@@ -7,6 +7,7 @@ import {
   applyTouchStickWorldYaw,
   blendAimTowardTarget,
   bulletHitsSoldierCapsule,
+  resolveArcadeCombatAim,
   calculateDamageImpact,
   computeConeRaycastPointsXZ,
   evaluateMatchOutcome,
@@ -236,6 +237,41 @@ test('aimDirectionFromMuzzleToRayPoint corrects third-person parallax', () => {
   );
   assert.ok(aim.x > 0.95, `forward component ${aim.x}`);
   assert.ok(aim.z > 0.02, `should bias toward ray (z=${aim.z})`);
+});
+
+test('arcade combat aim stays horizontal under steep look-down camera', () => {
+  // Steep arcade cam: reticle ray dives into the ground ahead of the muzzle.
+  const camPitch = 0.78;
+  const dive = aimDirectionFromMuzzleToRayPoint(
+    0,
+    1.15,
+    0,
+    -3.5,
+    5.4,
+    0.4,
+    Math.cos(camPitch),
+    -Math.sin(camPitch),
+    0,
+    28,
+  );
+  assert.ok(dive.y < -0.25, `reticle-matched aim must dive (y=${dive.y})`);
+
+  const flat = resolveArcadeCombatAim({ yaw: 0, mx: 0, my: 1.15, mz: 0 });
+  assert.ok(Math.abs(flat.y) < 1e-9, `yaw-only aim must be horizontal (y=${flat.y})`);
+  assert.ok(Math.abs(flat.x - 1) < 1e-9);
+
+  const assisted = resolveArcadeCombatAim({
+    yaw: 0,
+    mx: 0,
+    my: 1.15,
+    mz: 0,
+    assistTx: 10,
+    assistTy: 1.15,
+    assistTz: 2,
+    assistStrength: 0.5,
+  });
+  assert.ok(Math.abs(assisted.y) < 0.05, 'chest-height assist stays near-horizontal');
+  assert.ok(assisted.z > 0.05);
 });
 
 test('blendAimTowardTarget pulls aim toward chest', () => {
