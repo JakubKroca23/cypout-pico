@@ -483,6 +483,10 @@ export class TacticalGameEngine {
   private rightTapFireTimer = 0;
   /** Touch/UI fire button held — replaces auto-fire. */
   private hudFireHeld = false;
+  /** Touch/UI ADS button held — behind-shoulder optic zoom. */
+  private hudAdsHeld = false;
+  /** 0 = hip-fire top-down, 1 = full ADS. */
+  private adsBlend = 0;
   private desktopGrenadeHeld = false;
   private lastMouseMoveTime = -10;
 
@@ -996,6 +1000,10 @@ export class TacticalGameEngine {
     this.hitmarkerTimer = 0;
     this.rightTapFireTimer = 0;
     this.hudFireHeld = false;
+    this.hudAdsHeld = false;
+    this.adsBlend = 0;
+    this.camera.fov = 36;
+    this.camera.updateProjectionMatrix();
     this.desktopGrenadeHeld = false;
     this.grenadeAimState.active = false;
     this.grenadeAimState.useWorldTarget = false;
@@ -1178,6 +1186,11 @@ export class TacticalGameEngine {
   /** Hold/release the on-screen fire button (touch). */
   public setHudFireHeld(held: boolean): void {
     this.hudFireHeld = held && this.phase === 'playing';
+  }
+
+  /** Hold/release ADS — needs active optic 2x+ for behind-shoulder zoom. */
+  public setHudAdsHeld(held: boolean): void {
+    this.hudAdsHeld = held && this.phase === 'playing';
   }
 
   public setScope(level: ScopeLevel): void {
@@ -2190,7 +2203,12 @@ export class TacticalGameEngine {
 
     const rollWeapon = () => LOOT_WEAPONS[Math.floor(Math.random() * LOOT_WEAPONS.length)];
     // 2x common find, 3x rarer high-tier optic
-    const rollScope = () => (Math.random() < 0.68 ? 2 : 3) as ScopeLevel;
+    const rollScope = () => {
+      const r = Math.random();
+      if (r < 0.58) return 2 as ScopeLevel;
+      if (r < 0.88) return 3 as ScopeLevel;
+      return 4 as ScopeLevel;
+    };
 
     // Randomize player drop sector around outer ring so every match feels fresh
     const spawnBaseAngle = Math.random() * Math.PI * 2;
@@ -2536,10 +2554,14 @@ export class TacticalGameEngine {
     const wDef = WEAPONS[p.slots[p.activeSlot].weaponKey];
     const scope = SCOPES[p.activeScope];
     const baseRange = Math.max(12.5, wDef.range * 0.92);
+    // Optic range/cone only while ADS; hip-fire stays wide top-down awareness.
+    const ads = clamp(this.adsBlend, 0, 1);
+    const visionMult = lerp(1, scope.visionMult, ads);
+    const coneNarrow = lerp(1, scope.coneNarrow, ads);
     return {
       nearRadius: this.NEAR_VISION_RADIUS,
-      visRange: baseRange * scope.visionMult,
-      halfCone: wDef.coneAngle * 0.50 * scope.coneNarrow,
+      visRange: baseRange * visionMult,
+      halfCone: wDef.coneAngle * 0.50 * coneNarrow,
     };
   }
 
@@ -3094,7 +3116,10 @@ export class TacticalGameEngine {
             type: pick,
             id: 9000 + obs.id,
             weaponKey: pick === 'weapon' ? LOOT_WEAPONS[Math.floor(Math.random() * LOOT_WEAPONS.length)] : undefined,
-            scopeLevel: pick === 'scope' ? ((Math.random() < 0.72 ? 2 : 3) as ScopeLevel) : undefined,
+            scopeLevel:
+              pick === 'scope'
+                ? ((Math.random() < 0.55 ? 2 : Math.random() < 0.7 ? 3 : 4) as ScopeLevel)
+                : undefined,
           });
         }
       } else if (obs.type === 'barrier') {
@@ -5206,35 +5231,58 @@ export class TacticalGameEngine {
       this.camera.lookAt(this.camFocusX, lookY, this.camFocusZ);
     } else if (p) {
       const scope = SCOPES[p.activeScope];
-      // zoomMult < 1 pulls camera in (true optic zoom); portraitPad still lifts phone view
-      this.camZoom = damp(this.camZoom, scope.zoomMult * portraitPad, 7.2, dt);
+      const canAds =
+        p.alive && !p.downed && p.activeScope >= 2 && WEAPONS[p.slots[p.activeSlot].weaponKey].key !== 'fists';
+      const wantAds =
+        canAds &&
+        (this.hudAdsHeld || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'));
+      this.adsBlend = damp(this.adsBlend, wantAds ? 1 : 0, 11, dt);
+      const ads = clamp(this.adsBlend, 0, 1);
 
-      const shakeAmt = this.trauma * this.trauma * 0.75;
+      // Hip = top-down; ADS = behind-shoulder zoom by optic (zoomMult < 1 = closer).
+      const hipZoom = portraitPad;
+      const adsZoom = scope.zoomMult * portraitPad;
+      this.camZoom = damp(this.camZoom, lerp(hipZoom, adsZoom, ads), 9.0, dt);
+
+      const shakeAmt = this.trauma * this.trauma * (0.75 - ads * 0.35);
       const sx = (Math.random() - 0.5) * shakeAmt;
       const sz = (Math.random() - 0.5) * shakeAmt;
-      // Pulled back + higher for readable arena (was too close after chase tilt)
-      const camDist = 10.4 * this.camZoom;
-      const camHeight = 15.8 * this.camZoom;
-      // Higher optics look farther ahead along aim
-      const leadBoost = 0.9 + scope.visionMult * 0.55;
 
-      // Follow cam for everyone — mesh yaws with `p.angle` (no screen-up visual lock).
+      const hipDist = 10.4 * hipZoom;
+      const hipHeight = 15.8 * hipZoom;
+      const adsDist = (4.6 + scope.zoomMult * 3.4) * portraitPad;
+      const adsHeight = (2.15 + scope.zoomMult * 2.6) * portraitPad;
+      const camDist = lerp(hipDist, adsDist, ads);
+      const camHeight = lerp(hipHeight, adsHeight, ads);
+
+      const hipLead = 1.95 * 1.45;
+      const adsLead = 5.2 + scope.visionMult * 4.2;
+
       if (this.isTouchDevice) {
         this.camYaw = touchCameraYawFromFacing(p.angle);
       } else {
         this.camYaw = updateFollowCameraYaw(this.camYaw, p.angle, 0.28, 2.45, 1.65, dt);
       }
-      const lead = p.alive && !p.downed ? 1.95 * leadBoost : 0;
-      const targetX = p.x + Math.cos(this.camYaw) * lead;
-      const targetZ = p.z + Math.sin(this.camYaw) * lead;
-      this.camFocusX = damp(this.camFocusX, targetX, 7.0, dt);
-      this.camFocusZ = damp(this.camFocusZ, targetZ, 7.0, dt);
-      this.camera.position.set(
-        this.camFocusX - Math.cos(this.camYaw) * camDist + sx,
-        camHeight,
-        this.camFocusZ - Math.sin(this.camYaw) * camDist + sz,
-      );
-      this.camera.lookAt(this.camFocusX + sx * 0.28, 1.35, this.camFocusZ + sz * 0.28);
+      const leadAmt = p.alive && !p.downed ? lerp(hipLead, adsLead, ads) : 0;
+      const targetX = p.x + Math.cos(this.camYaw) * leadAmt;
+      const targetZ = p.z + Math.sin(this.camYaw) * leadAmt;
+      this.camFocusX = damp(this.camFocusX, targetX, ads > 0.4 ? 11 : 7.0, dt);
+      this.camFocusZ = damp(this.camFocusZ, targetZ, ads > 0.4 ? 11 : 7.0, dt);
+
+      // Behind the player along aim; during ADS sit lower and look out toward horizon.
+      const backX = this.camFocusX - Math.cos(this.camYaw) * camDist + sx;
+      const backZ = this.camFocusZ - Math.sin(this.camYaw) * camDist + sz;
+      this.camera.position.set(backX, camHeight, backZ);
+      const lookY = lerp(1.35, 1.05, ads);
+      this.camera.lookAt(this.camFocusX + sx * 0.28, lookY, this.camFocusZ + sz * 0.28);
+
+      const hipFov = 36;
+      const adsFov = clamp(36 * scope.zoomMult * 0.92, 18, 34);
+      const targetFov = lerp(hipFov, adsFov, ads);
+      if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+        this.camera.fov = damp(this.camera.fov, targetFov, 10, dt);
+        this.camera.updateProjectionMatrix();
+      }
     }
 
     // Shadow frustum: keep keyLight completely static in lobby so DOV shadows never swim/jitter!
@@ -5654,6 +5702,13 @@ export class TacticalGameEngine {
       timeOfDay: this.selectedTimeOfDay,
       ownedScopes: p ? [...p.ownedScopes] : [1],
       activeScope: p ? p.activeScope : 1,
+      adsActive: !!p && this.adsBlend > 0.35,
+      adsAvailable:
+        !!p &&
+        p.alive &&
+        !p.downed &&
+        p.activeScope >= 2 &&
+        WEAPONS[p.slots[p.activeSlot].weaponKey].key !== 'fists',
       kills: this.kills,
       damage: this.damageDealt,
       revives: this.revives,
@@ -5694,6 +5749,7 @@ export class TacticalGameEngine {
     this.rightStick.pushUpRatio = 0;
     this.rightStick.lookDeltaX = 0;
     this.hudFireHeld = false;
+    this.hudAdsHeld = false;
   }
 
   private handleResize(): void {

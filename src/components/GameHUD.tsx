@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { SCOPES, WEAPONS, type HudSnapshot, type ScopeLevel } from '../game/types';
 import {
   AbilityIcon,
+  AdsIcon,
   FireBurstIcon,
   GrenadeIcon,
   MedkitIcon,
@@ -25,6 +26,7 @@ interface GameHUDProps {
   onGrenadeAimThrow: (screenX: number, screenY: number, power: number) => void;
   onAbility: () => void;
   onFireHold: (held: boolean) => void;
+  onAdsHold: (held: boolean) => void;
   onSwitchWeapon: (slot?: 0 | 1) => void;
   onPickup: () => void;
   onSelectScope: (level: ScopeLevel) => void;
@@ -50,6 +52,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onGrenadeAimThrow,
   onAbility,
   onFireHold,
+  onAdsHold,
   onSwitchWeapon,
   onPickup,
   onSelectScope,
@@ -58,6 +61,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const minimapCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [hpGhostPct, setHpGhostPct] = useState(100);
   const [fireHeld, setFireHeld] = useState(false);
+  const [adsHeld, setAdsHeld] = useState(false);
   const [grenadeDrag, setGrenadeDrag] = useState<{
     pointerId: number;
     originX: number;
@@ -137,14 +141,36 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     e.currentTarget.blur();
   };
 
+  const handleAdsPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!hud.adsAvailable) {
+      e.stopPropagation();
+      return;
+    }
+    e.stopPropagation();
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setAdsHeld(true);
+    onAdsHold(true);
+  };
+
+  const handleAdsPointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    setAdsHeld(false);
+    onAdsHold(false);
+    e.currentTarget.blur();
+  };
+
   useEffect(() => {
     onMinimapRef(minimapCanvasRef.current);
     return () => onMinimapRef(null);
   }, [onMinimapRef]);
 
   useEffect(() => {
-    return () => onFireHold(false);
-  }, [onFireHold]);
+    return () => {
+      onFireHold(false);
+      onAdsHold(false);
+    };
+  }, [onFireHold, onAdsHold]);
 
   const hpPct = hud.maxHp > 0 ? Math.max(0, Math.min(100, (hud.hp / hud.maxHp) * 100)) : 0;
   const armorPct = hud.maxArmor > 0 ? Math.max(0, Math.min(100, (hud.armor / hud.maxArmor) * 100)) : 0;
@@ -899,6 +925,50 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     ? `${Math.ceil(hud.abilityCd)}s`
                     : hud.abilityName.slice(0, 5)}
               </span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            tabIndex={-1}
+            onPointerDown={handleAdsPointerDown}
+            onPointerUp={handleAdsPointerUp}
+            onPointerCancel={handleAdsPointerUp}
+            onPointerLeave={(e) => {
+              if (adsHeld) handleAdsPointerUp(e);
+            }}
+            disabled={!hud.adsAvailable}
+            aria-label={
+              hud.adsAvailable
+                ? `ADS ${SCOPES[hud.activeScope].label} — podrž`
+                : 'ADS potřebuje optiku 2x+'
+            }
+            title={
+              hud.adsAvailable
+                ? `ADS ${SCOPES[hud.activeScope].label} (Shift)`
+                : 'ADS — najdi optiku 2x / 3x / 4x'
+            }
+            className="pointer-events-auto tac-touch-btn ez-ads-btn rounded-full flex flex-col items-center justify-center cursor-pointer touch-none disabled:opacity-35"
+            style={{
+              borderColor:
+                adsHeld || hud.adsActive
+                  ? SCOPES[hud.activeScope].color
+                  : 'rgba(56, 189, 248, 0.55)',
+              color: adsHeld || hud.adsActive ? SCOPES[hud.activeScope].color : '#7dd3fc',
+              background:
+                adsHeld || hud.adsActive
+                  ? `radial-gradient(circle at 35% 28%, ${SCOPES[hud.activeScope].color}55, rgba(8, 18, 28, 0.96))`
+                  : 'radial-gradient(circle at 35% 28%, rgba(30, 58, 78, 0.9), rgba(10, 15, 23, 0.96))',
+              boxShadow:
+                adsHeld || hud.adsActive
+                  ? `0 0 22px ${SCOPES[hud.activeScope].color}88`
+                  : undefined,
+              transform: adsHeld ? 'scale(0.94)' : undefined,
+            }}
+          >
+            <AdsIcon className="w-[46%] h-[46%]" />
+            <span className="font-display font-bold text-[9px] tracking-[0.12em] uppercase mt-0.5">
+              {adsHeld || hud.adsActive ? SCOPES[hud.activeScope].label : 'ADS'}
             </span>
           </button>
 

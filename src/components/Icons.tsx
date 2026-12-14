@@ -500,6 +500,16 @@ export const AutoFireIcon: React.FC<{ className?: string }> = ({ className = 'w-
   </svg>
 );
 
+/** ADS / optic zoom glyph. */
+export const AdsIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={className} aria-hidden="true">
+    <circle cx="12" cy="12" r="8" />
+    <circle cx="12" cy="12" r="4.5" />
+    <circle cx="12" cy="12" r="1.4" fill="currentColor" />
+    <path d="M12 2v3M12 19v3M2 12h3M19 12h3" strokeLinecap="round" />
+  </svg>
+);
+
 export const MeleeIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={className} aria-hidden="true">
     <path d="M5 19L14.5 9.5" strokeLinecap="round" />

@@ -324,12 +324,13 @@
  * Reserved strip on the right so weapon cards never collide.
  */
 .ez-combat-arc {
-  --anchor-sz: 4.1rem;
-  --btn-sz: 3.55rem;
-  --grenade-sz: 3.55rem;
-  --fire-sz: 5.25rem;
-  --combat-gap: 0.5rem;
-  --combat-width: calc(var(--btn-sz) * 2 + var(--combat-gap));
+  --anchor-sz: 3.85rem;
+  --btn-sz: 3.4rem;
+  --grenade-sz: 3.4rem;
+  --ads-sz: 4.35rem;
+  --fire-sz: 5.1rem;
+  --combat-gap: 0.45rem;
+  --combat-width: calc(var(--anchor-sz) + var(--ads-sz) + var(--fire-sz) + var(--combat-gap) * 2);
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -374,6 +375,13 @@
   height: var(--grenade-sz);
 }
 
+.ez-ads-btn {
+  position: relative;
+  flex-shrink: 0;
+  width: var(--ads-sz);
+  height: var(--ads-sz);
+}
+
 .ez-fire-btn {
   position: relative;
   flex-shrink: 0;
@@ -382,8 +390,8 @@
 }
 
 .ez-weapon-strip {
-  /* Clear lane for the combat cluster on the right */
-  right: 9.75rem;
+  /* Clear lane for ability + ADS + fire on the right */
+  right: 12.5rem;
 }
 
 .ez-minimap {
@@ -393,15 +401,16 @@
 
 @media (min-height: 480px) {
   .ez-combat-arc {
-    --anchor-sz: 4.45rem;
-    --btn-sz: 3.85rem;
-    --grenade-sz: 3.85rem;
-    --fire-sz: 5.75rem;
-    --combat-gap: 0.55rem;
+    --anchor-sz: 4.15rem;
+    --btn-sz: 3.7rem;
+    --grenade-sz: 3.7rem;
+    --ads-sz: 4.75rem;
+    --fire-sz: 5.55rem;
+    --combat-gap: 0.5rem;
   }
 
   .ez-weapon-strip {
-    right: 10.5rem;
+    right: 13.5rem;
   }
 
   .ez-minimap {
@@ -412,15 +421,16 @@
 
 @media (min-height: 700px) {
   .ez-combat-arc {
-    --anchor-sz: 4.75rem;
-    --btn-sz: 4.1rem;
-    --grenade-sz: 4.1rem;
-    --fire-sz: 6.15rem;
-    --combat-gap: 0.6rem;
+    --anchor-sz: 4.4rem;
+    --btn-sz: 3.95rem;
+    --grenade-sz: 3.95rem;
+    --ads-sz: 5.05rem;
+    --fire-sz: 5.9rem;
+    --combat-gap: 0.55rem;
   }
 
   .ez-weapon-strip {
-    right: 11.25rem;
+    right: 14.5rem;
   }
 
   .ez-minimap {

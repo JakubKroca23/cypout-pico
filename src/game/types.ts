@@ -8,7 +8,7 @@ export type MapKey = 'yard' | 'dov' | 'stodolni' | 'bazaly';
 
 export type TimeOfDay = 'night' | 'day';
 
-export type ScopeLevel = 1 | 2 | 3;
+export type ScopeLevel = 1 | 2 | 3 | 4;
 
 export type ObstacleType = 'container' | 'barrier' | 'crate' | 'barrel' | 'building';
 
@@ -181,6 +181,10 @@ export interface HudSnapshot {
   timeOfDay: TimeOfDay;
   ownedScopes: ScopeLevel[];
   activeScope: ScopeLevel;
+  /** ADS held and optic 2x+ active. */
+  adsActive: boolean;
+  /** Player can ADS with current optic/weapon. */
+  adsAvailable: boolean;
   kills: number;
   damage: number;
   revives: number;
@@ -226,7 +230,7 @@ export interface SavedRecords {
 export const WORLD_SIZE = 120; // 120m x 120m compact industrial yard
 export const HALF_WORLD = WORLD_SIZE / 2;
 
-/** Optiky: zoomMult < 1 = kamera blíž (opravdový zoom-in), visionMult prodlužuje světlo, coneNarrow zužuje kužel. */
+/** Optiky: zoomMult < 1 = kamera blíž při ADS, visionMult prodlužuje dohled, coneNarrow zužuje kužel. */
 export const SCOPES: Record<
   ScopeLevel,
   { level: ScopeLevel; label: string; zoomMult: number; visionMult: number; coneNarrow: number; color: string }
@@ -234,6 +238,7 @@ export const SCOPES: Record<
   1: { level: 1, label: '1x', zoomMult: 1.0, visionMult: 1.0, coneNarrow: 1.0, color: '#94a3b8' },
   2: { level: 2, label: '2x', zoomMult: 0.76, visionMult: 1.36, coneNarrow: 0.86, color: '#38bdf8' },
   3: { level: 3, label: '3x', zoomMult: 0.56, visionMult: 1.68, coneNarrow: 0.70, color: '#f59e0b' },
+  4: { level: 4, label: '4x', zoomMult: 0.42, visionMult: 2.1, coneNarrow: 0.52, color: '#ef4444' },
 };
 
 export const WEAPONS: Record<WeaponKey, WeaponDef> = {
