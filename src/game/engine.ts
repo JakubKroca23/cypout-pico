@@ -29,9 +29,11 @@ import {
   type WeaponSlotState,
 } from './types';
 import {
+  aimDirectionFromYawPitch,
   applyTouchStickPitch,
   applyTouchStickWorldYaw,
   arenaPivotForPlayer,
+  bulletHitsSoldierCapsule,
   calculateDamageImpact,
   clamp,
   computeConeRaycastPointsXZ,
@@ -43,12 +45,14 @@ import {
   hasLineOfSightXZ,
   darknessLightFactor,
   isPointVisibleInDarkness,
+  isTargetOnAimRay,
   lerp,
   makeRectObstacle,
   moveInputToWorldXZ,
   normalizeAngle,
   raycastObstaclesXZ,
   resolveCircleRectXZ,
+  SOLDIER_CHEST_Y,
   thirdPersonOrbitPose,
   touchCameraYawFromFacing,
   updateFollowCameraYaw,
@@ -117,9 +121,13 @@ const _groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const _planeHit = new THREE.Vector3();
 const _camForward = new THREE.Vector3();
 const _camRight = new THREE.Vector3();
+const _aimDir = new THREE.Vector3();
 const _invParentQuat = new THREE.Quaternion();
 const _vFacing = new THREE.Vector3();
 const _titleLocal = new THREE.Vector3();
+
+/** Soft autofire: metres of allowed miss at the target (before soldier radius). */
+const AUTOFIRE_AIM_RADIUS = 0.88;
 
 interface SoldierEntity {
   id: number;
@@ -189,10 +197,14 @@ interface BulletEntity {
   y: number;
   z: number;
   prevX: number;
+  prevY: number;
   prevZ: number;
   vx: number;
+  vy: number;
   vz: number;
   angle: number;
+  /** Pitch elevation for tracer orientation (positive = up). */
+  elev: number;
   dmg: number;
   knock: number;
   structDmgMult: number;
@@ -515,6 +527,8 @@ export class TacticalGameEngine {
   private hudAdsOn = false;
   /** 0 = hip-fire over-shoulder, 1 = full ADS. */
   private adsBlend = 0;
+  /** Soft autofire lock this frame (aim ray on an enemy). */
+  private aimLockActive = false;
   private desktopGrenadeHeld = false;
   private lastMouseMoveTime = -10;
 
@@ -1049,6 +1063,7 @@ export class TacticalGameEngine {
     this.hudFireLookDy = 0;
     this.hudAdsOn = false;
     this.adsBlend = 0;
+    this.aimLockActive = false;
     this.camera.fov = 48;
     this.camera.updateProjectionMatrix();
     this.desktopGrenadeHeld = false;
@@ -1750,10 +1765,13 @@ export class TacticalGameEngine {
         y: 1.05,
         z: 0,
         prevX: 0,
+        prevY: 1.05,
         prevZ: 0,
         vx: 0,
+        vy: 0,
         vz: 0,
         angle: 0,
+        elev: 0,
         dmg: 0,
         knock: 0,
         structDmgMult: 1,
@@ -2917,6 +2935,79 @@ export class TacticalGameEngine {
     }
   }
 
+  /**
+   * Aim unit vector for shots. Player follows the camera (screen-centre);
+   * AI aims at the nearest hostile chest (or flat facing when idle).
+   */
+  private getSoldierAimDirection(s: SoldierEntity): { x: number; y: number; z: number } {
+    if (s.isPlayer) {
+      this.camera.getWorldDirection(_aimDir);
+      if (_aimDir.lengthSq() < 1e-8) {
+        return aimDirectionFromYawPitch(s.angle, -this.camPitch);
+      }
+      _aimDir.normalize();
+      return { x: _aimDir.x, y: _aimDir.y, z: _aimDir.z };
+    }
+
+    let best: SoldierEntity | null = null;
+    let bestD = Infinity;
+    for (const e of this.soldiers) {
+      if (!e.alive || e.teamId === s.teamId) continue;
+      const d = dist2D(s.x, s.z, e.x, e.z);
+      if (d < bestD) {
+        bestD = d;
+        best = e;
+      }
+    }
+    if (best && bestD < 28) {
+      const dx = best.x - s.x;
+      const dz = best.z - s.z;
+      return aimDirectionFromYawPitch(Math.atan2(dz, dx), 0);
+    }
+    return aimDirectionFromYawPitch(s.angle, 0);
+  }
+
+  /** Soft lock: any living enemy near the player's aim ray within weapon range + LOS. */
+  private findPlayerAutofireTarget(p: SoldierEntity): SoldierEntity | null {
+    const slot = p.slots[p.activeSlot];
+    const w = WEAPONS[slot.weaponKey];
+    if (slot.weaponKey === 'fists') return null;
+
+    const aim = this.getSoldierAimDirection(p);
+    const ox = p.x + aim.x * 0.55;
+    const oy = SOLDIER_CHEST_Y;
+    const oz = p.z + aim.z * 0.55;
+    const maxRange = w.range * 0.98;
+    let best: SoldierEntity | null = null;
+    let bestT = Infinity;
+
+    for (const e of this.soldiers) {
+      if (!e.alive || e.teamId === p.teamId) continue;
+      const onRay = isTargetOnAimRay({
+        ox,
+        oy,
+        oz,
+        dirX: aim.x,
+        dirY: aim.y,
+        dirZ: aim.z,
+        tx: e.x,
+        ty: SOLDIER_CHEST_Y,
+        tz: e.z,
+        maxRange,
+        aimRadius: AUTOFIRE_AIM_RADIUS,
+        targetRadius: e.radius,
+      });
+      if (!onRay) continue;
+      if (!hasLineOfSightXZ(p.x, p.z, e.x, e.z, this.obstacles, true)) continue;
+      const t = dist2D(p.x, p.z, e.x, e.z);
+      if (t < bestT) {
+        bestT = t;
+        best = e;
+      }
+    }
+    return best;
+  }
+
   private fireWeapon(s: SoldierEntity): void {
     if (!s.alive || s.downed || s.reloading || s.fireCooldown > 0) return;
     const slot = s.slots[s.activeSlot];
@@ -2944,7 +3035,10 @@ export class TacticalGameEngine {
       return;
     }
     if (slot.ammo <= 0) {
-      if (s.isPlayer && slot.reserve <= 0) this.audio.playDryFire();
+      // Dry-fire click only on manual trigger — autofire lock would spam it every frame.
+      if (s.isPlayer && slot.reserve <= 0 && (this.hudFireHeld || this.mouse.down)) {
+        this.audio.playDryFire();
+      }
       this.startReload(s);
       return;
     }
@@ -2954,8 +3048,10 @@ export class TacticalGameEngine {
     s.muzzleTimer = 0.068;
     s.recoil = Math.min(0.45, w.recoil);
 
-    const mx = s.x + Math.cos(s.angle) * 1.25;
-    const mz = s.z + Math.sin(s.angle) * 1.25;
+    const aim = this.getSoldierAimDirection(s);
+    const mx = s.x + aim.x * 1.15;
+    const my = SOLDIER_CHEST_Y + aim.y * 0.35;
+    const mz = s.z + aim.z * 1.15;
     const kotelActive = s.classKey === 'sniper' && s.abilityTimer > 0;
     const isAmbush = s.isPlayer && (s.stillTimer >= 0.8 || s.stealthTimer > 0);
     const ambushMult = isAmbush ? (s.stealthTimer > 0 ? 1.22 : 1.3) : 1.0;
@@ -2971,20 +3067,50 @@ export class TacticalGameEngine {
       !s.isPlayer && s.teamId !== 0
         ? 1.35 + (1 - this.earlyPressure()) * 1.1
         : 1;
+    // Local basis for 3D pellet spread (right = facing-right on XZ, up = aim × right).
+    let rx = -aim.z;
+    let rz = aim.x;
+    let rLen = Math.hypot(rx, rz);
+    if (rLen < 1e-4) {
+      rx = 1;
+      rz = 0;
+      rLen = 1;
+    }
+    rx /= rLen;
+    rz /= rLen;
+    let ux = aim.y * rz;
+    let uy = aim.z * rx - aim.x * rz;
+    let uz = -aim.y * rx;
+    const uLen = Math.hypot(ux, uy, uz) || 1;
+    ux /= uLen;
+    uy /= uLen;
+    uz /= uLen;
+
     for (let p = 0; p < w.pellets; p++) {
       const b = this.bullets.find((item) => !item.active);
       if (!b) break;
-      const spread = (Math.random() - 0.5) * s.currentSpread * spreadAbilityMult * aiMiss;
-      const ang = s.angle + spread;
+      const yawSpread = (Math.random() - 0.5) * s.currentSpread * spreadAbilityMult * aiMiss;
+      const pitchSpread = (Math.random() - 0.5) * s.currentSpread * 0.72 * spreadAbilityMult * aiMiss;
+      let dx = aim.x + rx * yawSpread + ux * pitchSpread;
+      let dy = aim.y + uy * pitchSpread;
+      let dz = aim.z + rz * yawSpread + uz * pitchSpread;
+      const dlen = Math.hypot(dx, dy, dz) || 1;
+      dx /= dlen;
+      dy /= dlen;
+      dz /= dlen;
+      const spd = w.speed * speedMult;
       b.active = true;
       b.x = mx;
-      b.y = 1.06;
+      b.y = my;
       b.z = mz;
       b.prevX = mx;
+      b.prevY = my;
       b.prevZ = mz;
-      b.vx = Math.cos(ang) * w.speed * speedMult;
-      b.vz = Math.sin(ang) * w.speed * speedMult;
-      b.angle = ang;
+      b.vx = dx * spd;
+      b.vy = dy * spd;
+      b.vz = dz * spd;
+      b.angle = Math.atan2(dz, dx);
+      b.elev = Math.atan2(dy, Math.hypot(dx, dz));
       b.dmg = w.dmg * critMult;
       b.knock = w.knock;
       b.structDmgMult = w.structDmgMult ?? 1.0;
@@ -2994,7 +3120,7 @@ export class TacticalGameEngine {
       b.teamId = s.teamId;
       b.ownerId = s.id;
       b.weaponName = w.name;
-      b.life = w.range / (w.speed * speedMult);
+      b.life = w.range / spd;
       b.colorHex = kotelActive ? '#60a5fa' : w.color;
     }
 
@@ -3002,7 +3128,7 @@ export class TacticalGameEngine {
     for (let k = 0; k < (w.isExplosive ? 10 : 4); k++) {
       const a = s.angle + (Math.random() - 0.5) * 0.7;
       const sp = 5 + Math.random() * 9;
-      this.spawnParticle(mx, 1.08, mz, Math.cos(a) * sp, 0.8 + Math.random() * 2, Math.sin(a) * sp, 0.16, 0.85, '#ffe082', 4);
+      this.spawnParticle(mx, my, mz, Math.cos(a) * sp, 0.8 + Math.random() * 2, Math.sin(a) * sp, 0.16, 0.85, '#ffe082', 4);
     }
 
     if (!w.isExplosive) {
@@ -4242,15 +4368,22 @@ export class TacticalGameEngine {
           p.angle = dampAngle(p.angle, p.targetAngle, 16, dt);
         }
 
-        // Manual fire only: HUD fire button / mouse hold. Aim stays player-controlled (no auto-aim).
+        // Manual fire (button/mouse) OR soft autofire when aim ray is on an enemy.
+        const autoTarget = this.findPlayerAutofireTarget(p);
+        this.aimLockActive = !!autoTarget;
         const wantFire =
           this.hudFireHeld ||
           (!this.isTouchDevice && this.mouse.down) ||
-          this.rightTapFireTimer > 0;
+          this.rightTapFireTimer > 0 ||
+          !!autoTarget;
         if (wantFire) {
           this.fireWeapon(p);
         }
+      } else {
+        this.aimLockActive = false;
       }
+    } else {
+      this.aimLockActive = false;
     }
 
     // 3. Update All Soldiers, AI, Revives, Storm & Loot
@@ -4542,25 +4675,34 @@ export class TacticalGameEngine {
       }
 
       b.prevX = b.x;
+      b.prevY = b.y;
       b.prevZ = b.z;
       b.x += b.vx * dt;
+      b.y += b.vy * dt;
       b.z += b.vz * dt;
       b.life -= dt;
 
       if (b.isRocket) {
-        this.spawnParticle(b.x, 1.05, b.z, -b.vx * 0.08, 0.5, -b.vz * 0.08, 0.25, 1.15, '#ffae42', -1.5);
+        this.spawnParticle(b.x, b.y, b.z, -b.vx * 0.08, 0.5, -b.vz * 0.08, 0.25, 1.15, '#ffae42', -1.5);
       }
 
-      let remove = b.life <= 0 || Math.abs(b.x) > this.halfWorld || Math.abs(b.z) > this.halfWorld;
+      let remove =
+        b.life <= 0 ||
+        b.y < -0.5 ||
+        b.y > 28 ||
+        Math.abs(b.x) > this.halfWorld ||
+        Math.abs(b.z) > this.halfWorld;
       let rocketDetonate = b.isRocket && remove;
       const owner = this.soldiers.find((u) => u.id === b.ownerId) ?? null;
 
       if (!remove) {
         const hit = raycastObstaclesXZ(b.prevX, b.prevZ, b.x, b.z, this.obstacles, false);
-        if (hit) {
+        // Height-aware: bullets clear cover shorter than the flight height.
+        if (hit && Math.min(b.prevY, b.y) <= hit.obs.h + 0.12) {
           remove = true;
           b.x = hit.x;
           b.z = hit.z;
+          b.y = Math.min(b.y, hit.obs.h + 0.05);
           if (b.isRocket) {
             rocketDetonate = true;
           } else {
@@ -4569,7 +4711,7 @@ export class TacticalGameEngine {
             for (let k = 0; k < 6; k++) {
               const a = Math.atan2(hit.nz, hit.nx) + (Math.random() - 0.5) * 1.4;
               const sp = 5 + Math.random() * 9;
-              this.spawnParticle(hit.x, 1.0, hit.z, Math.cos(a) * sp, 1.5 + Math.random() * 3.5, Math.sin(a) * sp, 0.22, 0.85, '#ffe082', 12);
+              this.spawnParticle(hit.x, b.y, hit.z, Math.cos(a) * sp, 1.5 + Math.random() * 3.5, Math.sin(a) * sp, 0.22, 0.85, '#ffe082', 12);
             }
             const chipMult = hit.obs.type === 'crate' ? 1.1 : hit.obs.type === 'barrier' ? 0.72 : 0.32;
             this.damageObstacle(hit.obs, b.dmg * b.structDmgMult * chipMult, hit.x, hit.z, owner);
@@ -4580,7 +4722,7 @@ export class TacticalGameEngine {
       if (!remove) {
         for (const s of this.soldiers) {
           if (!s.alive || s.teamId === b.teamId) continue;
-          if (distSq2D(b.x, b.z, s.x, s.z) < (s.radius + 0.26) ** 2) {
+          if (bulletHitsSoldierCapsule(b.x, b.y, b.z, s.x, s.z, s.radius)) {
             remove = true;
             if (b.isRocket) {
               rocketDetonate = true;
@@ -4592,7 +4734,7 @@ export class TacticalGameEngine {
                 const a = b.angle + (Math.random() - 0.5) * 1.1;
                 this.spawnParticle(
                   b.x,
-                  1.0,
+                  b.y,
                   b.z,
                   Math.cos(a) * 5,
                   1.8,
@@ -4619,7 +4761,8 @@ export class TacticalGameEngine {
         this.tracerInst.setMatrixAt(i, _mat4);
       } else {
         _pos.set(b.x, b.y, b.z);
-        _euler.set(0, -b.angle, 0);
+        // Tracer points along flight: yaw around Y, then pitch around local Z/X.
+        _euler.set(0, -b.angle, b.elev);
         _quat.setFromEuler(_euler);
         _scale.set(b.isRocket ? 1.45 : 1.0, b.isRocket ? 2.6 : 1.0, b.isRocket ? 2.6 : 1.0);
         _mat4.compose(_pos, _quat, _scale);
@@ -6065,6 +6208,7 @@ export class TacticalGameEngine {
         !p.downed &&
         p.activeScope >= 2 &&
         WEAPONS[p.slots[p.activeSlot].weaponKey].key !== 'fists',
+      aimLock: this.aimLockActive,
       kills: this.kills,
       damage: this.damageDealt,
       revives: this.revives,

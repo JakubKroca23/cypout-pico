@@ -232,6 +232,39 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         />
       )}
 
+      {/* Centre aim reticle — brightens when soft autofire lock is on an enemy */}
+      {!hud.downed && (
+        <div className="fixed inset-0 flex items-center justify-center pointer-events-none z-[5]">
+          <div
+            className="relative flex items-center justify-center"
+            style={{
+              width: hud.aimLock ? 28 : 22,
+              height: hud.aimLock ? 28 : 22,
+              transition: 'width 80ms ease-out, height 80ms ease-out',
+            }}
+            aria-hidden="true"
+          >
+            <div
+              className="absolute rounded-full border"
+              style={{
+                inset: 0,
+                borderColor: hud.aimLock ? 'rgba(251, 146, 60, 0.95)' : 'rgba(226, 232, 240, 0.45)',
+                boxShadow: hud.aimLock ? '0 0 10px rgba(249, 115, 22, 0.65)' : undefined,
+                background: hud.aimLock ? 'rgba(249, 115, 22, 0.12)' : 'transparent',
+              }}
+            />
+            <div
+              className="absolute rounded-full"
+              style={{
+                width: 3,
+                height: 3,
+                background: hud.aimLock ? '#fdba74' : 'rgba(248, 250, 252, 0.85)',
+              }}
+            />
+          </div>
+        </div>
+      )}
+
       {/* Directional damage hit arcs around screen center */}
       {hud.hitIndicators.length > 0 && (
         <div className="fixed inset-0 flex items-center justify-center">

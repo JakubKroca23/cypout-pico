@@ -1,17 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  aimDirectionFromYawPitch,
   applyTouchStickPitch,
   applyTouchStickWorldYaw,
+  bulletHitsSoldierCapsule,
   calculateDamageImpact,
   computeConeRaycastPointsXZ,
   evaluateMatchOutcome,
   hasLineOfSightXZ,
   darknessLightFactor,
   isPointVisibleInDarkness,
+  isTargetOnAimRay,
   makeRectObstacle,
   moveInputToWorldXZ,
   normalizeAngle,
+  pointToRayDistance,
   raycastObstaclesXZ,
   resolveCircleRectXZ,
   arenaPivotForPlayer,
@@ -200,6 +204,65 @@ test('thirdPersonOrbitPose sits behind the player with right shoulder bias', () 
   const pitched = thirdPersonOrbitPose(0, 1.45, 0, 0, 0.6, 3.5, 0, 1.0, 1.3);
   assert.ok(pitched.camY > pose.camY, 'positive pitch raises the camera');
   assert.ok(Math.abs(pitched.camX) < Math.abs(pose.camX), 'pitch shortens horizontal back distance');
+});
+
+test('aimDirectionFromYawPitch aims up/down and along facing', () => {
+  const flat = aimDirectionFromYawPitch(0, 0);
+  assert.ok(Math.abs(flat.x - 1) < 1e-9 && Math.abs(flat.y) < 1e-9 && Math.abs(flat.z) < 1e-9);
+
+  const up = aimDirectionFromYawPitch(0, Math.PI / 2);
+  assert.ok(Math.abs(up.y - 1) < 1e-9 && Math.abs(up.x) < 1e-9);
+
+  const down = aimDirectionFromYawPitch(Math.PI / 2, -0.3);
+  assert.ok(down.y < 0 && down.z > 0.9);
+});
+
+test('isTargetOnAimRay soft-locks enemies near the aim ray', () => {
+  const dir = aimDirectionFromYawPitch(0, 0);
+  assert.equal(
+    isTargetOnAimRay({
+      ox: 0,
+      oy: 1.15,
+      oz: 0,
+      dirX: dir.x,
+      dirY: dir.y,
+      dirZ: dir.z,
+      tx: 8,
+      ty: 1.15,
+      tz: 0.2,
+      maxRange: 20,
+      aimRadius: 1.05,
+      targetRadius: 0.55,
+    }),
+    true,
+  );
+  assert.equal(
+    isTargetOnAimRay({
+      ox: 0,
+      oy: 1.15,
+      oz: 0,
+      dirX: dir.x,
+      dirY: dir.y,
+      dirZ: dir.z,
+      tx: 8,
+      ty: 1.15,
+      tz: 4.5,
+      maxRange: 20,
+      aimRadius: 1.05,
+      targetRadius: 0.55,
+    }),
+    false,
+  );
+
+  const behind = pointToRayDistance(0, 1, 0, 1, 0, 0, -2, 1, 0);
+  assert.equal(behind, null);
+});
+
+test('bulletHitsSoldierCapsule uses torso height band', () => {
+  assert.equal(bulletHitsSoldierCapsule(0, 1.1, 0, 0, 0, 0.55), true);
+  assert.equal(bulletHitsSoldierCapsule(0, 0.05, 0, 0, 0, 0.55), false);
+  assert.equal(bulletHitsSoldierCapsule(0, 2.4, 0, 0, 0, 0.55), false);
+  assert.equal(bulletHitsSoldierCapsule(3, 1.1, 0, 0, 0, 0.55), false);
 });
 
 test('arena pivot maps facing onto screen-up and keeps the player at the origin', () => {
