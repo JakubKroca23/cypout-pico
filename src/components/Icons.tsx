@@ -366,6 +366,12 @@ export const WeaponSilhouette: React.FC<{ weapon: WeaponKey; className?: string 
           <path d="M4 10l8 2h44l9-5 11 6-11 6-9-5H41v8h-4v-8h-9v6h-4v-6H12l-8 2v-6z" />
         </svg>
       );
+    case 'fists':
+      return (
+        <svg viewBox="0 0 80 28" fill="none" stroke="currentColor" strokeWidth="2" className={className} aria-hidden="true">
+          <path d="M28 19v-7a2.5 2.5 0 015 0v3m0-4.5a2.5 2.5 0 015 0v4.5m0-4a2.5 2.5 0 015 0v4m0-2.5a2.5 2.5 0 015 0v5.5c0 4.5-3 7.5-8 7.5h-4c-4.5 0-8-3-8-7.5v-1z" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
     case 'g18':
     default:
       return (

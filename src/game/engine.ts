@@ -83,7 +83,12 @@ import {
   createBazalyGroundTexture,
   createBazalyPropMesh,
 } from './maps/bazalyBuilder';
-import { safeDisposeQuaterniusObject, updateQuaterniusLocomotion } from './quaterniusAssets';
+import {
+  resetQuaterniusSpeechPose,
+  safeDisposeQuaterniusObject,
+  updateQuaterniusLocomotion,
+  updateQuaterniusSpeech,
+} from './quaterniusAssets';
 import { saveMatchRecord } from './records';
 
 // Pre-allocated zero-GC scratch objects
@@ -324,8 +329,12 @@ export class TacticalGameEngine {
   private titleAnchor = new THREE.Group();
   private titleRig: SoldierRig | null = null;
   private titleAccentLight: THREE.PointLight | null = null;
-  /** Face camera, then a bit left (character sits on the right). */
-  private static readonly TITLE_FACE_YAW = 0.32;
+  private titleBgTarget: THREE.WebGLRenderTarget | null = null;
+  private titleBackdropScene: THREE.Scene | null = null;
+  private titleBackdropCamera: THREE.OrthographicCamera | null = null;
+  private titleBackdropMat: THREE.ShaderMaterial | null = null;
+  /** Face directly toward the camera eye from the right half of the screen. */
+  private static readonly TITLE_FACE_YAW = 1.28;
   private titleYaw = 0;
   private camera: THREE.PerspectiveCamera;
   private textures: ProceduralTextureSet;
@@ -343,6 +352,14 @@ export class TacticalGameEngine {
   private stodolniGroundTexture: THREE.CanvasTexture | null = null;
   private bazalyGroundTexture: THREE.CanvasTexture | null = null;
   private selectedMap: MapKey = 'yard';
+  private titleStep: 'class' | 'map' = 'class';
+  private builtLobbyMap: MapKey | null = null;
+  private mapPreviewYaw = 0.65;
+  private mapPreviewPitch = 0.66;
+  private mapPreviewDist = 66;
+  private mapPreviewTargetX = 0;
+  private mapPreviewTargetZ = 0;
+  private mapPreviewAutoSpin = true;
   private selectedTimeOfDay: TimeOfDay = 'night';
   private tmpSkyColor = new THREE.Color();
 
@@ -623,8 +640,77 @@ export class TacticalGameEngine {
     if (this.phase === 'title') {
       this.audio.init();
       this.audio.playSwitch();
+      if (this.titleStep === 'map' && this.builtLobbyMap !== mapKey) {
+        this.buildArenaAndSquads(this.selectedClass, mapKey);
+        this.resetMapPreviewCamera();
+      }
       this.emitHud();
     }
+  }
+
+  public setTitleStep(step: 'class' | 'map'): void {
+    if (this.titleStep === step) return;
+    this.titleStep = step;
+    if (this.phase === 'title') {
+      if (step === 'map') {
+        if (this.builtLobbyMap !== this.selectedMap) {
+          this.buildArenaAndSquads(this.selectedClass, this.selectedMap);
+        }
+        this.resetMapPreviewCamera();
+      } else if (this.builtLobbyMap !== 'dov') {
+        this.buildArenaAndSquads(this.selectedClass, 'dov');
+      }
+    }
+  }
+
+  public resetMapPreviewCamera(): void {
+    this.mapPreviewAutoSpin = true;
+    this.mapPreviewTargetX = 0;
+    this.mapPreviewTargetZ = 0;
+    if (this.selectedMap === 'dov') {
+      this.mapPreviewYaw = 0.55;
+      this.mapPreviewPitch = 0.60;
+      this.mapPreviewDist = 76;
+      this.mapPreviewTargetX = -4;
+      this.mapPreviewTargetZ = -2;
+    } else if (this.selectedMap === 'stodolni') {
+      this.mapPreviewYaw = 0.48;
+      this.mapPreviewPitch = 0.56;
+      this.mapPreviewDist = 64;
+    } else if (this.selectedMap === 'bazaly') {
+      this.mapPreviewYaw = 0.72;
+      this.mapPreviewPitch = 0.62;
+      this.mapPreviewDist = 72;
+    } else {
+      this.mapPreviewYaw = 0.75;
+      this.mapPreviewPitch = 0.66;
+      this.mapPreviewDist = 62;
+    }
+  }
+
+  public orbitMapPreview(deltaYaw: number, deltaPitch: number): void {
+    if (this.phase !== 'title' || this.titleStep !== 'map') return;
+    this.mapPreviewAutoSpin = false;
+    this.mapPreviewYaw += deltaYaw;
+    this.mapPreviewPitch = clamp(this.mapPreviewPitch + deltaPitch, 0.20, 1.38);
+  }
+
+  public zoomMapPreview(scaleFactor: number): void {
+    if (this.phase !== 'title' || this.titleStep !== 'map') return;
+    this.mapPreviewAutoSpin = false;
+    this.mapPreviewDist = clamp(this.mapPreviewDist * scaleFactor, 16, 120);
+  }
+
+  public panMapPreview(screenDx: number, screenDy: number): void {
+    if (this.phase !== 'title' || this.titleStep !== 'map') return;
+    this.mapPreviewAutoSpin = false;
+    const scale = this.mapPreviewDist * 0.0018;
+    const cosY = Math.cos(this.mapPreviewYaw);
+    const sinY = Math.sin(this.mapPreviewYaw);
+    const moveX = (-sinY * screenDx - cosY * screenDy) * scale;
+    const moveZ = (cosY * screenDx - sinY * screenDy) * scale;
+    this.mapPreviewTargetX = clamp(this.mapPreviewTargetX + moveX, -48, 48);
+    this.mapPreviewTargetZ = clamp(this.mapPreviewTargetZ + moveZ, -48, 48);
   }
 
   public setTimeOfDay(timeOfDay: TimeOfDay): void {
@@ -652,9 +738,9 @@ export class TacticalGameEngine {
     // Parent to camera so the operator stays locked in screen space (camera must be in this scene).
     this.titleStage.add(this.camera);
     this.camera.add(this.titleAnchor);
-    this.titleAnchor.position.set(1.55, -0.58, -3.85);
+    this.titleAnchor.position.set(1.06, -0.74, -2.72);
     this.titleAnchor.rotation.set(0, TacticalGameEngine.TITLE_FACE_YAW, 0);
-    this.titleAnchor.scale.setScalar(0.96);
+    this.titleAnchor.scale.setScalar(1.05);
     this.titleYaw = 0;
 
     const hemi = new THREE.HemisphereLight(0xffffff, 0x334455, 1.35);
@@ -677,7 +763,72 @@ export class TacticalGameEngine {
     this.titleAccentLight = closeRim;
     this.titleAnchor.add(closeKey, closeFill, closeLowFill, closeRim);
 
+    this.setupTitleBackdropPass();
     this.rebuildTitleOperator(this.selectedClass);
+  }
+
+  private setupTitleBackdropPass(): void {
+    const size = new THREE.Vector2();
+    this.renderer.getDrawingBufferSize(size);
+    const rw = Math.max(256, Math.round(size.x || window.innerWidth));
+    const rh = Math.max(256, Math.round(size.y || window.innerHeight));
+    this.titleBgTarget = new THREE.WebGLRenderTarget(rw, rh, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      type: THREE.HalfFloatType,
+    });
+    this.titleBackdropCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    this.titleBackdropScene = new THREE.Scene();
+    this.titleBackdropMat = new THREE.ShaderMaterial({
+      depthTest: false,
+      depthWrite: false,
+      uniforms: {
+        tDiffuse: { value: this.titleBgTarget.texture },
+        uTexelSize: { value: new THREE.Vector2(1 / rw, 1 / rh) },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = vec4(position.xy, 0.0, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D tDiffuse;
+        uniform vec2 uTexelSize;
+        varying vec2 vUv;
+
+        void main() {
+          // Progressive blur & darkening gradient across the right half toward the right edge
+          float blurMask = smoothstep(0.38, 0.74, vUv.x);
+          float darkGrad = pow(smoothstep(0.35, 1.0, vUv.x), 1.2);
+          vec4 crisp = texture2D(tDiffuse, vUv);
+
+          // 9-tap soft Gaussian blur on the right half so the 3D character pops sharply
+          vec2 stepPx = uTexelSize * (2.6 + blurMask * 2.2);
+          vec3 blur = crisp.rgb * 0.22;
+          blur += texture2D(tDiffuse, vUv + vec2( stepPx.x, 0.0)).rgb * 0.12;
+          blur += texture2D(tDiffuse, vUv + vec2(-stepPx.x, 0.0)).rgb * 0.12;
+          blur += texture2D(tDiffuse, vUv + vec2(0.0,  stepPx.y)).rgb * 0.12;
+          blur += texture2D(tDiffuse, vUv + vec2(0.0, -stepPx.y)).rgb * 0.12;
+          blur += texture2D(tDiffuse, vUv + vec2( stepPx.x,  stepPx.y)).rgb * 0.075;
+          blur += texture2D(tDiffuse, vUv + vec2(-stepPx.x,  stepPx.y)).rgb * 0.075;
+          blur += texture2D(tDiffuse, vUv + vec2( stepPx.x, -stepPx.y)).rgb * 0.075;
+          blur += texture2D(tDiffuse, vUv + vec2(-stepPx.x, -stepPx.y)).rgb * 0.075;
+
+          vec3 baseCol = mix(crisp.rgb, blur, blurMask);
+          // Smoothly darken from 1.0 near center down to ~0.12 at the far right edge
+          float shade = mix(1.0, 0.12, darkGrad);
+          vec3 col = baseCol * shade + vec3(0.004, 0.009, 0.018) * darkGrad;
+          gl_FragColor = vec4(col, 1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `,
+    });
+    const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.titleBackdropMat);
+    quad.frustumCulled = false;
+    this.titleBackdropScene.add(quad);
   }
 
   private rebuildTitleOperator(cls: ClassKey): void {
@@ -696,7 +847,7 @@ export class TacticalGameEngine {
     rig.reviveRing.visible = false;
     rig.uavRing.visible = false;
     (Object.keys(rig.weaponMeshes) as WeaponKey[]).forEach((k) => {
-      rig.weaponMeshes[k].visible = k === def.primary;
+      rig.weaponMeshes[k].visible = false;
     });
     this.titleAnchor.add(rig.root);
     this.titleRig = rig;
@@ -709,15 +860,21 @@ export class TacticalGameEngine {
   }
 
   private syncTitleOperator(dt = 0.016): void {
-    if (this.phase !== 'title' || !this.titleRig) {
+    if (this.phase !== 'title' || !this.titleRig || this.titleStep !== 'class') {
       this.titleAnchor.visible = false;
       return;
     }
     this.titleAnchor.visible = true;
-    // Screen-space framing (titleAnchor is parented to the camera).
-    this.titleAnchor.position.set(1.55, -0.58, -3.85);
+    // Exact screen-space centering inside the right half of the display (NDC x = +0.5, y = 0)
+    // across any aspect ratio (desktop, ultrawide, mobile landscape).
+    const anchorDist = 2.58;
+    const anchorScale = this.titleRig.quaternius ? 1.02 : 1.08;
+    const halfH = anchorDist * Math.tan(THREE.MathUtils.degToRad(this.camera.fov * 0.5));
+    const halfW = halfH * this.camera.aspect;
+    const charHalfHeight = 0.92 * anchorScale;
+    this.titleAnchor.position.set(halfW * 0.5, -charHalfHeight, -anchorDist);
     this.titleAnchor.rotation.set(0, TacticalGameEngine.TITLE_FACE_YAW + this.titleYaw, 0);
-    this.titleAnchor.scale.setScalar(this.titleRig.quaternius ? 0.96 : 1.04);
+    this.titleAnchor.scale.setScalar(anchorScale);
     this.titleRig.root.position.set(0, 0, 0);
     this.titleRig.root.rotation.set(0, 0, 0);
     this.titleRig.bodyPivot.rotation.y = this.titleRig.quaternius ? -Math.PI / 2 : 0;
@@ -730,15 +887,47 @@ export class TacticalGameEngine {
       twitchZ,
     );
     if (this.titleRig.quaternius) {
+      resetQuaterniusSpeechPose(this.titleRig.quaternius);
       updateQuaterniusLocomotion(this.titleRig.quaternius, 0, dt);
+      updateQuaterniusSpeech(
+        this.titleRig.quaternius,
+        this.audio.getVoiceLevel(),
+        this.audio.isSpeaking(),
+        this.elapsedTime,
+        dt,
+      );
     }
   }
 
   private renderFrame(dt = 0.016): void {
     if (this.phase === 'title') this.syncTitleOperator(dt);
+    const useRightBlur =
+      this.phase === 'title' &&
+      this.titleRig &&
+      this.titleStep === 'class' &&
+      this.titleBgTarget &&
+      this.titleBackdropScene &&
+      this.titleBackdropCamera;
+
+    if (useRightBlur) {
+      // Pass 1: render background 3D map into offscreen target
+      this.renderer.setRenderTarget(this.titleBgTarget);
+      this.renderer.autoClear = true;
+      this.renderer.render(this.scene, this.camera);
+      // Pass 2: composite to screen with right-half soft blur & darkening
+      this.renderer.setRenderTarget(null);
+      this.renderer.render(this.titleBackdropScene!, this.titleBackdropCamera!);
+      // Pass 3: render razor-sharp 3D operator on top of the blurred dark right backdrop
+      this.renderer.autoClear = false;
+      this.renderer.clearDepth();
+      this.renderer.render(this.titleStage, this.camera);
+      this.renderer.autoClear = true;
+      return;
+    }
+
     this.renderer.autoClear = true;
     this.renderer.render(this.scene, this.camera);
-    if (this.phase === 'title' && this.titleRig) {
+    if (this.phase === 'title' && this.titleRig && this.titleStep === 'class') {
       this.renderer.autoClear = false;
       this.renderer.clearDepth();
       this.renderer.render(this.titleStage, this.camera);
@@ -821,6 +1010,7 @@ export class TacticalGameEngine {
 
   public returnToTitle(): void {
     this.phase = 'title';
+    this.titleStep = 'class';
     document.body.dataset.state = 'title';
     this.keys.clear();
     this.mouse.down = false;
@@ -1036,6 +1226,8 @@ export class TacticalGameEngine {
     this.boundCleanup.forEach((fn) => fn());
     this.audio.setMuted(true);
     if (this.titleRig) this.disposeObject3D(this.titleRig.root);
+    this.titleBgTarget?.dispose();
+    this.titleBackdropMat?.dispose();
     this.dovGroundTexture?.dispose();
     this.stodolniGroundTexture?.dispose();
     this.bazalyGroundTexture?.dispose();
@@ -1526,6 +1718,7 @@ export class TacticalGameEngine {
 
   private buildArenaAndSquads(playerClass: ClassKey, mapOverride?: MapKey): void {
     const activeMap = mapOverride ?? this.selectedMap;
+    this.builtLobbyMap = activeMap;
     this.clearDynamicWorld();
     this.applyMapStaticEnvironment(activeMap);
 
@@ -2067,8 +2260,8 @@ export class TacticalGameEngine {
         reviveProgress: 0,
         koTimer: 0,
         slots: [
-          { weaponKey: cls.primary, ammo: primaryDef.mag, reserve: primaryDef.mag * 4 },
-          { weaponKey: cls.secondary, ammo: secDef.mag, reserve: secDef.mag * 4 },
+          { weaponKey: 'fists', ammo: 0, reserve: 0 },
+          { weaponKey: 'fists', ammo: 0, reserve: 0 },
         ],
         activeSlot: 0,
         ownedScopes: [1],
@@ -2403,6 +2596,28 @@ export class TacticalGameEngine {
     if (!s.alive || s.downed || s.reloading || s.fireCooldown > 0) return;
     const slot = s.slots[s.activeSlot];
     const w = WEAPONS[slot.weaponKey];
+    if (slot.weaponKey === 'fists') {
+      s.fireCooldown = w.fireRate;
+      s.recoil = 0.22;
+      let hitAny = false;
+      for (const e of this.soldiers) {
+        if (!e.alive || e.teamId === s.teamId) continue;
+        const d = dist2D(s.x, s.z, e.x, e.z);
+        if (d <= w.range) {
+          const ang = Math.atan2(e.z - s.z, e.x - s.x);
+          if (Math.abs(normalizeAngle(ang - s.angle)) <= w.coneAngle * 0.65) {
+            e.knockVx += Math.cos(ang) * w.knock;
+            e.knockVz += Math.sin(ang) * w.knock;
+            this.damageSoldier(e, w.dmg, s, w.name, s.x, s.z);
+            hitAny = true;
+          }
+        }
+      }
+      if (s.isPlayer) {
+        this.audio.playHitmarker(hitAny);
+      }
+      return;
+    }
     if (slot.ammo <= 0) {
       if (s.isPlayer && slot.reserve <= 0) this.audio.playDryFire();
       this.startReload(s);
@@ -2548,6 +2763,7 @@ export class TacticalGameEngine {
   private startReload(s: SoldierEntity): void {
     if (!s.alive || s.downed || s.reloading) return;
     const slot = s.slots[s.activeSlot];
+    if (slot.weaponKey === 'fists') return;
     const w = WEAPONS[slot.weaponKey];
     if (slot.reserve <= 0 || slot.ammo >= w.mag) return;
     s.reloading = true;
@@ -3190,20 +3406,23 @@ export class TacticalGameEngine {
   private collectManualPickup(s: SoldierEntity, loot: LootEntity): void {
     if (loot.collected) return;
     if (loot.type === 'weapon' && loot.weaponKey) {
-      const oldKey = s.slots[s.activeSlot].weaponKey;
+      const emptyIdx = s.slots.findIndex((sl) => sl.weaponKey === 'fists');
+      const targetIdx: 0 | 1 = emptyIdx === 0 || emptyIdx === 1 ? (emptyIdx as 0 | 1) : s.activeSlot;
+      const oldKey = s.slots[targetIdx].weaponKey;
       const newW = WEAPONS[loot.weaponKey];
-      s.slots[s.activeSlot] = {
+      s.slots[targetIdx] = {
         weaponKey: loot.weaponKey,
         ammo: newW.mag,
         reserve: newW.isExplosive ? 4 : newW.mag * 4,
       };
+      s.activeSlot = targetIdx;
       s.reloading = false;
       this.syncSoldierWeaponMesh(s);
 
-      // Remove picked loot & drop old weapon if non-starter pistol
+      // Remove picked loot & drop old weapon if it was a real firearm
       loot.collected = true;
       this.worldGroup.remove(loot.bundle.group);
-      if (oldKey !== 'g18') {
+      if (oldKey !== 'fists' && oldKey !== 'g18') {
         const b = createLootMesh('weapon', oldKey);
         b.group.position.set(s.x + 0.6, 0, s.z + 0.6);
         this.worldGroup.add(b.group);
@@ -4587,14 +4806,22 @@ export class TacticalGameEngine {
     const uavActive = !!p && p.alive && p.classKey === 'sniper' && p.abilityTimer > 0;
 
     const isLobby = this.phase === 'title';
-    // Disable global IBL in night match so ONLY player aura & flashlight illuminate; keep IBL in daytime match & daytime lobby
+    const isLobbyDay = isLobby && isDay;
+    const isLobbyNight = isLobby && !isDay;
+    // Disable global IBL in night match so ONLY player aura & flashlight illuminate; keep IBL in daytime match & lobby
     const desiredEnv = isPlayingDay || isLobby ? this.titleEnvTex : null;
     if (this.scene.environment !== desiredEnv) {
       this.scene.environment = desiredEnv;
     }
 
-    // Sky & fog color/density: bright daylight in day match, slightly dimmed daytime in lobby, pitch-dark in night match
-    const targetSkyHex = isPlayingDay ? 0x6f8fa8 : isLobby ? 0x4b667d : 0x020509;
+    // Sky & fog color/density: bright daylight in day match, moody night in night lobby, pitch-dark in night match
+    const targetSkyHex = isPlayingDay
+      ? 0x6f8fa8
+      : isLobbyDay
+        ? 0x63839c
+        : isLobbyNight
+          ? 0x142030
+          : 0x020509;
     this.tmpSkyColor.setHex(targetSkyHex);
     const skyLerp = 1 - Math.exp(-5 * dt);
     if (this.scene.background instanceof THREE.Color) {
@@ -4602,19 +4829,25 @@ export class TacticalGameEngine {
     }
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.lerp(this.tmpSkyColor, skyLerp);
-      const targetFogDensity = isPlayingDay ? 0.006 : isLobby ? 0.0055 : 0.032;
+      const targetFogDensity = isPlayingDay
+        ? 0.006
+        : isLobbyDay
+          ? 0.005
+          : isLobbyNight
+            ? 0.0075
+            : 0.032;
       this.scene.fog.density = damp(this.scene.fog.density, targetFogDensity, 5, dt);
     }
 
-    // Atmosphere lighting balance: full daylight in day match, subtly toned daytime in lobby, pitch-dark in night match
-    this.hemiLight.color.setHex(isPlayingDay || isLobby ? 0xcce4ff : 0x4a6f9c);
-    this.hemiLight.groundColor.setHex(isPlayingDay || isLobby ? 0x485460 : 0x060a10);
-    this.keyLight.color.setHex(isPlayingDay || isLobby ? 0xfff3dd : 0x9bc0ea);
-    this.rimLight.color.setHex(isPlayingDay || isLobby ? 0x9ec5e8 : 0x3a6fa8);
+    // Atmosphere lighting balance: full daylight in day match, day/night lobby preview, pitch-dark in night match
+    this.hemiLight.color.setHex(isPlayingDay || isLobbyDay ? 0xcce4ff : isLobbyNight ? 0x6e95c4 : 0x4a6f9c);
+    this.hemiLight.groundColor.setHex(isPlayingDay || isLobbyDay ? 0x485460 : isLobbyNight ? 0x1a2634 : 0x060a10);
+    this.keyLight.color.setHex(isPlayingDay || isLobbyDay ? 0xfff3dd : 0x9bc0ea);
+    this.rimLight.color.setHex(isPlayingDay || isLobbyDay ? 0x9ec5e8 : 0x5c8dc4);
 
-    const targetHemi = isPlayingDay ? 1.05 : isLobby ? 0.68 : 0.035;
-    const targetKey = isPlayingDay ? 1.85 : isLobby ? 1.22 : 0.045;
-    const targetRim = isPlayingDay ? 0.55 : isLobby ? 0.34 : 0.035;
+    const targetHemi = isPlayingDay ? 1.05 : isLobbyDay ? 0.95 : isLobbyNight ? 0.44 : 0.035;
+    const targetKey = isPlayingDay ? 1.85 : isLobbyDay ? 1.65 : isLobbyNight ? 0.68 : 0.045;
+    const targetRim = isPlayingDay ? 0.55 : isLobbyDay ? 0.48 : isLobbyNight ? 0.30 : 0.035;
     this.hemiLight.intensity = damp(this.hemiLight.intensity, targetHemi, 5, dt);
     this.keyLight.intensity = damp(this.keyLight.intensity, targetKey, 5, dt);
     this.rimLight.intensity = damp(this.rimLight.intensity, targetRim, 5, dt);
@@ -4807,7 +5040,21 @@ export class TacticalGameEngine {
     const aspect = Math.max(0.45, (rect.width || 1) / Math.max(1, rect.height || 1));
     const portraitPad = aspect < 1 ? clamp(1.32 / aspect, 1.0, 1.48) : 1.0;
 
-    if (this.phase === 'title') {
+    if (this.phase === 'title' && this.titleStep === 'map') {
+      if (this.mapPreviewAutoSpin) {
+        this.mapPreviewYaw += dt * 0.09;
+      }
+      const cosP = Math.cos(this.mapPreviewPitch);
+      const sinP = Math.sin(this.mapPreviewPitch);
+      const dist = this.mapPreviewDist * portraitPad;
+      const camX = this.mapPreviewTargetX + Math.cos(this.mapPreviewYaw) * cosP * dist;
+      const camY = 1.5 + sinP * dist;
+      const camZ = this.mapPreviewTargetZ + Math.sin(this.mapPreviewYaw) * cosP * dist;
+      this.camFocusX = this.mapPreviewTargetX;
+      this.camFocusZ = this.mapPreviewTargetZ;
+      this.camera.position.set(camX, camY, camZ);
+      this.camera.lookAt(this.mapPreviewTargetX, 1.5, this.mapPreviewTargetZ);
+    } else if (this.phase === 'title') {
       // Multi-trajectory slow cinematic flythrough reel across Dolní oblast Vítkovice (DOV)
       const shots: {
         from: [number, number, number];
@@ -5292,8 +5539,8 @@ export class TacticalGameEngine {
       slots: p
         ? [{ ...p.slots[0] }, { ...p.slots[1] }]
         : [
-            { weaponKey: 'm4a1', ammo: 30, reserve: 120 },
-            { weaponKey: 'g18', ammo: 18, reserve: 72 },
+            { weaponKey: 'fists', ammo: 0, reserve: 0 },
+            { weaponKey: 'fists', ammo: 0, reserve: 0 },
           ],
       activeSlot: p ? p.activeSlot : 0,
       medkits: p ? p.medkits : 2,
@@ -5360,6 +5607,14 @@ export class TacticalGameEngine {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
+    if (this.titleBgTarget && this.titleBackdropMat) {
+      const size = new THREE.Vector2();
+      this.renderer.getDrawingBufferSize(size);
+      const rw = Math.max(256, Math.round(size.x || w));
+      const rh = Math.max(256, Math.round(size.y || h));
+      this.titleBgTarget.setSize(rw, rh);
+      this.titleBackdropMat.uniforms.uTexelSize.value.set(1 / rw, 1 / rh);
+    }
     this.isTouchDevice = 'ontouchstart' in window || navigator.maxTouchPoints > 0 || w < 768;
   }
 

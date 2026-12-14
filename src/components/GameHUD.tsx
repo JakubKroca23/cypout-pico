@@ -746,14 +746,20 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               {activeWeapon.name}
             </span>
             <div className="font-mono-num text-xs sm:text-base font-bold leading-tight">
-              <span
-                className={
-                  activeSlot.ammo <= Math.max(2, activeWeapon.mag * 0.2) ? 'text-red-400' : 'text-slate-50'
-                }
-              >
-                {activeSlot.ammo}
-              </span>
-              <span className="text-slate-400 text-[10px] sm:text-sm">/{activeSlot.reserve}</span>
+              {activeSlot.weaponKey === 'fists' ? (
+                <span className="text-slate-400">HOLÉ RUCE</span>
+              ) : (
+                <>
+                  <span
+                    className={
+                      activeSlot.ammo <= Math.max(2, activeWeapon.mag * 0.2) ? 'text-red-400' : 'text-slate-50'
+                    }
+                  >
+                    {activeSlot.ammo}
+                  </span>
+                  <span className="text-slate-400 text-[10px] sm:text-sm">/{activeSlot.reserve}</span>
+                </>
+              )}
             </div>
           </div>
 

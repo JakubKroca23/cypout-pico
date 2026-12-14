@@ -522,6 +522,36 @@ export function safeDisposeQuaterniusObject(root: THREE.Object3D): void {
   });
 }
 
+export interface QuaterniusSpeechRig {
+  classKey: ClassKey;
+  head: THREE.Object3D | null;
+  neck: THREE.Object3D | null;
+  torso: THREE.Object3D | null;
+  upperArmL: THREE.Object3D | null;
+  lowerArmL: THREE.Object3D | null;
+  upperArmR: THREE.Object3D | null;
+  lowerArmR: THREE.Object3D | null;
+  /** Exact deltas applied last frame so we cleanly undo them before mixer.update() */
+  prevHeadDelta: THREE.Quaternion;
+  prevTorsoDelta: THREE.Quaternion;
+  prevUpperArmLDelta: THREE.Quaternion;
+  prevLowerArmLDelta: THREE.Quaternion;
+  prevLowerArmRDelta: THREE.Quaternion;
+  hasAppliedPose: boolean;
+  browL: THREE.Object3D | null;
+  browR: THREE.Object3D | null;
+  browBaseY: number;
+  mouthCavity: THREE.Mesh | null;
+  lowerLip: THREE.Object3D | null;
+  lowerLipBaseY: number;
+  balaclava: THREE.Mesh | null;
+  balaclavaBaseY: number;
+  /** Smoothed speech envelope (0..1) */
+  speechWeight: number;
+  /** Smoothed real-time mouth openness (0..1) */
+  mouthOpen: number;
+}
+
 export interface QuaterniusSoldierParts {
   modelRoot: THREE.Object3D;
   bodyPivot: THREE.Group;
@@ -532,6 +562,7 @@ export interface QuaterniusSoldierParts {
   idleAction: THREE.AnimationAction | null;
   walkAction: THREE.AnimationAction | null;
   torsoMat: THREE.MeshStandardMaterial;
+  speech: QuaterniusSpeechRig;
 }
 
 interface ClassTintKit {
@@ -765,14 +796,35 @@ function makeEye(irisColor: number, manic = false): THREE.Group {
  * - Perníkář (tank): wide manic bloodshot eyes + spiky messy hair + crooked cracked shades
  * - Chachar (sniper): dark balaclava + sleek street shades
  */
+interface HeadgearSpeechParts {
+  browL: THREE.Object3D | null;
+  browR: THREE.Object3D | null;
+  browBaseY: number;
+  mouthCavity: THREE.Mesh | null;
+  lowerLip: THREE.Object3D | null;
+  lowerLipBaseY: number;
+  balaclava: THREE.Mesh | null;
+  balaclavaBaseY: number;
+}
+
 function attachTacticalHeadgear(
   modelRoot: THREE.Object3D,
   classKey: ClassKey,
   kit: ClassTintKit,
   castShadow: boolean,
-): void {
+): HeadgearSpeechParts {
+  const empty: HeadgearSpeechParts = {
+    browL: null,
+    browR: null,
+    browBaseY: 0,
+    mouthCavity: null,
+    lowerLip: null,
+    lowerLipBaseY: 0,
+    balaclava: null,
+    balaclavaBaseY: 0,
+  };
   const head = modelRoot.getObjectByName('Head');
-  if (!head) return;
+  if (!head) return empty;
 
   const pbr = getCharPbrTextures();
   const darkMetal = new THREE.MeshStandardMaterial({
@@ -812,13 +864,47 @@ function attachTacticalHeadgear(
   right.position.set(x, y, z);
   head.add(left, right);
 
+  const browBaseY = y + (isManic ? 0.088 : 0.062);
   const browL = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.025, 0.032), browMat);
-  browL.position.set(-x, y + (isManic ? 0.088 : 0.062), z + 0.022);
+  browL.position.set(-x, browBaseY, z + 0.022);
   browL.rotation.z = classKey === 'medic' ? 0.12 : isManic ? -0.26 : -0.14;
   const browR = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.025, 0.032), browMat);
-  browR.position.set(x, y + (isManic ? 0.088 : 0.062), z + 0.022);
+  browR.position.set(x, browBaseY, z + 0.022);
   browR.rotation.z = classKey === 'medic' ? -0.06 : isManic ? 0.26 : 0.14;
   head.add(browL, browR);
+
+  // Articulated 3D mouth for lip-sync speech in lobby (cavity + teeth + moving lower lip/jaw)
+  const mouthY = y - 0.165;
+  const mouthZ = z + 0.018;
+  const mouthW = isManic ? 0.175 : 0.145;
+  const mouthCavityMat = new THREE.MeshStandardMaterial({
+    color: 0x2a080c,
+    roughness: 0.9,
+    metalness: 0.02,
+  });
+  const mouthCavity = new THREE.Mesh(new THREE.BoxGeometry(mouthW, 0.024, 0.024), mouthCavityMat);
+  mouthCavity.position.set(0, mouthY, mouthZ);
+
+  // Subtle upper teeth strip inside mouth (visible when talking!)
+  const teethMat = new THREE.MeshStandardMaterial({ color: 0xf1eee6, roughness: 0.35 });
+  const teeth = new THREE.Mesh(new THREE.BoxGeometry(mouthW * 0.78, 0.016, 0.016), teethMat);
+  teeth.position.set(0, mouthY + 0.014, mouthZ + 0.004);
+
+  // Lower lip / jaw group that drops down while speaking
+  const lowerLipBaseY = mouthY - 0.016;
+  const lowerLip = new THREE.Group();
+  lowerLip.position.set(0, lowerLipBaseY, mouthZ + 0.008);
+  const lipMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(mouthW * 0.92, 0.022, 0.024),
+    new THREE.MeshStandardMaterial({ color: 0x9c6252, roughness: 0.75 }),
+  );
+  lowerLip.add(lipMesh);
+
+  if (classKey !== 'sniper') {
+    head.add(mouthCavity, teeth, lowerLip);
+  }
+  let balaclavaRef: THREE.Mesh | null = null;
+  const balaclavaBaseY = y - 0.13;
 
   if (classKey === 'assault') {
     // === HAVÍŘ: Yellow miner hard-hat (přilba) + brim + glowing miner headlamp + coal smudge ===
@@ -864,7 +950,11 @@ function attachTacticalHeadgear(
     smudgeR.position.set(0.13, y - 0.11, z + 0.01);
     smudgeR.rotation.z = -0.18;
 
-    head.add(dome, ridge, brim, lampBody, lampGlow, smudgeL, smudgeR);
+    // Gruff miner mustache above mouth
+    const stache = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.03, 0.03), browMat);
+    stache.position.set(0, mouthY + 0.032, mouthZ + 0.016);
+
+    head.add(dome, ridge, brim, lampBody, lampGlow, smudgeL, smudgeR, stache);
   } else if (classKey === 'medic') {
     // === SOCKA: Worn knit beanie (kulich) + lit cigarette in mouth ===
     const beanieMat = new THREE.MeshStandardMaterial({
@@ -891,21 +981,22 @@ function attachTacticalHeadgear(
     const pom = makeGearMesh(new THREE.SphereGeometry(0.08, 8, 6), beanieMat, castShadow);
     pom.position.set(0, y + 0.62, -0.04);
 
-    // Lit cigarette sticking out of mouth corner
+    // Lit cigarette sticking out of mouth corner (parented to lowerLip so it bobs while talking!)
     const cigPaper = new THREE.Mesh(
       new THREE.CylinderGeometry(0.014, 0.014, 0.14, 6),
       new THREE.MeshStandardMaterial({ color: 0xf5f5f4, roughness: 0.85 }),
     );
     cigPaper.rotation.x = Math.PI / 2;
     cigPaper.rotation.z = -0.22;
-    cigPaper.position.set(0.09, y - 0.17, z + 0.06);
+    cigPaper.position.set(0.085, 0.008, 0.045);
     const cigEmber = new THREE.Mesh(
       new THREE.SphereGeometry(0.018, 6, 6),
       new THREE.MeshStandardMaterial({ color: 0xff4500, emissive: 0xf97316, emissiveIntensity: 2.0 }),
     );
-    cigEmber.position.set(0.11, y - 0.17, z + 0.13);
+    cigEmber.position.set(0.105, 0.008, 0.115);
+    lowerLip.add(cigPaper, cigEmber);
 
-    head.add(beanieTop, beanieCuff, beanieStripe, pom, cigPaper, cigEmber);
+    head.add(beanieTop, beanieCuff, beanieStripe, pom);
   } else if (classKey === 'tank') {
     // === PERNÍKÁŘ (NA PIKU): Spiky manic hair tufts + crooked dark street shades pushed up + jaw gritted ===
     const hairMat = new THREE.MeshStandardMaterial({ color: 0x261d15, roughness: 0.9 });
@@ -936,13 +1027,25 @@ function attachTacticalHeadgear(
   } else if (classKey === 'sniper') {
     // === CHACHAR: Street balaclava + sleek dark sunglasses ===
     const balaclava = makeGearMesh(new THREE.BoxGeometry(0.34, 0.17, 0.14), maskMat, castShadow);
-    balaclava.position.set(0, y - 0.13, z - 0.01);
+    balaclava.position.set(0, balaclavaBaseY, z - 0.01);
+    balaclavaRef = balaclava;
     const shades = makeGearMesh(new THREE.BoxGeometry(0.35, 0.08, 0.06), darkMetal, false);
     shades.position.set(0, y + 0.01, z + 0.045);
     const lens = makeGearMesh(new THREE.BoxGeometry(0.31, 0.052, 0.03), visorMat, false);
     lens.position.set(0, y + 0.01, z + 0.072);
     head.add(balaclava, shades, lens);
   }
+
+  return {
+    browL,
+    browR,
+    browBaseY,
+    mouthCavity: classKey === 'sniper' ? null : mouthCavity,
+    lowerLip: classKey === 'sniper' ? null : lowerLip,
+    lowerLipBaseY,
+    balaclava: balaclavaRef,
+    balaclavaBaseY,
+  };
 }
 
 /**
@@ -1254,7 +1357,7 @@ export function createQuaterniusSoldierParts(
   brightenMaterials(modelRoot, 0.04);
   const kit = classTintKit(classKey, teamId === 0, teamId);
   tintClassMaterials(modelRoot, kit);
-  attachTacticalHeadgear(modelRoot, classKey, kit, castShadow);
+  const headSpeech = attachTacticalHeadgear(modelRoot, classKey, kit, castShadow);
   attachTacticalGear(modelRoot, classKey, kit, castShadow);
 
   // Never scale the skinned root — wrap it. Class-tuned silhouette scale.
@@ -1302,6 +1405,33 @@ export function createQuaterniusSoldierParts(
     walkAction.reset().play().setEffectiveWeight(0);
   }
 
+  const speech: QuaterniusSpeechRig = {
+    classKey,
+    head: modelRoot.getObjectByName('Head') ?? null,
+    neck: modelRoot.getObjectByName('Neck') ?? null,
+    torso: modelRoot.getObjectByName('Torso') ?? null,
+    upperArmL: modelRoot.getObjectByName('UpperArmL') ?? null,
+    lowerArmL: modelRoot.getObjectByName('LowerArmL') ?? null,
+    upperArmR: modelRoot.getObjectByName('UpperArmR') ?? null,
+    lowerArmR: modelRoot.getObjectByName('LowerArmR') ?? null,
+    prevHeadDelta: new THREE.Quaternion(),
+    prevTorsoDelta: new THREE.Quaternion(),
+    prevUpperArmLDelta: new THREE.Quaternion(),
+    prevLowerArmLDelta: new THREE.Quaternion(),
+    prevLowerArmRDelta: new THREE.Quaternion(),
+    hasAppliedPose: false,
+    browL: headSpeech.browL,
+    browR: headSpeech.browR,
+    browBaseY: headSpeech.browBaseY,
+    mouthCavity: headSpeech.mouthCavity,
+    lowerLip: headSpeech.lowerLip,
+    lowerLipBaseY: headSpeech.lowerLipBaseY,
+    balaclava: headSpeech.balaclava,
+    balaclavaBaseY: headSpeech.balaclavaBaseY,
+    speechWeight: 0,
+    mouthOpen: 0,
+  };
+
   return {
     modelRoot,
     bodyPivot,
@@ -1312,6 +1442,7 @@ export function createQuaterniusSoldierParts(
     idleAction,
     walkAction,
     torsoMat: torsoMat ?? new THREE.MeshStandardMaterial({ color: 0x4a6140 }),
+    speech,
   };
 }
 
@@ -1327,4 +1458,139 @@ export function updateQuaterniusLocomotion(
     parts.walkAction.setEffectiveWeight(walkW);
     parts.walkAction.setEffectiveTimeScale(0.85 + walkW * 0.45);
   }
+}
+
+const _speechEuler = new THREE.Euler();
+const _speechQuat = new THREE.Quaternion();
+const _speechInvQuat = new THREE.Quaternion();
+
+function undoLocalBoneDelta(bone: THREE.Object3D | null, prevDelta: THREE.Quaternion): void {
+  if (!bone) return;
+  _speechInvQuat.copy(prevDelta).invert();
+  bone.quaternion.multiply(_speechInvQuat);
+  prevDelta.identity();
+}
+
+function applyLocalBoneDelta(
+  bone: THREE.Object3D | null,
+  prevDelta: THREE.Quaternion,
+  rx: number,
+  ry: number,
+  rz: number,
+): void {
+  if (!bone) return;
+  _speechEuler.set(rx, ry, rz, 'XYZ');
+  _speechQuat.setFromEuler(_speechEuler);
+  prevDelta.copy(_speechQuat);
+  bone.quaternion.multiply(_speechQuat);
+}
+
+/**
+ * Cleanly undoes the previous frame's speech gesture deltas BEFORE mixer.update(dt)
+ * so Three.js PropertyMixer caching on static bones can NEVER accumulate rotations.
+ */
+export function resetQuaterniusSpeechPose(parts: Pick<QuaterniusSoldierParts, 'speech'>): void {
+  const sp = parts.speech;
+  if (!sp.hasAppliedPose) return;
+  undoLocalBoneDelta(sp.head, sp.prevHeadDelta);
+  undoLocalBoneDelta(sp.torso, sp.prevTorsoDelta);
+  undoLocalBoneDelta(sp.upperArmL, sp.prevUpperArmLDelta);
+  undoLocalBoneDelta(sp.lowerArmL, sp.prevLowerArmLDelta);
+  undoLocalBoneDelta(sp.lowerArmR, sp.prevLowerArmRDelta);
+  sp.hasAppliedPose = false;
+}
+
+/**
+ * Drives real-time lip-sync mouth movement and expressive upper-body/arm
+ * gesticulation in the lobby, layered via reversible local quaternion deltas on top of Idle.
+ */
+export function updateQuaterniusSpeech(
+  parts: Pick<QuaterniusSoldierParts, 'speech'>,
+  voiceLevel: number,
+  isSpeaking: boolean,
+  elapsedTime: number,
+  dt: number,
+): void {
+  const sp = parts.speech;
+  const targetWeight = isSpeaking ? 1 : 0;
+  const weightRate = isSpeaking ? 9 : 6;
+  sp.speechWeight += (targetWeight - sp.speechWeight) * (1 - Math.exp(-weightRate * dt));
+
+  const targetOpen = isSpeaking ? Math.min(1, Math.max(0, voiceLevel)) : 0;
+  sp.mouthOpen += (targetOpen - sp.mouthOpen) * (1 - Math.exp(-24 * dt));
+
+  const w = sp.speechWeight;
+  const open = sp.mouthOpen;
+  const isManic = sp.classKey === 'tank';
+  const isCool = sp.classKey === 'sniper';
+  const isShrug = sp.classKey === 'medic';
+  const pace = isManic ? 1.35 : isShrug ? 0.9 : 1.05;
+  const t = elapsedTime * pace;
+
+  // 1. Mouth cavity, lower lip (and Socka's cigarette!) or Chachar's balaclava jaw motion
+  if (sp.mouthCavity) {
+    sp.mouthCavity.scale.y = 0.28 + open * (isManic ? 3.0 : 2.4);
+    sp.mouthCavity.scale.x = 1.0 - open * 0.14;
+  }
+  if (sp.lowerLip) {
+    sp.lowerLip.position.y = sp.lowerLipBaseY - open * (isManic ? 0.064 : 0.05);
+  }
+  if (sp.balaclava) {
+    sp.balaclava.scale.y = 1.0 + open * 0.24;
+    sp.balaclava.position.y = sp.balaclavaBaseY - open * 0.018;
+  }
+
+  // 2. Eyebrow emphasis on louder syllables
+  if (sp.browL && sp.browR) {
+    const browLift = open * (isManic ? 0.032 : 0.022);
+    sp.browL.position.y = sp.browBaseY + browLift;
+    sp.browR.position.y = sp.browBaseY + browLift * (isShrug ? 0.6 : 1.0);
+  }
+
+  if (w < 0.005) return;
+
+  // 3. Expressive head nods, turns & tilts
+  applyLocalBoneDelta(
+    sp.head,
+    sp.prevHeadDelta,
+    (Math.sin(t * 4.8) * 0.09 + open * 0.12) * w,
+    Math.sin(t * 2.2) * (isManic ? 0.18 : 0.12) * w,
+    Math.cos(t * 2.8) * (isCool ? 0.11 : 0.08) * w,
+  );
+
+  // 4. Subtle emphatic torso sway & lean
+  applyLocalBoneDelta(
+    sp.torso,
+    sp.prevTorsoDelta,
+    (0.04 + open * 0.045) * w,
+    Math.sin(t * 2.0) * 0.07 * w,
+    Math.sin(t * 2.6) * 0.035 * w,
+  );
+
+  // 5. Expressive, non-clipping left-arm & forearm gestures
+  applyLocalBoneDelta(
+    sp.upperArmL,
+    sp.prevUpperArmLDelta,
+    0,
+    Math.sin(t * 3.4) * 0.12 * w,
+    (0.10 + Math.cos(t * 2.8) * 0.10 + open * 0.12) * w,
+  );
+  applyLocalBoneDelta(
+    sp.lowerArmL,
+    sp.prevLowerArmLDelta,
+    (0.12 + Math.sin(t * 4.8 + 0.5) * 0.16 + open * 0.18) * w,
+    0,
+    Math.cos(t * 3.6) * 0.10 * w,
+  );
+
+  // 6. Subtle weapon-hand accent on louder syllables
+  applyLocalBoneDelta(
+    sp.lowerArmR,
+    sp.prevLowerArmRDelta,
+    (0.05 + open * 0.09) * w,
+    0,
+    0,
+  );
+
+  sp.hasAppliedPose = true;
 }

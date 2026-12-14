@@ -1,8 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CLASSES, MAPS, type ClassKey, type MapKey, type TimeOfDay } from '../game/types';
-import { DOV_MAP_DATA } from '../game/maps/dovBuilder';
-import { STODOLNI_MAP_DATA } from '../game/maps/stodolniBuilder';
-import { BAZALY_MAP_DATA } from '../game/maps/bazalyBuilder';
 import { EchoZoneLogo } from './Icons';
 
 interface TitleScreenProps {
@@ -15,202 +12,23 @@ interface TitleScreenProps {
   onSelectTimeOfDay: (time: TimeOfDay) => void;
   onStart: () => void;
   onOrbitOperator: (deltaYaw: number) => void;
+  onTitleStepChange: (step: 'class' | 'map') => void;
+  onOrbitMap: (deltaYaw: number, deltaPitch: number) => void;
+  onZoomMap: (scaleFactor: number) => void;
+  onPanMap: (screenDx: number, screenDy: number) => void;
+  onResetMapCamera: () => void;
 }
 
 const CLASS_ORDER: ClassKey[] = ['assault', 'medic', 'tank', 'sniper'];
 const MAP_ORDER: MapKey[] = ['yard', 'dov', 'stodolni', 'bazaly'];
 
 const Chevron: React.FC<{ dir: 'left' | 'right' }> = ({ dir }) => (
-  <svg viewBox="0 0 24 24" className="w-10 h-10 sm:w-12 sm:h-12" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true">
+  <svg viewBox="0 0 24 24" className="w-8 h-8 sm:w-11 sm:h-11" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true">
     {dir === 'left' ? (
       <path d="M15 5L8 12l7 7" strokeLinecap="round" strokeLinejoin="round" />
     ) : (
       <path d="M9 5l7 7-7 7" strokeLinecap="round" strokeLinejoin="round" />
     )}
-  </svg>
-);
-
-const YardBlueprintPreview: React.FC = () => (
-  <svg viewBox="-64 -64 128 128" className="w-full h-full" aria-hidden="true">
-    <rect x="-64" y="-64" width="128" height="128" fill="#09111b" />
-    {/* Subtle grid */}
-    {[-40, -20, 0, 20, 40].map((v) => (
-      <g key={v} stroke="rgba(56,189,248,0.09)" strokeWidth="0.7">
-        <line x1={v} y1="-60" x2={v} y2="60" />
-        <line x1="-60" y1={v} x2="60" y2={v} />
-      </g>
-    ))}
-    <rect x="-58" y="-58" width="116" height="116" fill="none" stroke="rgba(56,189,248,0.32)" strokeWidth="1.2" strokeDasharray="4 3" />
-    {/* Iconic central containers + scattered yard layout */}
-    <g fill="rgba(56,189,248,0.28)" stroke="#38bdf8" strokeWidth="0.9">
-      <rect x="-16.3" y="-10.3" width="9.6" height="3.6" rx="0.6" />
-      <rect x="9.7" y="-11.3" width="3.6" height="9.6" rx="0.6" />
-      <rect x="-16.6" y="7.7" width="9.2" height="3.6" rx="0.6" />
-      <rect x="4.7" y="9.2" width="9.6" height="3.6" rx="0.6" />
-      <rect x="-42" y="-34" width="10" height="3.6" rx="0.6" />
-      <rect x="26" y="-38" width="3.6" height="10" rx="0.6" />
-      <rect x="-38" y="24" width="3.6" height="10" rx="0.6" />
-      <rect x="30" y="26" width="10" height="3.6" rx="0.6" />
-      <rect x="-6" y="-42" width="9.5" height="3.5" rx="0.6" />
-      <rect x="-46" y="-4" width="3.5" height="9.5" rx="0.6" />
-      <rect x="38" y="-6" width="3.5" height="9.5" rx="0.6" />
-      <rect x="-12" y="38" width="9.5" height="3.5" rx="0.6" />
-    </g>
-    {/* Barriers */}
-    <g fill="rgba(148,163,184,0.45)">
-      <rect x="-4.8" y="-6.5" width="4.6" height="1.2" />
-      <rect x="4.7" y="0.3" width="1.2" height="4.6" />
-    </g>
-    <circle cx="0" cy="0" r="2.2" fill="#38bdf8" />
-    <text x="-53" y="-48" fill="rgba(148,163,184,0.75)" fontSize="6" fontFamily="monospace">
-      120×120M
-    </text>
-  </svg>
-);
-
-const DovBlueprintPreview: React.FC = () => (
-  <svg viewBox="-64 -64 128 128" className="w-full h-full" aria-hidden="true">
-    <rect x="-64" y="-64" width="128" height="128" fill="#0d0d12" />
-    {/* OSM roads */}
-    <g fill="none" stroke="rgba(148,163,184,0.22)" strokeLinecap="round" strokeLinejoin="round">
-      {DOV_MAP_DATA.roads.map((road, idx) => (
-        <polyline
-          key={idx}
-          points={road.points.map(([x, z]) => `${x},${z}`).join(' ')}
-          strokeWidth={road.kind === 'main' ? 2.4 : road.kind === 'service' ? 1.5 : 0.8}
-        />
-      ))}
-    </g>
-    {/* OSM railway */}
-    <g fill="none" stroke="rgba(226,232,240,0.42)" strokeWidth="1.2" strokeDasharray="2 2">
-      {DOV_MAP_DATA.railways.map((track, idx) => (
-        <polyline key={idx} points={track.map(([x, z]) => `${x},${z}`).join(' ')} />
-      ))}
-    </g>
-    {/* OSM buildings */}
-    {DOV_MAP_DATA.buildings.map((b) => {
-      const isLandmark = b.kind === 'gong' || b.kind === 'blast_furnace' || b.kind === 'substation';
-      return (
-        <polygon
-          key={b.id}
-          points={b.polygon.map(([x, z]) => `${x},${z}`).join(' ')}
-          fill={isLandmark ? 'rgba(249,115,22,0.34)' : 'rgba(148,163,184,0.22)'}
-          stroke={isLandmark ? '#fb923c' : 'rgba(148,163,184,0.48)'}
-          strokeWidth={isLandmark ? 1.1 : 0.7}
-        />
-      );
-    })}
-    {/* OSM overhead pipelines */}
-    <g fill="none" stroke="rgba(251,146,60,0.55)" strokeWidth="0.9" strokeDasharray="3 2">
-      {DOV_MAP_DATA.pipelines.map((p) => (
-        <polyline key={p.id} points={p.points.map(([x, z]) => `${x},${z}`).join(' ')} />
-      ))}
-    </g>
-    <rect x="-58" y="-58" width="116" height="116" fill="none" stroke="rgba(249,115,22,0.4)" strokeWidth="1.2" strokeDasharray="4 3" />
-    {/* Landmark labels */}
-    <text x="-53" y="-23" fill="#fdba74" fontSize="5.4" fontFamily="monospace" fontWeight="bold">
-      VP č.1
-    </text>
-    <text x="27" y="3.5" fill="#fdba74" fontSize="5.4" fontFamily="monospace" fontWeight="bold">
-      GONG
-    </text>
-    <text x="-27" y="25.5" fill="#cbd5e1" fontSize="4.6" fontFamily="monospace">
-      TRAFO
-    </text>
-    <circle cx="0" cy="0" r="2.2" fill="#f97316" />
-  </svg>
-);
-
-const StodolniBlueprintPreview: React.FC = () => (
-  <svg viewBox="-64 -64 128 128" className="w-full h-full" aria-hidden="true">
-    <rect x="-64" y="-64" width="128" height="128" fill="#100914" />
-    {STODOLNI_MAP_DATA.roads.map((road, idx) => (
-      <polyline
-        key={idx}
-        fill="none"
-        points={road.points.map(([x, z]) => `${x},${z}`).join(' ')}
-        stroke={road.kind === 'stodolni' ? 'rgba(236,72,153,0.34)' : 'rgba(148,163,184,0.2)'}
-        strokeWidth={road.kind === 'stodolni' ? 11 : road.kind === 'avenue' ? 8 : 4.2}
-      />
-    ))}
-    <g stroke="#38bdf8" strokeWidth="0.7" strokeDasharray="3 2" opacity="0.7">
-      <line x1="-48.5" y1="-60" x2="-48.5" y2="60" />
-      <line x1="-45" y1="-60" x2="-45" y2="60" />
-    </g>
-    {STODOLNI_MAP_DATA.buildings.map((b) => (
-      <rect
-        key={b.id}
-        x={b.cx - b.w / 2}
-        y={b.cz - b.d / 2}
-        width={b.w}
-        height={b.d}
-        rx="0.8"
-        fill="rgba(30, 24, 40, 0.85)"
-        stroke={b.neonColor}
-        strokeWidth="1.05"
-      />
-    ))}
-    <rect x="-58" y="-58" width="116" height="116" fill="none" stroke="rgba(236,72,153,0.45)" strokeWidth="1.2" strokeDasharray="4 3" />
-    <text x="-35" y="-15.5" fill="#fdba74" fontSize="4.2" fontFamily="monospace" fontWeight="bold">
-      DESPERADO
-    </text>
-    <text x="21" y="-15.5" fill="#f472b6" fontSize="4.4" fontFamily="monospace" fontWeight="bold">
-      FABRIC
-    </text>
-    <text x="-35" y="19.5" fill="#6ee7b7" fontSize="4.2" fontFamily="monospace" fontWeight="bold">
-      BERNIE&apos;S
-    </text>
-    <text x="-4" y="19.5" fill="#fde047" fontSize="4.2" fontFamily="monospace" fontWeight="bold">
-      KEBAB
-    </text>
-    <text x="-53" y="2" fill="#f9a8d4" fontSize="4.4" fontFamily="monospace" fontWeight="bold">
-      STODOLNÍ
-    </text>
-  </svg>
-);
-
-const BazalyBlueprintPreview: React.FC = () => (
-  <svg viewBox="-64 -64 128 128" className="w-full h-full" aria-hidden="true">
-    <rect x="-64" y="-64" width="128" height="128" fill="#08111d" />
-    {/* Football pitch */}
-    <rect
-      x={BAZALY_MAP_DATA.pitch.minX}
-      y={BAZALY_MAP_DATA.pitch.minZ}
-      width={BAZALY_MAP_DATA.pitch.maxX - BAZALY_MAP_DATA.pitch.minX}
-      height={BAZALY_MAP_DATA.pitch.maxZ - BAZALY_MAP_DATA.pitch.minZ}
-      fill="rgba(22, 101, 52, 0.36)"
-      stroke="rgba(226, 232, 240, 0.55)"
-      strokeWidth="0.9"
-    />
-    <line x1="0" y1="-23" x2="0" y2="23" stroke="rgba(226,232,240,0.45)" strokeWidth="0.8" />
-    <circle cx="0" cy="0" r="7.8" fill="none" stroke="rgba(226,232,240,0.5)" strokeWidth="0.8" />
-    {/* Center Kontraband diamond */}
-    <rect x="-2.2" y="-2.2" width="4.4" height="4.4" transform="rotate(45)" fill="#fbbf24" />
-    {/* Stepped grandstands */}
-    {BAZALY_MAP_DATA.stands.map((st) => (
-      <rect
-        key={st.id}
-        x={st.cx - st.w / 2}
-        y={st.cz - st.d / 2}
-        width={st.w}
-        height={st.d}
-        rx="0.8"
-        fill="rgba(37, 99, 235, 0.35)"
-        stroke="#60a5fa"
-        strokeWidth="1.05"
-      />
-    ))}
-    {/* 4 Floodlight pylons */}
-    {BAZALY_MAP_DATA.towers.map(([tx, tz], i) => (
-      <circle key={i} cx={tx} cy={tz} r="2.1" fill="#fef08a" stroke="#1e293b" strokeWidth="0.6" />
-    ))}
-    <rect x="-58" y="-58" width="116" height="116" fill="none" stroke="rgba(59,130,246,0.45)" strokeWidth="1.2" strokeDasharray="4 3" />
-    <text x="-13" y="-39.5" fill="#e2e8f0" fontSize="4.2" fontFamily="monospace" fontWeight="bold">
-      HLAVNÍ TRIBUNA
-    </text>
-    <text x="-9" y="42.5" fill="#fde047" fontSize="4.4" fontFamily="monospace" fontWeight="bold">
-      KOTEL
-    </text>
   </svg>
 );
 
@@ -224,9 +42,20 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onSelectTimeOfDay,
   onStart,
   onOrbitOperator,
+  onTitleStepChange,
+  onOrbitMap,
+  onZoomMap,
+  onPanMap,
+  onResetMapCamera,
 }) => {
   const [step, setStep] = useState<'class' | 'map'>('class');
   const dragRef = useRef<{ pointerId: number; lastX: number } | null>(null);
+  const mapPointersRef = useRef<Map<number, { x: number; y: number; button: number }>>(new Map());
+  const pinchDistRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    onTitleStepChange(step);
+  }, [step, onTitleStepChange]);
 
   const cycleClass = useCallback(
     (dir: -1 | 1) => {
@@ -312,9 +141,56 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
     if (dragRef.current?.pointerId === e.pointerId) dragRef.current = null;
   };
 
+  const onMapPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 2) return;
+    mapPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY, button: e.button });
+    e.currentTarget.setPointerCapture(e.pointerId);
+    if (mapPointersRef.current.size === 2) {
+      const pts = Array.from(mapPointersRef.current.values());
+      pinchDistRef.current = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+    }
+  };
+
+  const onMapPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const prev = mapPointersRef.current.get(e.pointerId);
+    if (!prev) return;
+    const dx = e.clientX - prev.x;
+    const dy = e.clientY - prev.y;
+    mapPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY, button: prev.button });
+
+    if (mapPointersRef.current.size === 1) {
+      if (prev.button === 2 || e.shiftKey || (e.buttons & 2) !== 0) {
+        onPanMap(dx, dy);
+      } else {
+        onOrbitMap(dx * 0.0085, dy * 0.0065);
+      }
+    } else if (mapPointersRef.current.size >= 2) {
+      const pts = Array.from(mapPointersRef.current.values());
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      if (pinchDistRef.current && dist > 10) {
+        onZoomMap(pinchDistRef.current / dist);
+      }
+      pinchDistRef.current = dist;
+      onPanMap(dx * 0.5, dy * 0.5);
+    }
+  };
+
+  const endMapPointer = (e: React.PointerEvent<HTMLDivElement>) => {
+    mapPointersRef.current.delete(e.pointerId);
+    if (mapPointersRef.current.size < 2) {
+      pinchDistRef.current = null;
+    }
+  };
+
+  const onMapWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (e.deltaY === 0) return;
+    onZoomMap(e.deltaY > 0 ? 1.1 : 0.91);
+  };
+
   const activeDef = CLASSES[selectedClass];
   const activeIndex = CLASS_ORDER.indexOf(selectedClass);
   const activeMapDef = MAPS[selectedMap];
+  const activeMapIndex = MAP_ORDER.indexOf(selectedMap);
 
   return (
     <div
@@ -327,20 +203,20 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       }}
     >
       <div
-        className="absolute inset-0 sm:hidden"
+        className="absolute inset-0 sm:hidden pointer-events-none"
         style={{
           background:
             step === 'map'
-              ? 'rgba(6, 10, 16, 0.84)'
+              ? 'linear-gradient(180deg, rgba(6,10,16,0.72) 0%, transparent 20%, transparent 68%, rgba(6,10,16,0.82) 100%)'
               : 'linear-gradient(180deg, rgba(6,10,16,0.55) 0%, rgba(6,10,16,0.18) 38%, rgba(6,10,16,0.28) 72%, rgba(6,10,16,0.82) 100%)',
         }}
       />
       <div
-        className="absolute inset-0 hidden sm:block"
+        className="absolute inset-0 hidden sm:block pointer-events-none"
         style={{
           background:
             step === 'map'
-              ? 'linear-gradient(100deg, rgba(6,10,16,0.92) 0%, rgba(7,12,20,0.82) 55%, rgba(7,12,20,0.55) 100%)'
+              ? 'linear-gradient(180deg, rgba(6,10,16,0.72) 0%, transparent 18%, transparent 72%, rgba(6,10,16,0.82) 100%)'
               : 'linear-gradient(100deg, rgba(6,10,16,0.92) 0%, rgba(7,12,20,0.58) 34%, rgba(7,12,20,0.08) 58%, transparent 100%)',
         }}
       />
@@ -472,22 +348,34 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           </div>
         </>
       ) : (
-        /* Step 2: Compact Map & Time-of-Day Selection (always fits viewport with pinned bottom actions) */
-        <div className="relative h-full flex flex-col justify-between gap-2 px-2 sm:px-5 py-1 sm:py-2 overflow-hidden pointer-events-auto">
+        /* Step 2: Interactive 3D Map Preview + Left/Right Edge Arrows */
+        <div className="relative h-full flex flex-col justify-between gap-2 px-2 sm:px-5 py-1 sm:py-2 overflow-hidden pointer-events-none">
+          {/* Full-screen interactive 3D map gesture surface */}
+          <div
+            className="absolute inset-0 touch-none pointer-events-auto cursor-grab active:cursor-grabbing"
+            aria-label="Interaktivní 3D náhled mapy"
+            onPointerDown={onMapPointerDown}
+            onPointerMove={onMapPointerMove}
+            onPointerUp={endMapPointer}
+            onPointerCancel={endMapPointer}
+            onWheel={onMapWheel}
+            onContextMenu={(e) => e.preventDefault()}
+          />
+
           {/* Top header: title + Day/Night toggle + selected operator badge */}
-          <div className="shrink-0 flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <div className="text-[10px] sm:text-xs font-mono-num tracking-[0.16em] text-slate-400 uppercase leading-none">
+          <div className="relative z-10 shrink-0 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+            <div className="pointer-events-auto">
+              <div className="text-[10px] sm:text-xs font-mono-num tracking-[0.16em] text-slate-300 uppercase leading-none drop-shadow">
                 2/2 · Vyber si flek a dobu
               </div>
-              <h2 className="font-display font-bold text-lg sm:text-2xl tracking-wide text-slate-50 leading-tight">
+              <h2 className="font-display font-bold text-lg sm:text-2xl tracking-wide text-slate-50 leading-tight drop-shadow">
                 KAM TO ROZJEDEM?
               </h2>
             </div>
 
             {/* Day / Night toggle */}
             <div
-              className="flex items-center p-0.5 rounded-md bg-slate-900/90 border border-slate-700/80"
+              className="pointer-events-auto flex items-center p-0.5 rounded-md bg-slate-950/80 backdrop-blur-sm border border-slate-700/80"
               role="group"
               aria-label="Denní nebo noční režim"
             >
@@ -521,7 +409,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               </button>
             </div>
 
-            <div className="hidden sm:flex items-center gap-2 px-2.5 py-1 rounded-md bg-slate-900/80 border border-slate-700/70">
+            <div className="hidden sm:flex items-center gap-2 px-2.5 py-1 rounded-md bg-slate-950/80 backdrop-blur-sm border border-slate-700/70 pointer-events-auto">
               <span
                 className="w-2 h-2 rounded-full shrink-0"
                 style={{ backgroundColor: activeDef.accentColor }}
@@ -535,127 +423,166 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </div>
           </div>
 
-          {/* Four compact tactical map cards */}
-          <div className="flex-1 min-h-0 flex items-center justify-center overflow-y-auto">
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3 max-w-[1060px] w-full">
-              {MAP_ORDER.map((mapKey) => {
-                const def = MAPS[mapKey];
-                const isSelected = selectedMap === mapKey;
-                return (
-                  <button
-                    key={mapKey}
-                    type="button"
-                    data-map={mapKey}
-                    aria-pressed={isSelected}
-                    onClick={() => onSelectMap(mapKey)}
-                    className="group text-left rounded-lg overflow-hidden transition-all cursor-pointer flex flex-col"
-                    style={{
-                      background: isSelected ? 'rgba(13, 21, 33, 0.94)' : 'rgba(9, 15, 24, 0.78)',
-                      border: `2px solid ${isSelected ? def.accentColor : 'rgba(148, 163, 184, 0.24)'}`,
-                      boxShadow: isSelected
-                        ? `0 8px 22px rgba(0,0,0,0.55), 0 0 18px ${def.accentColor}33`
-                        : '0 4px 14px rgba(0,0,0,0.35)',
-                    }}
-                  >
-                    {/* Compact fixed-height blueprint preview */}
-                    <div className="relative w-full h-[68px] sm:h-[96px] md:h-[116px] overflow-hidden border-b border-slate-800/90 shrink-0">
-                      {mapKey === 'yard' ? (
-                        <YardBlueprintPreview />
-                      ) : mapKey === 'dov' ? (
-                        <DovBlueprintPreview />
-                      ) : mapKey === 'stodolni' ? (
-                        <StodolniBlueprintPreview />
-                      ) : (
-                        <BazalyBlueprintPreview />
-                      )}
-                      <span
-                        className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded text-[9px] font-mono-num font-bold tracking-wider uppercase"
-                        style={{
-                          background: 'rgba(6, 10, 16, 0.84)',
-                          color: def.accentColor,
-                          border: `1px solid ${def.accentColor}66`,
-                        }}
-                      >
-                        {def.badge}
-                      </span>
-                      {isSelected && (
-                        <span
-                          className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded text-[9px] font-mono-num font-bold tracking-wider uppercase text-slate-950"
-                          style={{ backgroundColor: def.accentColor }}
-                        >
-                          VYBRÁNO
-                        </span>
-                      )}
+          {/* Left / Right Edge Arrows for switching maps */}
+          <button
+            type="button"
+            aria-label="Předchozí mapa"
+            onClick={() => cycleMap(-1)}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="absolute left-1.5 sm:left-4 top-1/2 -translate-y-1/2 z-20 pointer-events-auto w-11 h-11 sm:w-14 sm:h-14 flex items-center justify-center rounded-full text-slate-100 transition-transform active:scale-95 hover:scale-105 cursor-pointer"
+            style={{
+              background: 'rgba(8, 14, 22, 0.72)',
+              border: '1px solid rgba(148, 186, 224, 0.38)',
+              boxShadow: '0 6px 20px rgba(0,0,0,0.55)',
+              backdropFilter: 'blur(6px)',
+            }}
+          >
+            <Chevron dir="left" />
+          </button>
+
+          <button
+            type="button"
+            aria-label="Další mapa"
+            onClick={() => cycleMap(1)}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="absolute right-1.5 sm:right-4 top-1/2 -translate-y-1/2 z-20 pointer-events-auto w-11 h-11 sm:w-14 sm:h-14 flex items-center justify-center rounded-full text-slate-100 transition-transform active:scale-95 hover:scale-105 cursor-pointer"
+            style={{
+              background: 'rgba(8, 14, 22, 0.72)',
+              border: '1px solid rgba(148, 186, 224, 0.38)',
+              boxShadow: '0 6px 20px rgba(0,0,0,0.55)',
+              backdropFilter: 'blur(6px)',
+            }}
+          >
+            <Chevron dir="right" />
+          </button>
+
+          {/* Bottom selected map info banner + dots + action bar */}
+          <div className="relative z-10 shrink-0 flex flex-col gap-1.5 sm:gap-2 pointer-events-none">
+            <div className="flex flex-col items-center gap-1.5">
+              {/* Compact single-map info overlay */}
+              <div
+                className="pointer-events-auto w-full max-w-[680px] rounded-lg px-3 py-2 sm:px-4 sm:py-2.5 backdrop-blur-md"
+                onPointerDown={(e) => e.stopPropagation()}
+                style={{
+                  background: 'rgba(8, 14, 24, 0.78)',
+                  border: `1.5px solid ${activeMapDef.accentColor}88`,
+                  boxShadow: `0 8px 24px rgba(0,0,0,0.55), 0 0 18px ${activeMapDef.accentColor}22`,
+                }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className="px-1.5 py-0.5 rounded text-[9px] sm:text-[10px] font-mono-num font-bold tracking-wider uppercase shrink-0"
+                      style={{
+                        background: `${activeMapDef.accentColor}22`,
+                        color: activeMapDef.accentColor,
+                        border: `1px solid ${activeMapDef.accentColor}66`,
+                      }}
+                    >
+                      {activeMapDef.badge}
+                    </span>
+                    <h3
+                      className="font-display font-bold text-base sm:text-xl tracking-wide truncate"
+                      style={{ color: activeMapDef.accentColor }}
+                    >
+                      {activeMapDef.name}
+                    </h3>
+                    <span className="hidden sm:inline font-mono-num text-[11px] text-slate-400 truncate">
+                      · {activeMapDef.subtitle}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={onResetMapCamera}
+                      className="px-2 py-0.5 rounded text-[10px] font-mono-num text-slate-300 hover:text-white bg-slate-800/80 border border-slate-600/60 hover:border-slate-400 transition-colors cursor-pointer"
+                      title="Vycentrovat kameru"
+                    >
+                      ↺ Reset pohledu
+                    </button>
+                    <div className="flex items-center gap-1.5" role="group" aria-label="Výběr mapy">
+                      {MAP_ORDER.map((mapKey, i) => {
+                        const def = MAPS[mapKey];
+                        const isSelected = i === activeMapIndex;
+                        return (
+                          <button
+                            key={mapKey}
+                            type="button"
+                            data-map={mapKey}
+                            aria-label={def.name}
+                            aria-pressed={isSelected}
+                            onClick={() => onSelectMap(mapKey)}
+                            className="h-2 rounded-full cursor-pointer transition-all"
+                            style={{
+                              width: isSelected ? '20px' : '8px',
+                              background: isSelected ? def.accentColor : 'rgba(148, 186, 224, 0.4)',
+                            }}
+                          />
+                        );
+                      })}
                     </div>
+                  </div>
+                </div>
 
-                    {/* Map details */}
-                    <div className="p-2 sm:p-2.5 flex-1 flex flex-col justify-between">
-                      <div>
-                        <div className="flex items-baseline justify-between gap-2">
-                          <span
-                            className="font-display font-bold text-sm sm:text-base tracking-wide"
-                            style={{ color: isSelected ? def.accentColor : '#f1f5f9' }}
-                          >
-                            {def.name}
-                          </span>
-                          <span className="hidden md:inline font-mono-num text-[10px] text-slate-400">
-                            {def.location}
-                          </span>
-                        </div>
-                        <div className="font-mono-num text-[10px] text-slate-400 mt-0.5 truncate">
-                          {def.subtitle}
-                        </div>
-                        <p className="hidden md:block mt-1 text-[11px] leading-snug text-slate-300/90 line-clamp-2">
-                          {def.desc}
-                        </p>
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+                <div className="mt-1 flex items-center justify-between gap-3">
+                  <p className="text-[11px] sm:text-xs leading-snug text-slate-200/90 line-clamp-1 sm:line-clamp-2">
+                    {activeMapDef.desc}
+                  </p>
+                  <span className="hidden md:inline shrink-0 font-mono-num text-[10px] text-slate-400">
+                    {activeMapDef.location}
+                  </span>
+                </div>
+              </div>
 
-          {/* Bottom action bar (always visible) */}
-          <div className="shrink-0 flex items-center justify-between gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() => setStep('class')}
-              className="px-3.5 sm:px-5 py-2 sm:py-2.5 rounded-md font-display font-bold text-xs sm:text-sm tracking-[0.12em] uppercase text-slate-200 bg-slate-900/85 border border-slate-600/60 hover:border-slate-400 transition-colors cursor-pointer"
-            >
-              ← ZPĚT NA CYPA
-            </button>
-
-            <div className="hidden md:block text-[11px] text-slate-400 font-mono-num">
-              ← → mapa · ↑ ↓ den/noc · Esc zpět · Enter start
+              <div className="text-[10px] sm:text-[11px] font-mono-num text-slate-300/85 drop-shadow">
+                {isTouchDevice
+                  ? '1 prst: otáčení 3D mapy · 2 prsty: pinch zoom & posun · Šipky mění flek'
+                  : 'Tažení myší: otáčení 3D mapy · Kolečko: zoom · Pravé tlačítko: posun'}
+              </div>
             </div>
 
-            <button
-              type="button"
-              data-start="true"
-              onClick={onStart}
-              className="min-w-[175px] sm:min-w-[220px] px-5 sm:px-7 py-2 sm:py-2.5 rounded-md font-display font-bold text-xs sm:text-sm tracking-[0.14em] uppercase text-slate-950 transition-transform active:scale-[0.98] cursor-pointer"
-              style={{
-                background:
-                  selectedMap === 'dov'
-                    ? 'linear-gradient(135deg, #fb923c 0%, #f97316 55%, #ea580c 100%)'
-                    : selectedMap === 'stodolni'
-                      ? 'linear-gradient(135deg, #f472b6 0%, #ec4899 55%, #db2777 100%)'
-                      : selectedMap === 'bazaly'
-                        ? 'linear-gradient(135deg, #60a5fa 0%, #3b82f6 55%, #2563eb 100%)'
-                        : 'linear-gradient(135deg, #38bdf8 0%, #0ea5e9 55%, #0284c7 100%)',
-                boxShadow:
-                  selectedMap === 'dov'
-                    ? '0 6px 20px rgba(249, 115, 22, 0.38), inset 0 1px 0 rgba(255,255,255,0.45)'
-                    : selectedMap === 'stodolni'
-                      ? '0 6px 20px rgba(236, 72, 153, 0.38), inset 0 1px 0 rgba(255,255,255,0.45)'
-                      : selectedMap === 'bazaly'
-                        ? '0 6px 20px rgba(59, 130, 246, 0.42), inset 0 1px 0 rgba(255,255,255,0.45)'
-                        : '0 6px 20px rgba(14, 165, 233, 0.38), inset 0 1px 0 rgba(255,255,255,0.45)',
-              }}
-            >
-              JDEM DO PIČI · {activeMapDef.name.toUpperCase()} ({selectedTimeOfDay === 'day' ? 'DEN' : 'NOC'})
-            </button>
+            {/* Bottom action bar (always visible) */}
+            <div className="flex items-center justify-between gap-2 pointer-events-auto">
+              <button
+                type="button"
+                onClick={() => setStep('class')}
+                className="px-3.5 sm:px-5 py-2 sm:py-2.5 rounded-md font-display font-bold text-xs sm:text-sm tracking-[0.12em] uppercase text-slate-200 bg-slate-900/85 border border-slate-600/60 hover:border-slate-400 transition-colors cursor-pointer"
+              >
+                ← ZPĚT NA CYPA
+              </button>
+
+              <div className="hidden lg:block text-[11px] text-slate-300/85 font-mono-num drop-shadow">
+                ← → mapa · ↑ ↓ den/noc · Esc zpět · Enter start
+              </div>
+
+              <button
+                type="button"
+                data-start="true"
+                onClick={onStart}
+                className="min-w-[175px] sm:min-w-[220px] px-5 sm:px-7 py-2 sm:py-2.5 rounded-md font-display font-bold text-xs sm:text-sm tracking-[0.14em] uppercase text-slate-950 transition-transform active:scale-[0.98] cursor-pointer"
+                style={{
+                  background:
+                    selectedMap === 'dov'
+                      ? 'linear-gradient(135deg, #fb923c 0%, #f97316 55%, #ea580c 100%)'
+                      : selectedMap === 'stodolni'
+                        ? 'linear-gradient(135deg, #f472b6 0%, #ec4899 55%, #db2777 100%)'
+                        : selectedMap === 'bazaly'
+                          ? 'linear-gradient(135deg, #60a5fa 0%, #3b82f6 55%, #2563eb 100%)'
+                          : 'linear-gradient(135deg, #38bdf8 0%, #0ea5e9 55%, #0284c7 100%)',
+                  boxShadow:
+                    selectedMap === 'dov'
+                      ? '0 6px 20px rgba(249, 115, 22, 0.38), inset 0 1px 0 rgba(255,255,255,0.45)'
+                      : selectedMap === 'stodolni'
+                        ? '0 6px 20px rgba(236, 72, 153, 0.38), inset 0 1px 0 rgba(255,255,255,0.45)'
+                        : selectedMap === 'bazaly'
+                          ? '0 6px 20px rgba(59, 130, 246, 0.42), inset 0 1px 0 rgba(255,255,255,0.45)'
+                          : '0 6px 20px rgba(14, 165, 233, 0.38), inset 0 1px 0 rgba(255,255,255,0.45)',
+                }}
+              >
+                JDEM DO PIČI · {activeMapDef.name.toUpperCase()} ({selectedTimeOfDay === 'day' ? 'DEN' : 'NOC'})
+              </button>
+            </div>
           </div>
         </div>
       )}

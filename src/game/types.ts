@@ -1,6 +1,6 @@
 export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
 
-export type WeaponKey = 'm4a1' | 'ak74' | 'shotgun' | 'smg' | 'dmr' | 'm249' | 'rpg' | 'g18';
+export type WeaponKey = 'fists' | 'm4a1' | 'ak74' | 'shotgun' | 'smg' | 'dmr' | 'm249' | 'rpg' | 'g18';
 
 export type ClassKey = 'assault' | 'medic' | 'tank' | 'sniper';
 
@@ -230,6 +230,27 @@ export const SCOPES: Record<ScopeLevel, { level: ScopeLevel; label: string; zoom
 };
 
 export const WEAPONS: Record<WeaponKey, WeaponDef> = {
+  fists: {
+    key: 'fists',
+    name: 'Pěsti',
+    role: 'Holé ruce',
+    sound: 'smg',
+    dmg: 22,
+    fireRate: 0.45,
+    speed: 0,
+    mag: 0,
+    reload: 0,
+    spreadMove: 0,
+    spreadStill: 0,
+    pellets: 0,
+    range: 2.3,
+    coneAngle: 1.05,
+    knock: 5.5,
+    recoil: 0.14,
+    structDmgMult: 1.1,
+    color: '#cbd5e1',
+    tierColor: '#64748b',
+  },
   m4a1: {
     key: 'm4a1',
     name: 'M4A1',
@@ -410,7 +431,7 @@ export const CLASSES: Record<ClassKey, ClassDef> = {
     key: 'assault',
     name: 'Havíř',
     roleTag: 'Šichta · M4A1',
-    wpnLabel: 'M4A1 + G18',
+    wpnLabel: 'Holé ruce',
     abilityName: 'Šichta',
     desc: 'Fárá přímo do čela. Štít pohltí 55 % ran a zrychlí palbu o 20 % (4 s).',
     hp: 105,
@@ -428,9 +449,9 @@ export const CLASSES: Record<ClassKey, ClassDef> = {
   },
   medic: {
     key: 'medic',
-    name: 'Socka',
+    name: 'Nervózní socka',
     roleTag: 'Podpora · MP5-SD',
-    wpnLabel: 'MP5-SD + G18',
+    wpnLabel: 'Holé ruce',
     abilityName: 'Podpora',
     desc: 'Zvedá kamoše 1,8× rychlejc. Vlna dá +25 HP hned, léčí 8 HP/s v okruhu a zrychlí tě o 18 %.',
     hp: 100,
@@ -448,9 +469,9 @@ export const CLASSES: Record<ClassKey, ClassDef> = {
   },
   tank: {
     key: 'tank',
-    name: 'Pikožrout',
+    name: 'Přívozský Čáryfuk',
     roleTag: 'Piko · M870',
-    wpnLabel: 'M870 + G18',
+    wpnLabel: 'Holé ruce',
     abilityName: 'Nával Pika',
     desc: 'Na piku jak cyp: +32 % rychlost, +35 % kadence, 25 % lifesteal a odhoz okolí (4,5 s).',
     hp: 120,
@@ -470,7 +491,7 @@ export const CLASSES: Record<ClassKey, ClassDef> = {
     key: 'sniper',
     name: 'Chachar',
     roleTag: 'Průraz · MK14',
-    wpnLabel: 'MK14 + MP5',
+    wpnLabel: 'Holé ruce',
     abilityName: 'Klička & Průraz',
     desc: 'Rychlý úskok + 4,5 s laserová přesnost: +25 % DMG a střely ignorují vestu.',
     hp: 95,

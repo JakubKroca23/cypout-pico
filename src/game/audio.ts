@@ -120,6 +120,8 @@ export class TacticalAudio {
   /** Strictly single-channel voice playback — never overlap two voice lines. */
   private activeQuip: { src: AudioBufferSourceNode; gain: GainNode; endsAt: number; priority: number } | null =
     null;
+  private voiceAnalyser: AnalyserNode | null = null;
+  private voiceTimeData = new Uint8Array(256);
   private pendingQuipTimer: number | null = null;
   /** Separate single-channel spatial voice bus for teammates & nearby enemies. */
   private activeWorldQuip: { src: AudioBufferSourceNode; gain: GainNode; endsAt: number; priority: number } | null =
@@ -637,6 +639,13 @@ export class TacticalAudio {
         const vol = kind === 'lobby' ? 0.62 : kind === 'pickup' ? 0.58 : 0.72;
         gain.gain.setValueAtTime(vol, now);
         src.connect(gain);
+        if (!this.voiceAnalyser) {
+          this.voiceAnalyser = this.ctx.createAnalyser();
+          this.voiceAnalyser.fftSize = 256;
+          this.voiceAnalyser.smoothingTimeConstant = 0.5;
+          this.voiceTimeData = new Uint8Array(this.voiceAnalyser.fftSize);
+        }
+        gain.connect(this.voiceAnalyser);
         gain.connect(this.ctx.destination);
         src.start(now);
         src.stop(now + dur + 0.04);
@@ -672,6 +681,27 @@ export class TacticalAudio {
       delayMs = 0;
       schedulePlay(buf);
     });
+  }
+
+  /** Returns whether the main character is currently speaking a voice line. */
+  public isSpeaking(): boolean {
+    if (!this.activeQuip || this.muted) return false;
+    return performance.now() / 1000 < this.activeQuip.endsAt + 0.05;
+  }
+
+  /** Real-time normalized voice RMS amplitude (0..1) for lobby lip-sync & speech gestures. */
+  public getVoiceLevel(): number {
+    if (!this.isSpeaking() || !this.voiceAnalyser) return 0;
+    this.voiceAnalyser.getByteTimeDomainData(this.voiceTimeData);
+    let sumSq = 0;
+    const len = this.voiceTimeData.length;
+    for (let i = 0; i < len; i++) {
+      const sample = (this.voiceTimeData[i] - 128) / 128;
+      sumSq += sample * sample;
+    }
+    const rms = Math.sqrt(sumSq / len);
+    if (rms < 0.012) return 0;
+    return Math.min(1, (rms - 0.012) * 7.2);
   }
 
   /**

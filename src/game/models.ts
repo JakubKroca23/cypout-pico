@@ -100,6 +100,7 @@ function mat(source: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
 }
 
 function buildWeaponSubmodel(key: WeaponKey): THREE.Group {
+  if (key === 'fists') return new THREE.Group();
   if (areQuaterniusAssetsReady() && hasQuaterniusWeapon(key)) {
     const cloned = cloneQuaterniusWeapon(key);
     if (cloned) return cloned;
@@ -382,7 +383,7 @@ function attachSoldierFxAndWeapons(
   | 'armorBarBg'
   | 'hpBarGroup'
 > {
-  const weaponKeys: WeaponKey[] = ['m4a1', 'ak74', 'shotgun', 'smg', 'dmr', 'm249', 'rpg', 'g18'];
+  const weaponKeys: WeaponKey[] = ['fists', 'm4a1', 'ak74', 'shotgun', 'smg', 'dmr', 'm249', 'rpg', 'g18'];
   const weaponMeshes = {} as Record<WeaponKey, THREE.Group>;
   for (const wk of weaponKeys) {
     const wm = buildWeaponSubmodel(wk);

@@ -209,6 +209,11 @@ export default function App() {
           onSelectTimeOfDay={handleSelectTimeOfDay}
           onStart={handleStart}
           onOrbitOperator={(delta) => engineRef.current?.orbitTitleOperator(delta)}
+          onTitleStepChange={(step) => engineRef.current?.setTitleStep(step)}
+          onOrbitMap={(dyaw, dpitch) => engineRef.current?.orbitMapPreview(dyaw, dpitch)}
+          onZoomMap={(scale) => engineRef.current?.zoomMapPreview(scale)}
+          onPanMap={(dx, dy) => engineRef.current?.panMapPreview(dx, dy)}
+          onResetMapCamera={() => engineRef.current?.resetMapPreviewCamera()}
         />
       )}
 
