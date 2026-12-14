@@ -339,7 +339,10 @@ export function moveInputToWorldXZ(
 /**
  * Pure darkness / fog-of-war visibility check:
  * Visible if UAV active, or within close awareness radius (with LOS),
- * or inside the flashlight beam cone (with LOS).
+ * or inside the flashlight main cone / soft peripheral band (with LOS).
+ *
+ * Peripheral band: slightly wider than the hard beam, but only at mid range —
+ * catches flank threats without turning the whole yard into a spotlight.
  */
 export function isPointVisibleInDarkness(params: {
   ox: number;
@@ -350,6 +353,8 @@ export function isPointVisibleInDarkness(params: {
   nearRadius: number;
   coneRange: number;
   halfConeAngle: number;
+  /** Extra half-angle beyond the hard beam (default ~18% of hard cone). */
+  peripheralPad?: number;
   obstacles: RectObstacle[];
   uavActive?: boolean;
 }): boolean {
@@ -357,21 +362,60 @@ export function isPointVisibleInDarkness(params: {
   const dx = params.tx - params.ox;
   const dz = params.tz - params.oz;
   const dist = Math.hypot(dx, dz);
+  const maxR = Math.max(params.nearRadius, params.coneRange);
 
-  if (dist > Math.max(params.nearRadius, params.coneRange)) {
+  if (dist > maxR) {
     return false;
   }
 
-  const inNear = dist <= params.nearRadius;
-  let inCone = false;
-  if (!inNear && dist <= params.coneRange) {
-    const angToTarget = Math.atan2(dz, dx);
-    const angDiff = Math.abs(normalizeAngle(angToTarget - params.aimAngle));
-    inCone = angDiff <= params.halfConeAngle;
+  if (dist <= params.nearRadius) {
+    return hasLineOfSightXZ(params.ox, params.oz, params.tx, params.tz, params.obstacles, true);
   }
 
-  if (!inNear && !inCone) return false;
+  if (dist > params.coneRange) {
+    return false;
+  }
+
+  const angToTarget = Math.atan2(dz, dx);
+  const angDiff = Math.abs(normalizeAngle(angToTarget - params.aimAngle));
+  const hardHalf = params.halfConeAngle;
+  const periPad = params.peripheralPad ?? hardHalf * 0.22;
+  const periHalf = hardHalf + periPad;
+
+  // Soft peripheral: only up to ~62% of cone range so edges don't light the horizon
+  const inHardCone = angDiff <= hardHalf;
+  const inPeripheral = !inHardCone && angDiff <= periHalf && dist <= params.coneRange * 0.62;
+
+  if (!inHardCone && !inPeripheral) return false;
   return hasLineOfSightXZ(params.ox, params.oz, params.tx, params.tz, params.obstacles, true);
+}
+
+/** 0..1 how strongly a world point sits in personal aura / flashlight (for tracks & VFX). */
+export function darknessLightFactor(params: {
+  ox: number;
+  oz: number;
+  aimAngle: number;
+  tx: number;
+  tz: number;
+  nearRadius: number;
+  coneRange: number;
+  halfConeAngle: number;
+}): number {
+  const dx = params.tx - params.ox;
+  const dz = params.tz - params.oz;
+  const dist = Math.hypot(dx, dz);
+  if (dist < 1e-4) return 1;
+
+  const nearT = 1 - Math.min(1, dist / Math.max(0.5, params.nearRadius * 1.15));
+  const near = nearT * nearT;
+
+  const angToTarget = Math.atan2(dz, dx);
+  const angDiff = Math.abs(normalizeAngle(angToTarget - params.aimAngle));
+  const angT = 1 - Math.min(1, angDiff / Math.max(0.08, params.halfConeAngle * 1.15));
+  const distT = 1 - Math.min(1, dist / Math.max(1, params.coneRange));
+  const cone = angT * angT * distT * distT;
+
+  return Math.max(0, Math.min(1, 1 - (1 - near) * (1 - cone)));
 }
 
 export interface DamageResult {

@@ -371,8 +371,11 @@ export const ClassIcon: React.FC<{ classKey: ClassKey; className?: string }> = (
     case 'assault':
       return (
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={className} aria-hidden="true">
-          <path d="M12 2.5L4.5 5.8v5.8c0 5 3.2 8.7 7.5 9.9 4.3-1.2 7.5-4.9 7.5-9.9V5.8L12 2.5z" />
-          <path d="M12 7v9M8.5 11.5h7" strokeLinecap="round" />
+          <circle cx="12" cy="8" r="3.2" />
+          <path d="M7.5 20c1.2-3.2 2.8-4.8 4.5-4.8S15.3 16.8 16.5 20" strokeLinecap="round" />
+          <path d="M9.2 11.2c-2.4.6-3.8 2.2-4.2 4.2M14.8 11.2c2.4.6 3.8 2.2 4.2 4.2" strokeLinecap="round" />
+          <circle cx="8.2" cy="14.2" r="1.1" />
+          <circle cx="15.8" cy="14.2" r="1.1" />
         </svg>
       );
     case 'medic':

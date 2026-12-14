@@ -6,6 +6,7 @@ import {
   computeConeRaycastPointsXZ,
   evaluateMatchOutcome,
   hasLineOfSightXZ,
+  darknessLightFactor,
   isPointVisibleInDarkness,
   makeRectObstacle,
   moveInputToWorldXZ,
@@ -281,4 +282,72 @@ test('isPointVisibleInDarkness reveals inside flashlight cone or near radius and
     }),
     true,
   );
+
+  // Soft peripheral band catches mid-range flank inside pad, not far horizon
+  assert.equal(
+    isPointVisibleInDarkness({
+      ox: 0,
+      oz: 0,
+      aimAngle: 0,
+      tx: 8,
+      tz: 4.2,
+      nearRadius: 6,
+      coneRange: 24,
+      halfConeAngle: 0.4,
+      peripheralPad: 0.22,
+      obstacles: [],
+    }),
+    true,
+  );
+  assert.equal(
+    isPointVisibleInDarkness({
+      ox: 0,
+      oz: 0,
+      aimAngle: 0,
+      tx: 18,
+      tz: 9,
+      nearRadius: 6,
+      coneRange: 24,
+      halfConeAngle: 0.4,
+      peripheralPad: 0.22,
+      obstacles: [],
+    }),
+    false,
+  );
+});
+
+test('darknessLightFactor peaks near player and along aim, fades in darkness', () => {
+  const near = darknessLightFactor({
+    ox: 0,
+    oz: 0,
+    aimAngle: 0,
+    tx: 1.5,
+    tz: 0,
+    nearRadius: 6,
+    coneRange: 24,
+    halfConeAngle: 0.4,
+  });
+  const beam = darknessLightFactor({
+    ox: 0,
+    oz: 0,
+    aimAngle: 0,
+    tx: 8,
+    tz: 0,
+    nearRadius: 6,
+    coneRange: 24,
+    halfConeAngle: 0.4,
+  });
+  const dark = darknessLightFactor({
+    ox: 0,
+    oz: 0,
+    aimAngle: 0,
+    tx: -14,
+    tz: 0,
+    nearRadius: 6,
+    coneRange: 24,
+    halfConeAngle: 0.4,
+  });
+  assert.ok(near > 0.7);
+  assert.ok(beam > 0.35);
+  assert.ok(dark < 0.08);
 });

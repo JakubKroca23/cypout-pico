@@ -573,6 +573,9 @@ interface ClassTintKit {
   accent: number;
   visor: number;
   iris: number;
+  skinFace?: number;
+  skinDeep?: number;
+  hair?: number;
 }
 
 const SKIN_TONE = 0xd6a682;
@@ -628,15 +631,18 @@ function classTintKit(classKey: ClassKey, isAlly: boolean, teamId: number): Clas
       iris: 0x334e68,
     };
   }
-  // Havíř: dark blue-slate miner overalls (montérky) + bright yellow miner hard-hat
+  // Laco Horváth: black/gold track vibe + warm olive skin + jet hair
   return {
-    uniform: 0x36485e,
-    pants: 0x3e526a,
-    vest: 0x2c3644,
-    helmet: 0xeab308,
-    accent: 0xfacc15,
-    visor: 0xfef08a,
-    iris: 0x3b4e5c,
+    uniform: 0x1c1917,
+    pants: 0x292524,
+    vest: 0x44403c,
+    helmet: 0xf59e0b,
+    accent: 0xf59e0b,
+    visor: 0xfde68a,
+    iris: 0x3f2a1e,
+    skinFace: 0xb8895c,
+    skinDeep: 0x966846,
+    hair: 0x140f0c,
   };
 }
 
@@ -651,7 +657,9 @@ function tintClassMaterials(root: THREE.Object3D, kit: ClassTintKit): void {
       if (!mat?.isMeshStandardMaterial) continue;
       const name = (mat.name || '').toLowerCase();
       if (name === 'face' || name === 'skin') {
-        mat.color.setHex(name === 'face' ? SKIN_TONE : SKIN_TONE_DEEP);
+        const face = kit.skinFace ?? SKIN_TONE;
+        const deep = kit.skinDeep ?? SKIN_TONE_DEEP;
+        mat.color.setHex(name === 'face' ? face : deep);
         mat.emissive.setHex(0x28140a);
         mat.emissiveIntensity = 0.08;
         mat.metalness = 0.02;
@@ -659,7 +667,7 @@ function tintClassMaterials(root: THREE.Object3D, kit: ClassTintKit): void {
         mat.bumpMap = null;
         mat.roughnessMap = null;
       } else if (name === 'hair') {
-        mat.color.setHex(0x3a2a1c);
+        mat.color.setHex(kit.hair ?? 0x3a2a1c);
         mat.roughness = 0.84;
         mat.metalness = 0.04;
       } else if (name === 'main') {
@@ -791,7 +799,7 @@ function makeEye(irisColor: number, manic = false): THREE.Group {
 
 /**
  * Attach authentic Ostrava character faces & headgear onto the Head bone:
- * - Havíř (assault): yellow miner hard-hat with brim + glowing warm headlamp + coal smudge
+ * - Laco Horváth (assault): thick black hair + gold tooth vibe + heavy stache + gold chain
  * - Socka (medic): shabby knit beanie (kulich) + tired eyes + lit cigarette
  * - Perníkář (tank): wide manic bloodshot eyes + spiky messy hair + crooked cracked shades
  * - Chachar (sniper): dark balaclava + sleek street shades
@@ -907,54 +915,46 @@ function attachTacticalHeadgear(
   const balaclavaBaseY = y - 0.13;
 
   if (classKey === 'assault') {
-    // === HAVÍŘ: Yellow miner hard-hat (přilba) + brim + glowing miner headlamp + coal smudge ===
-    const hardHatMat = new THREE.MeshStandardMaterial({
-      color: kit.helmet,
-      roughness: 0.28,
-      metalness: 0.18,
+    // === LACO HORVÁTH: Thick black hair + heavy stache + gold tooth glint ===
+    const hairMat = new THREE.MeshStandardMaterial({
+      color: kit.hair ?? 0x140f0c,
+      roughness: 0.88,
+      metalness: 0.04,
     });
-    const dome = makeGearMesh(
-      new THREE.SphereGeometry(0.41, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.56),
-      hardHatMat,
+    const hairDome = makeGearMesh(
+      new THREE.SphereGeometry(0.39, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.62),
+      hairMat,
       castShadow,
     );
-    dome.position.set(0, y + 0.14, 0.02);
-    const ridge = makeGearMesh(new THREE.BoxGeometry(0.11, 0.12, 0.68), hardHatMat, castShadow);
-    ridge.position.set(0, y + 0.48, 0.02);
-    const brim = makeGearMesh(new THREE.CylinderGeometry(0.45, 0.46, 0.04, 16), hardHatMat, castShadow);
-    brim.position.set(0, y + 0.15, 0.06);
-    brim.scale.set(0.95, 1, 1.15);
+    hairDome.position.set(0, y + 0.16, -0.02);
+    hairDome.scale.set(1.02, 1.12, 1.08);
+    const fringe = makeGearMesh(new THREE.BoxGeometry(0.42, 0.1, 0.16), hairMat, castShadow);
+    fringe.position.set(0, y + 0.22, z - 0.02);
+    fringe.rotation.x = -0.35;
+    const sideL = makeGearMesh(new THREE.BoxGeometry(0.1, 0.22, 0.18), hairMat, castShadow);
+    sideL.position.set(-0.28, y + 0.02, 0.02);
+    const sideR = sideL.clone();
+    sideR.position.x = 0.28;
 
-    // Glowing miner headlamp mounted right on front of hard-hat
-    const lampBody = makeGearMesh(new THREE.CylinderGeometry(0.085, 0.095, 0.13, 12), darkMetal, castShadow);
-    lampBody.rotation.x = Math.PI / 2;
-    lampBody.position.set(0, y + 0.28, z + 0.04);
-    const lampGlow = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.068, 0.068, 0.03, 12),
+    // Thick street mustache
+    const stache = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.035, 0.035), hairMat);
+    stache.position.set(0, mouthY + 0.034, mouthZ + 0.018);
+
+    // Gold tooth flash in the grin
+    const goldTooth = new THREE.Mesh(
+      new THREE.BoxGeometry(0.028, 0.03, 0.02),
       new THREE.MeshStandardMaterial({
-        color: 0xfffbeb,
-        emissive: 0xfef08a,
-        emissiveIntensity: 1.8,
-        roughness: 0.08,
+        color: 0xfbbf24,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 0.55,
+        metalness: 0.95,
+        roughness: 0.18,
       }),
     );
-    lampGlow.rotation.x = Math.PI / 2;
-    lampGlow.position.set(0, y + 0.28, z + 0.11);
+    goldTooth.position.set(0.045, 0.012, 0.03);
+    teeth.add(goldTooth);
 
-    // Coal soot smudges on cheeks
-    const sootMat = new THREE.MeshStandardMaterial({ color: 0x1c1917, roughness: 0.95, transparent: true, opacity: 0.65 });
-    const smudgeL = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.055, 0.02), sootMat);
-    smudgeL.position.set(-0.14, y - 0.09, z + 0.01);
-    smudgeL.rotation.z = 0.22;
-    const smudgeR = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.045, 0.02), sootMat);
-    smudgeR.position.set(0.13, y - 0.11, z + 0.01);
-    smudgeR.rotation.z = -0.18;
-
-    // Gruff miner mustache above mouth
-    const stache = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.03, 0.03), browMat);
-    stache.position.set(0, mouthY + 0.032, mouthZ + 0.016);
-
-    head.add(dome, ridge, brim, lampBody, lampGlow, smudgeL, smudgeR, stache);
+    head.add(hairDome, fringe, sideL, sideR, stache);
   } else if (classKey === 'medic') {
     // === SOCKA: Worn knit beanie (kulich) + lit cigarette in mouth ===
     const beanieMat = new THREE.MeshStandardMaterial({
@@ -1050,7 +1050,7 @@ function attachTacticalHeadgear(
 
 /**
  * Attach authentic Ostrava character gear onto skeleton bones (Torso, ShoulderL, ShoulderR):
- * - Havíř (assault): hi-vis reflective workwear stripes + hip battery + miner's pickaxe on back (NO soldier vest!)
+ * - Laco Horváth (assault): gold chain + track stripes + bling medallion (NO soldier vest!)
  * - Socka (medic): plastic shopping bag (igelitka) on back + 2L green PET bottle + bandage wrap
  * - Perníkář (tank): duct-taped scrap road-sign chest armor + glowing cyan "piko" crystal vials
  * - Chachar (sniper): blue/white Ostrava scarf + street sling pack
@@ -1075,52 +1075,62 @@ function attachTacticalGear(
   const woodMat = new THREE.MeshStandardMaterial({ color: 0x7c4a26, roughness: 0.82, metalness: 0.04 });
 
   if (classKey === 'assault') {
-    // === HAVÍŘ: Hi-vis reflective miner stripes + belt headlamp battery + PICKAXE (krumpáč) on back ===
-    const hiVisMat = new THREE.MeshStandardMaterial({
-      color: 0xfef08a,
-      emissive: 0xfacc15,
-      emissiveIntensity: 0.45,
-      roughness: 0.35,
-      metalness: 0.25,
+    // === LACO: Gold track stripes + thick bling chain + medallion ===
+    const goldMat = new THREE.MeshStandardMaterial({
+      color: 0xfbbf24,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 0.55,
+      roughness: 0.22,
+      metalness: 0.92,
     });
-    const strapMat = new THREE.MeshStandardMaterial({
-      color: 0x1e293b,
-      roughness: 0.78,
-      bumpMap: pbr?.fabricBump ?? null,
-      bumpScale: 0.025,
+    const stripeMat = new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      emissive: 0xd97706,
+      emissiveIntensity: 0.35,
+      roughness: 0.4,
+      metalness: 0.35,
     });
 
-    // Overall bib suspenders & hi-vis safety bands across chest & back
-    const chestBand = makeGearMesh(new THREE.BoxGeometry(0.66, 0.09, 0.56), hiVisMat, false);
-    chestBand.position.set(0, 0.14, 0.02);
-    const waistBand = makeGearMesh(new THREE.BoxGeometry(0.64, 0.08, 0.54), hiVisMat, false);
-    waistBand.position.set(0, -0.04, 0.02);
-    const suspL = makeGearMesh(new THREE.BoxGeometry(0.09, 0.52, 0.56), strapMat, false);
-    suspL.position.set(-0.2, 0.26, 0.02);
-    const suspR = suspL.clone();
-    suspR.position.x = 0.2;
-    torso.add(chestBand, waistBand, suspL, suspR);
+    // Tracksuit side/chest gold stripes
+    const chestBand = makeGearMesh(new THREE.BoxGeometry(0.62, 0.07, 0.54), stripeMat, false);
+    chestBand.position.set(0, 0.16, 0.02);
+    const waistBand = makeGearMesh(new THREE.BoxGeometry(0.6, 0.06, 0.52), stripeMat, false);
+    waistBand.position.set(0, -0.02, 0.02);
+    const stripeL = makeGearMesh(new THREE.BoxGeometry(0.07, 0.55, 0.52), stripeMat, false);
+    stripeL.position.set(-0.24, 0.22, 0.02);
+    const stripeR = stripeL.clone();
+    stripeR.position.x = 0.24;
+    torso.add(chestBand, waistBand, stripeL, stripeR);
 
-    // Belt headlamp battery box on right hip
-    const battery = makeGearMesh(new THREE.BoxGeometry(0.18, 0.22, 0.14), steelMat, castShadow);
-    battery.position.set(-0.36, -0.06, -0.06);
-    torso.add(battery);
+    // Thick gold chain around the neck / upper chest
+    const chainRing = makeGearMesh(new THREE.TorusGeometry(0.22, 0.028, 8, 18), goldMat, false);
+    chainRing.rotation.x = Math.PI / 2.4;
+    chainRing.position.set(0, 0.48, 0.12);
+    const chainDrop = makeGearMesh(new THREE.TorusGeometry(0.16, 0.022, 8, 16), goldMat, false);
+    chainDrop.rotation.x = Math.PI / 2.15;
+    chainDrop.position.set(0, 0.36, 0.18);
+    // Big medallion
+    const medal = makeGearMesh(new THREE.CylinderGeometry(0.1, 0.1, 0.035, 12), goldMat, castShadow);
+    medal.rotation.x = Math.PI / 2;
+    medal.position.set(0, 0.28, 0.28);
+    const medalCore = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.045, 0.045, 0.04, 8),
+      new THREE.MeshStandardMaterial({
+        color: 0xfde68a,
+        emissive: 0xfbbf24,
+        emissiveIntensity: 0.8,
+        metalness: 1,
+        roughness: 0.12,
+      }),
+    );
+    medalCore.rotation.x = Math.PI / 2;
+    medalCore.position.set(0, 0.28, 0.3);
+    torso.add(chainRing, chainDrop, medal, medalCore);
 
-    // Iconic Ostrava miner's PICKAXE (krumpáč) strapped diagonally across back!
-    const pickGroup = new THREE.Group();
-    pickGroup.position.set(0.04, 0.26, -0.34);
-    pickGroup.rotation.z = -0.52;
-    const handle = makeGearMesh(new THREE.CylinderGeometry(0.036, 0.04, 1.38, 8), woodMat, castShadow);
-    const headIron = makeGearMesh(new THREE.BoxGeometry(0.76, 0.11, 0.08), steelMat, castShadow);
-    headIron.position.set(0, 0.58, 0);
-    const tipL = makeGearMesh(new THREE.ConeGeometry(0.055, 0.26, 6), steelMat, castShadow);
-    tipL.rotation.z = Math.PI / 2 + 0.18;
-    tipL.position.set(-0.46, 0.55, 0);
-    const tipR = makeGearMesh(new THREE.ConeGeometry(0.055, 0.26, 6), steelMat, castShadow);
-    tipR.rotation.z = -Math.PI / 2 - 0.18;
-    tipR.position.set(0.46, 0.55, 0);
-    pickGroup.add(handle, headIron, tipL, tipR);
-    torso.add(pickGroup);
+    // Hip pouch / phone case bling
+    const pouch = makeGearMesh(new THREE.BoxGeometry(0.16, 0.2, 0.12), steelMat, castShadow);
+    pouch.position.set(-0.34, -0.04, -0.04);
+    torso.add(pouch);
   } else if (classKey === 'medic') {
     // === SOCKA: Plastic igelitka shopping bag on back + 2L green PET bottle + bandage wrap ===
     const bagMat = new THREE.MeshStandardMaterial({
@@ -1277,7 +1287,7 @@ function attachTacticalGear(
   const footR = modelRoot.getObjectByName('FootR');
   const bootUpperColor =
     classKey === 'assault'
-      ? 0x3b352c
+      ? 0x0c0a09
       : classKey === 'medic'
         ? 0x4b5563
         : classKey === 'tank'
@@ -1285,7 +1295,7 @@ function attachTacticalGear(
           : 0x1e293b;
   const bootSoleColor =
     classKey === 'assault'
-      ? 0xd97706
+      ? 0xf59e0b
       : classKey === 'medic'
         ? 0xe2e8f0
         : classKey === 'tank'

@@ -261,16 +261,17 @@ function classVisualKit(classKey: ClassKey, isAlly: boolean, teamId: number): Cl
       vestMetal: 0.12,
     };
   }
+  // Laco Horváth fallback kit (non-Quaternius path)
   return {
-    uniform: 0x4a6140,
-    vest: 0x2a3826,
-    helmet: 0x3d5238,
+    uniform: 0x1c1917,
+    vest: 0x44403c,
+    helmet: 0xf59e0b,
     boot: 0x1a1f26,
-    visor: 0x38bdf8,
-    accent: 0x38bdf8,
+    visor: 0xfde68a,
+    accent: 0xf59e0b,
     torsoScale: 1,
-    vestRough: 0.48,
-    vestMetal: 0.22,
+    vestRough: 0.42,
+    vestMetal: 0.35,
   };
 }
 

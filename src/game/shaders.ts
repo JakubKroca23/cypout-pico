@@ -28,7 +28,7 @@ export function applyWetAsphaltShader(material: THREE.MeshStandardMaterial): Wet
     uAimDir: { value: new THREE.Vector2(1, 0) },
     uConeCos: { value: 0.85 },
     uConeRange: { value: 26 },
-    uNearRadius: { value: 6.8 },
+    uNearRadius: { value: 6.35 },
     uDarknessStrength: { value: 0.0 },
     uUavActive: { value: 0.0 },
   };
@@ -85,27 +85,29 @@ export function applyWetAsphaltShader(material: THREE.MeshStandardMaterial): Wet
         vec2 fragDir = fragDist > 0.001 ? toFrag / fragDist : aimNorm;
         float aimDot = dot(fragDir, aimNorm);
 
-        // Smooth organic falloff around player (no harsh circle border)
-        float nearCore = exp(-pow(fragDist / max(0.5, uNearRadius * 0.64), 1.85));
-        float nearHalo = exp(-pow(fragDist / max(0.5, uNearRadius * 1.32), 2.15)) * 0.48;
+        // Smooth organic personal aura (matches gameplay near-radius; soft edge, no hard ring)
+        float nearCore = exp(-pow(fragDist / max(0.5, uNearRadius * 0.58), 1.9));
+        float nearHalo = exp(-pow(fragDist / max(0.5, uNearRadius * 1.18), 2.35)) * 0.42;
         float nearVis = clamp(nearCore + nearHalo, 0.0, 1.0);
 
-        // Realistic flashlight beam: wide soft spill + bright main cone + blinding central hotspot
+        // Flashlight: soft peripheral spill + hard main beam + central hotspot
         float distNorm = fragDist / max(1.0, uConeRange);
-        float coneDistFade = exp(-pow(distNorm * 1.08, 2.25)) * (1.0 - smoothstep(0.86, 1.14, distNorm));
-        float coneSpillAng = smoothstep(uConeCos - 0.14, uConeCos + 0.04, aimDot);
-        float coneMainAng = smoothstep(uConeCos - 0.04, uConeCos + 0.085, aimDot);
-        float coneHotAng = smoothstep(uConeCos + 0.025, min(0.9985, uConeCos + 0.18), aimDot);
+        float coneDistFade = exp(-pow(distNorm * 1.05, 2.15)) * (1.0 - smoothstep(0.82, 1.12, distNorm));
+        // Peripheral spill sits outside the hard cone cos so flanks get a faint read
+        float coneSpillAng = smoothstep(uConeCos - 0.20, uConeCos - 0.02, aimDot);
+        float coneMainAng = smoothstep(uConeCos - 0.035, uConeCos + 0.09, aimDot);
+        float coneHotAng = smoothstep(uConeCos + 0.03, min(0.9985, uConeCos + 0.20), aimDot);
 
-        float coneSpill = coneSpillAng * coneDistFade * 0.62;
+        float periDistCap = 1.0 - smoothstep(0.52, 0.78, distNorm);
+        float coneSpill = coneSpillAng * coneDistFade * periDistCap * 0.48;
         float coneMain = coneMainAng * coneDistFade;
-        float invSq = 1.0 / (0.24 + distNorm * distNorm * 4.4);
-        float coneHotspot = coneHotAng * coneDistFade * clamp(invSq * 0.55, 0.0, 1.65);
+        float invSq = 1.0 / (0.22 + distNorm * distNorm * 4.2);
+        float coneHotspot = coneHotAng * coneDistFade * clamp(invSq * 0.58, 0.0, 1.7);
         float coneVis = clamp(max(coneSpill, coneMain), 0.0, 1.0);
 
         // Smooth blend of near aura & flashlight beam into deep tactical night
         float visFactor = clamp(1.0 - (1.0 - nearVis) * (1.0 - coneVis), 0.0, 1.0);
-        float lightMask = mix(1.0, mix(0.014, 1.0, smoothstep(0.0, 0.95, visFactor)), uDarknessStrength);
+        float lightMask = mix(1.0, mix(0.010, 1.0, smoothstep(0.0, 0.92, visFactor)), uDarknessStrength);
 
         // True tactical night darkness outside player aura & flashlight beam
         diffuseColor.rgb *= lightMask;
@@ -135,7 +137,7 @@ export function applyWetAsphaltShader(material: THREE.MeshStandardMaterial): Wet
         totalEmissiveRadiance += stormCol * (stormEdgeGlow * (0.55 + wetness * 0.95) + outsideGlow) * pulse;`,
       );
   };
-  material.customProgramCacheKey = () => 'wet_asphalt_pbr_fow_v4_dark';
+  material.customProgramCacheKey = () => 'wet_asphalt_pbr_fow_v5_dark';
   return uniforms;
 }
 

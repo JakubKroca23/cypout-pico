@@ -8,7 +8,7 @@ export type MapKey = 'yard' | 'dov' | 'stodolni' | 'bazaly';
 
 export type TimeOfDay = 'night' | 'day';
 
-export type ScopeLevel = 1 | 2 | 4;
+export type ScopeLevel = 1 | 2 | 3;
 
 export type ObstacleType = 'container' | 'barrier' | 'crate' | 'barrel' | 'building';
 
@@ -226,10 +226,14 @@ export interface SavedRecords {
 export const WORLD_SIZE = 120; // 120m x 120m compact industrial yard
 export const HALF_WORLD = WORLD_SIZE / 2;
 
-export const SCOPES: Record<ScopeLevel, { level: ScopeLevel; label: string; zoomMult: number; visionMult: number; color: string }> = {
-  1: { level: 1, label: '1x', zoomMult: 1.0, visionMult: 1.0, color: '#94a3b8' },
-  2: { level: 2, label: '2x', zoomMult: 1.18, visionMult: 1.22, color: '#38bdf8' },
-  4: { level: 4, label: '4x', zoomMult: 1.40, visionMult: 1.48, color: '#f59e0b' },
+/** Optiky: zoomMult < 1 = kamera blíž (opravdový zoom-in), visionMult prodlužuje světlo, coneNarrow zužuje kužel. */
+export const SCOPES: Record<
+  ScopeLevel,
+  { level: ScopeLevel; label: string; zoomMult: number; visionMult: number; coneNarrow: number; color: string }
+> = {
+  1: { level: 1, label: '1x', zoomMult: 1.0, visionMult: 1.0, coneNarrow: 1.0, color: '#94a3b8' },
+  2: { level: 2, label: '2x', zoomMult: 0.76, visionMult: 1.36, coneNarrow: 0.86, color: '#38bdf8' },
+  3: { level: 3, label: '3x', zoomMult: 0.56, visionMult: 1.68, coneNarrow: 0.70, color: '#f59e0b' },
 };
 
 export const WEAPONS: Record<WeaponKey, WeaponDef> = {
@@ -432,10 +436,10 @@ export const LOOT_WEAPONS: WeaponKey[] = ['m4a1', 'ak74', 'shotgun', 'smg', 'dmr
 export const CLASSES: Record<ClassKey, ClassDef> = {
   assault: {
     key: 'assault',
-    name: 'Havíř',
-    roleTag: 'Šichta · M4A1',
+    name: 'Laco Horváth',
+    roleTag: 'More · M4A1',
     wpnLabel: 'Holé ruce',
-    abilityName: 'Šichta',
+    abilityName: 'More',
     desc: '3 s silný štít: −55 % damage.',
     hp: 105,
     armor: 85,
@@ -448,7 +452,7 @@ export const CLASSES: Record<ClassKey, ClassDef> = {
     abilityCd: 13,
     abilityDur: 3.0,
     aiPolicy: 'flanker',
-    accentColor: '#facc15',
+    accentColor: '#f59e0b',
   },
   medic: {
     key: 'medic',
@@ -562,7 +566,7 @@ export const MAPS: Record<MapKey, MapDef> = {
 };
 
 export const CALLSIGNS = [
-  'havir_sichta',
+  'laco_more',
   'socka_ov',
   'pikozrout',
   'chachar69',
