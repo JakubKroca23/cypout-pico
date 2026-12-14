@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  applyTouchStickPitch,
   applyTouchStickWorldYaw,
   calculateDamageImpact,
   computeConeRaycastPointsXZ,
@@ -15,6 +16,7 @@ import {
   resolveCircleRectXZ,
   arenaPivotForPlayer,
   arenaYawForFacing,
+  thirdPersonOrbitPose,
   touchCameraYawFromFacing,
   updateFollowCameraYaw,
   yawRotateXZ,
@@ -168,6 +170,36 @@ test('touch camera locks to facing so aim stays screen-up while world yaws', () 
 
   // After turn, camera yaw must equal facing (screen-up lock)
   assert.equal(touchCameraYawFromFacing(slow), slow);
+});
+
+test('touch pitch stick looks up/down with deadzone and clamps', () => {
+  const base = 0.28;
+  assert.equal(applyTouchStickPitch(base, 0, 0.1, 1.85, 0.16, -0.42, 1.05), base);
+  assert.equal(applyTouchStickPitch(base, 0.1, 0.1, 1.85, 0.16, -0.42, 1.05), base);
+
+  const down = applyTouchStickPitch(base, 0.8, 0.1, 1.85, 0.16, -0.42, 1.05);
+  assert.ok(down > base, 'finger down should increase pitch (look down)');
+
+  const up = applyTouchStickPitch(base, -0.8, 0.1, 1.85, 0.16, -0.42, 1.05);
+  assert.ok(up < base, 'finger up should decrease pitch (look up)');
+
+  const ceiling = applyTouchStickPitch(0.7, 1, 1.0, 5, 0.1, -0.35, 0.72);
+  assert.equal(ceiling, 0.72);
+  const floor = applyTouchStickPitch(-0.3, -1, 1.0, 5, 0.1, -0.35, 0.72);
+  assert.equal(floor, -0.35);
+});
+
+test('thirdPersonOrbitPose sits behind the player with right shoulder bias', () => {
+  const pose = thirdPersonOrbitPose(0, 1.45, 0, 0, 0.0, 3.5, 0.6, 1.2, 1.3);
+  // Facing +X, pitch 0 → camera on -X behind, +right (+Z) shoulder
+  assert.ok(pose.camX < -3.0, `expected behind on -X, got camX=${pose.camX}`);
+  assert.ok(Math.abs(pose.camY - 1.45) < 1e-6, 'horizontal pitch keeps cam height at focus Y');
+  assert.ok(pose.camZ > 0.4, 'right shoulder offset should push +Z');
+  assert.ok(pose.lookX > 0, 'look point should be ahead along +X');
+
+  const pitched = thirdPersonOrbitPose(0, 1.45, 0, 0, 0.6, 3.5, 0, 1.0, 1.3);
+  assert.ok(pitched.camY > pose.camY, 'positive pitch raises the camera');
+  assert.ok(Math.abs(pitched.camX) < Math.abs(pose.camX), 'pitch shortens horizontal back distance');
 });
 
 test('arena pivot maps facing onto screen-up and keeps the player at the origin', () => {
