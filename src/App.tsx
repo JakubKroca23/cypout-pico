@@ -207,7 +207,7 @@ export default function App() {
   const handleAbility = useCallback(() => engineRef.current?.triggerAbility(), []);
   const handleFireHold = useCallback((held: boolean) => engineRef.current?.setHudFireHeld(held), []);
   const handleFireLookStick = useCallback(
-    (dx: number) => engineRef.current?.setHudFireLookStick(dx),
+    (dx: number, dy: number) => engineRef.current?.setHudFireLookStick(dx, dy),
     [],
   );
   const handleAdsToggle = useCallback(() => engineRef.current?.toggleHudAds(), []);

@@ -29,6 +29,7 @@ import {
   type WeaponSlotState,
 } from './types';
 import {
+  applyTouchStickPitch,
   applyTouchStickWorldYaw,
   arenaPivotForPlayer,
   calculateDamageImpact,
@@ -48,6 +49,7 @@ import {
   normalizeAngle,
   raycastObstaclesXZ,
   resolveCircleRectXZ,
+  thirdPersonOrbitPose,
   touchCameraYawFromFacing,
   updateFollowCameraYaw,
   yawRotateXZ,
@@ -329,8 +331,14 @@ function detectSoftwareWebGL(): boolean {
 }
 
 /** Touch: rotate facing yaw (rad/s) at full right-stick / fire-look horizontal deflection. */
-const TOUCH_WORLD_YAW_SPEED = 2.05;
-const TOUCH_RIGHT_STICK_YAW_DEADZONE = 0.2;
+const TOUCH_WORLD_YAW_SPEED = 2.25;
+const TOUCH_WORLD_PITCH_SPEED = 1.65;
+const TOUCH_RIGHT_STICK_YAW_DEADZONE = 0.16;
+const TOUCH_RIGHT_STICK_PITCH_DEADZONE = 0.16;
+/** PUBG-style look pitch: negative = look up, positive = look down. */
+const CAM_PITCH_MIN = -0.35;
+const CAM_PITCH_MAX = 0.72;
+const CAM_PITCH_DEFAULT = 0.2;
 
 export class TacticalGameEngine {
   private mountEl: HTMLElement;
@@ -500,11 +508,12 @@ export class TacticalGameEngine {
   private rightTapFireTimer = 0;
   /** Touch/UI fire button held — replaces auto-fire. */
   private hudFireHeld = false;
-  /** Fire-button horizontal look stick (−1…1) while firing. */
+  /** Fire-button look stick (−1…1) while firing — yaw + pitch. */
   private hudFireLookDx = 0;
+  private hudFireLookDy = 0;
   /** Touch/UI ADS toggle — behind-shoulder optic zoom. */
   private hudAdsOn = false;
-  /** 0 = hip-fire top-down, 1 = full ADS. */
+  /** 0 = hip-fire over-shoulder, 1 = full ADS. */
   private adsBlend = 0;
   private desktopGrenadeHeld = false;
   private lastMouseMoveTime = -10;
@@ -531,11 +540,12 @@ export class TacticalGameEngine {
     dps: 4.5,
   };
 
-  // Smooth camera state. On touch, camYaw is facing for the minimap only —
-  // the arena pivot spins the world and the camera stays on screen-up.
+  // Smooth camera state — PUBG-style orbit behind the player.
   private camFocusX = 0;
   private camFocusZ = 0;
   private camYaw = -Math.PI * 0.25;
+  /** Look pitch: 0 ≈ horizontal, + looks down (camera rises). */
+  private camPitch = CAM_PITCH_DEFAULT;
   private camZoom = 1.0;
   /** World visuals parented here so a touch turn rotates the arena, not the character. */
   private arenaPivot = new THREE.Group();
@@ -623,7 +633,7 @@ export class TacticalGameEngine {
       pmrem.dispose();
     }
 
-    this.camera = new THREE.PerspectiveCamera(36, w / h, 0.45, 220);
+    this.camera = new THREE.PerspectiveCamera(48, w / h, 0.28, 220);
     this.arenaPivot.name = 'arenaPivot';
     this.scene.add(this.arenaPivot);
 
@@ -1036,9 +1046,10 @@ export class TacticalGameEngine {
     this.rightTapFireTimer = 0;
     this.hudFireHeld = false;
     this.hudFireLookDx = 0;
+    this.hudFireLookDy = 0;
     this.hudAdsOn = false;
     this.adsBlend = 0;
-    this.camera.fov = 36;
+    this.camera.fov = 48;
     this.camera.updateProjectionMatrix();
     this.desktopGrenadeHeld = false;
     this.grenadeAimState.active = false;
@@ -1048,13 +1059,11 @@ export class TacticalGameEngine {
 
     this.buildArenaAndSquads(this.selectedClass);
     if (this.player) {
-      const rect = this.mountEl.getBoundingClientRect();
-      const aspect = Math.max(0.45, (rect.width || 1) / Math.max(1, rect.height || 1));
-      const portraitPad = aspect < 1 ? clamp(1.32 / aspect, 1.0, 1.48) : 1.0;
       this.camYaw = this.player.angle;
-      this.camFocusX = this.player.x + Math.cos(this.camYaw) * 3.6;
-      this.camFocusZ = this.player.z + Math.sin(this.camYaw) * 3.6;
-      this.camZoom = portraitPad;
+      this.camPitch = CAM_PITCH_DEFAULT;
+      this.camFocusX = this.player.x;
+      this.camFocusZ = this.player.z;
+      this.camZoom = 1.0;
     }
     this.showToast(
       `${this.matchMode === 'squad' ? 'SQUAD' : 'SOLO'} · ${MAPS[this.selectedMap].name.toUpperCase()} · ${CLASSES[this.selectedClass].name.toUpperCase()}`,
@@ -1226,16 +1235,21 @@ export class TacticalGameEngine {
   /** Hold/release the on-screen fire button (touch). */
   public setHudFireHeld(held: boolean): void {
     this.hudFireHeld = held && this.phase === 'playing';
-    if (!this.hudFireHeld) this.hudFireLookDx = 0;
+    if (!this.hudFireHeld) {
+      this.hudFireLookDx = 0;
+      this.hudFireLookDy = 0;
+    }
   }
 
-  /** Fire-button look stick (−1…1): same proportional yaw as the right pad. */
-  public setHudFireLookStick(dx: number): void {
+  /** Fire-button look stick (−1…1): yaw (dx) + pitch (dy), same as the right pad. */
+  public setHudFireLookStick(dx: number, dy = 0): void {
     if (this.phase !== 'playing' || !this.hudFireHeld) {
       this.hudFireLookDx = 0;
+      this.hudFireLookDy = 0;
       return;
     }
     this.hudFireLookDx = clamp(dx, -1, 1);
+    this.hudFireLookDy = clamp(dy, -1, 1);
   }
 
   /** Toggle ADS — needs active optic 2x+ for behind-shoulder zoom. */
@@ -4108,16 +4122,22 @@ export class TacticalGameEngine {
     }
     this.updateStormLightning(dt);
 
-    // 2. Player input — battle-royale touch model:
-    //    facing is world yaw; right pad / fire look are proportional sticks;
-    //    left stick moves screen-relative.
+    // 2. Player input — PUBG touch model:
+    //    right pad / fire look = yaw + pitch camera aim;
+    //    left stick moves screen-relative to facing.
     const p = this.player;
     if (p && p.alive) {
-      // Proportional look: stick deflection → continuous yaw rate (hold further = turn faster).
+      // Proportional look: stick deflection → continuous yaw/pitch rate.
       let lookDx = 0;
-      if (this.rightStick.active) lookDx = this.rightStick.dx;
-      else if (this.hudFireHeld) lookDx = this.hudFireLookDx;
-      if (lookDx !== 0 || this.rightStick.active || this.hudFireHeld) {
+      let lookDy = 0;
+      if (this.rightStick.active) {
+        lookDx = this.rightStick.dx;
+        lookDy = this.rightStick.dy;
+      } else if (this.hudFireHeld) {
+        lookDx = this.hudFireLookDx;
+        lookDy = this.hudFireLookDy;
+      }
+      if (lookDx !== 0 || lookDy !== 0 || this.rightStick.active || this.hudFireHeld) {
         const next = applyTouchStickWorldYaw(
           p.angle,
           lookDx,
@@ -4128,6 +4148,19 @@ export class TacticalGameEngine {
         if (next !== p.angle) {
           p.angle = next;
           p.targetAngle = p.angle;
+          if (this.hudFireHeld || this.rightStick.active) this.isTouchDevice = true;
+        }
+        const nextPitch = applyTouchStickPitch(
+          this.camPitch,
+          lookDy,
+          dt,
+          TOUCH_WORLD_PITCH_SPEED,
+          TOUCH_RIGHT_STICK_PITCH_DEADZONE,
+          CAM_PITCH_MIN,
+          CAM_PITCH_MAX,
+        );
+        if (nextPitch !== this.camPitch) {
+          this.camPitch = nextPitch;
           if (this.hudFireHeld || this.rightStick.active) this.isTouchDevice = true;
         }
       }
@@ -5390,10 +5423,8 @@ export class TacticalGameEngine {
     }
 
     // Camera choreography:
-    // - Title: atmospheric orbit (arena pivot is identity)
-    // - Touch: camera glued behind the player on +Z, looking toward -Z (screen-up).
-    //   Right-stick yaw spins arenaPivot, so the yard turns and the body does not.
-    // - Desktop: follow camera with a forward deadzone so mouse aim can peek.
+    // - Title: atmospheric orbit / map preview
+    // - Match: PUBG-style 3rd-person orbit behind the player (yaw + pitch).
     const rect = this.mountEl.getBoundingClientRect();
     const aspect = Math.max(0.45, (rect.width || 1) / Math.max(1, rect.height || 1));
     const portraitPad = aspect < 1 ? clamp(1.32 / aspect, 1.0, 1.48) : 1.0;
@@ -5472,52 +5503,59 @@ export class TacticalGameEngine {
       this.adsBlend = damp(this.adsBlend, wantAds ? 1 : 0, 11, dt);
       const ads = clamp(this.adsBlend, 0, 1);
 
-      // Hip = top-down; ADS = further behind-shoulder, a bit higher, looking ahead.
-      const hipZoom = portraitPad;
-      const adsZoom = scope.zoomMult * portraitPad;
-      this.camZoom = damp(this.camZoom, lerp(hipZoom, adsZoom, ads), 9.0, dt);
-
-      const shakeAmt = this.trauma * this.trauma * (0.75 - ads * 0.35);
-      const sx = (Math.random() - 0.5) * shakeAmt;
-      const sz = (Math.random() - 0.5) * shakeAmt;
-
-      const hipDist = 10.4 * hipZoom;
-      const hipHeight = 15.8 * hipZoom;
-      // Further back + slightly higher so the optic view clears the player and shows the lane ahead.
-      const adsDist = (7.2 + scope.zoomMult * 4.6) * portraitPad;
-      const adsHeight = (3.55 + scope.zoomMult * 3.1) * portraitPad;
+      // Hip = PUBG over-shoulder (full torso in frame); ADS = tighter + less shoulder.
+      const hipDist = 5.25 * (aspect < 1 ? 1.1 : 1.0);
+      const adsDist = (3.05 + scope.zoomMult * 0.75) * (aspect < 1 ? 1.06 : 1.0);
       const camDist = lerp(hipDist, adsDist, ads);
-      const groundY = this.selectedMap === 'svinov' ? sampleSvinovGroundY(p.x, p.z) : 0;
-      const camHeight = lerp(hipHeight, adsHeight, ads) + groundY;
+      const hipShoulder = 0.72;
+      const adsShoulder = 0.32;
+      const shoulder = lerp(hipShoulder, adsShoulder, ads);
+      const hipLookAhead = 0.55;
+      const adsLookAhead = 1.8 + scope.visionMult * 0.9;
+      const lookAhead = p.alive && !p.downed ? lerp(hipLookAhead, adsLookAhead, ads) : 0.25;
+      const lookHeight = lerp(1.05, 1.28, ads);
 
-      const hipLead = 1.95 * 1.45;
-      const adsLead = 6.8 + scope.visionMult * 5.0;
+      const shakeAmt = this.trauma * this.trauma * (0.55 - ads * 0.28);
+      const sx = (Math.random() - 0.5) * shakeAmt;
+      const sy = (Math.random() - 0.5) * shakeAmt * 0.55;
+      const sz = (Math.random() - 0.5) * shakeAmt;
 
       if (this.isTouchDevice) {
         this.camYaw = touchCameraYawFromFacing(p.angle);
       } else {
         this.camYaw = updateFollowCameraYaw(this.camYaw, p.angle, 0.28, 2.45, 1.65, dt);
+        // Desktop keeps a comfortable default pitch (mouse aims on ground XZ).
+        this.camPitch = damp(this.camPitch, CAM_PITCH_DEFAULT, 4.5, dt);
       }
-      const leadAmt = p.alive && !p.downed ? lerp(hipLead, adsLead, ads) : 0;
-      const targetX = p.x + Math.cos(this.camYaw) * leadAmt;
-      const targetZ = p.z + Math.sin(this.camYaw) * leadAmt;
-      this.camFocusX = damp(this.camFocusX, targetX, ads > 0.4 ? 11 : 7.0, dt);
-      this.camFocusZ = damp(this.camFocusZ, targetZ, ads > 0.4 ? 11 : 7.0, dt);
 
-      // Behind the player along aim; ADS raises look pitch so you see the ground ahead.
-      const backX = this.camFocusX - Math.cos(this.camYaw) * camDist + sx;
-      const backZ = this.camFocusZ - Math.sin(this.camYaw) * camDist + sz;
-      this.camera.position.set(backX, camHeight, backZ);
-      const lookY = lerp(1.35, 2.15, ads) + groundY;
-      this.camera.lookAt(this.camFocusX + sx * 0.28, lookY, this.camFocusZ + sz * 0.28);
+      const groundY = this.selectedMap === 'svinov' ? sampleSvinovGroundY(p.x, p.z) : 0;
+      // Orbit pivot at upper chest so the full back/shoulders stay framed.
+      const focusY = groundY + 1.22;
+      this.camFocusX = damp(this.camFocusX, p.x, ads > 0.4 ? 14 : 10, dt);
+      this.camFocusZ = damp(this.camFocusZ, p.z, ads > 0.4 ? 14 : 10, dt);
 
-      const hipFov = 36;
-      const adsFov = clamp(36 * scope.zoomMult * 0.92, 18, 34);
+      const pose = thirdPersonOrbitPose(
+        this.camFocusX,
+        focusY,
+        this.camFocusZ,
+        this.camYaw,
+        this.camPitch,
+        camDist,
+        shoulder,
+        lookAhead,
+        lookHeight,
+      );
+      this.camera.position.set(pose.camX + sx, pose.camY + sy, pose.camZ + sz);
+      this.camera.lookAt(pose.lookX + sx * 0.2, pose.lookY + sy * 0.15, pose.lookZ + sz * 0.2);
+
+      const hipFov = 48;
+      const adsFov = clamp(34 * scope.zoomMult * 0.88, 20, 34);
       const targetFov = lerp(hipFov, adsFov, ads);
       if (Math.abs(this.camera.fov - targetFov) > 0.05) {
         this.camera.fov = damp(this.camera.fov, targetFov, 10, dt);
         this.camera.updateProjectionMatrix();
       }
+      this.camZoom = damp(this.camZoom, lerp(1, scope.zoomMult, ads), 9.0, dt);
     }
 
     // Shadow frustum: keep keyLight completely static in lobby so DOV shadows never swim/jitter!
@@ -6067,6 +6105,7 @@ export class TacticalGameEngine {
     this.rightStick.pushUpRatio = 0;
     this.hudFireHeld = false;
     this.hudFireLookDx = 0;
+    this.hudFireLookDy = 0;
     this.hudAdsOn = false;
   }
 
@@ -6174,14 +6213,37 @@ export class TacticalGameEngine {
       const e = ev as MouseEvent;
       this.mouse.x = e.clientX;
       this.mouse.y = e.clientY;
-      this.mouse.active = true;
-      this.lastMouseMoveTime = this.elapsedTime;
+      if (!this.rightStick.active) {
+        this.mouse.active = true;
+        this.lastMouseMoveTime = this.elapsedTime;
+      }
     });
 
     on(dom, 'mousedown', (ev: Event) => {
       const e = ev as MouseEvent;
       if (e.button === 0 && this.phase === 'playing') {
         this.audio.init();
+        const w = window.innerWidth;
+        // Right half: PUBG look stick (yaw + pitch) via pointer — works without touch events.
+        if (e.clientX >= w * 0.5 && !this.rightStick.active) {
+          e.preventDefault();
+          this.rightStick.active = true;
+          this.rightStick.id = -2; // pointer-driven (not a Touch identifier)
+          this.rightStick.originX = e.clientX;
+          this.rightStick.originY = e.clientY;
+          this.rightStick.knobX = 0;
+          this.rightStick.knobY = 0;
+          this.rightStick.dx = 0;
+          this.rightStick.dy = 0;
+          this.rightStick.mag = 0;
+          this.rightStick.firing = false;
+          this.rightStick.pushUpRatio = 0;
+          this.mouse.down = false;
+          this.mouse.active = false;
+          this.isTouchDevice = true;
+          this.emitHud();
+          return;
+        }
         this.mouse.down = true;
         this.mouse.active = true;
         this.isTouchDevice = false;
@@ -6195,8 +6257,40 @@ export class TacticalGameEngine {
       if (this.phase === 'playing') ev.preventDefault();
     });
 
+    on(window, 'mousemove', (ev: Event) => {
+      if (!this.rightStick.active || this.rightStick.id !== -2) return;
+      const e = ev as MouseEvent;
+      const MAX_R = 104;
+      let dx = e.clientX - this.rightStick.originX;
+      let dy = e.clientY - this.rightStick.originY;
+      const d = Math.hypot(dx, dy);
+      const clamped = Math.min(d, MAX_R);
+      if (d > MAX_R) {
+        dx = (dx / d) * MAX_R;
+        dy = (dy / d) * MAX_R;
+      }
+      this.rightStick.knobX = dx;
+      this.rightStick.knobY = dy;
+      this.rightStick.dx = dx / MAX_R;
+      this.rightStick.dy = dy / MAX_R;
+      this.rightStick.mag = clamped / MAX_R;
+      this.hudDirty = true;
+    });
+
     on(window, 'mouseup', () => {
       this.mouse.down = false;
+      if (this.rightStick.active && this.rightStick.id === -2) {
+        this.rightStick.active = false;
+        this.rightStick.id = -1;
+        this.rightStick.dx = 0;
+        this.rightStick.dy = 0;
+        this.rightStick.knobX = 0;
+        this.rightStick.knobY = 0;
+        this.rightStick.mag = 0;
+        this.rightStick.firing = false;
+        this.rightStick.pushUpRatio = 0;
+        this.emitHud();
+      }
     });
 
     on(
@@ -6239,7 +6333,7 @@ export class TacticalGameEngine {
             this.leftStick.dx = 0;
             this.leftStick.dy = 0;
           } else if (t.clientX >= w * 0.5 && !this.rightStick.active) {
-            // Right half: virtual look stick — deflection drives proportional yaw rate.
+            // Right half: virtual look stick — dx = yaw, dy = pitch (PUBG orbit).
             this.rightStick.active = true;
             this.rightStick.id = t.identifier;
             this.rightStick.originX = t.clientX;

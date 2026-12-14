@@ -26,8 +26,8 @@ interface GameHUDProps {
   onGrenadeAimThrow: (screenX: number, screenY: number, power: number) => void;
   onAbility: () => void;
   onFireHold: (held: boolean) => void;
-  /** Horizontal deflection on fire button while held (−1…1) — proportional yaw. */
-  onFireLookStick: (dx: number) => void;
+  /** Fire-button look stick (−1…1): dx = yaw, dy = pitch (finger down = look down). */
+  onFireLookStick: (dx: number, dy: number) => void;
   /** Tap to toggle ADS (optic 2x+). */
   onAdsToggle: () => void;
   onSwitchWeapon: (slot?: 0 | 1) => void;
@@ -66,6 +66,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const [hpGhostPct, setHpGhostPct] = useState(100);
   const [fireHeld, setFireHeld] = useState(false);
   const fireOriginXRef = useRef(0);
+  const fireOriginYRef = useRef(0);
   const FIRE_LOOK_R = 96;
   const [grenadeDrag, setGrenadeDrag] = useState<{
     pointerId: number;
@@ -136,23 +137,26 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
     fireOriginXRef.current = e.clientX;
+    fireOriginYRef.current = e.clientY;
     setFireHeld(true);
     onFireHold(true);
-    onFireLookStick(0);
+    onFireLookStick(0, 0);
   };
 
   const handleFirePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (!fireHeld) return;
     e.stopPropagation();
-    const raw = (e.clientX - fireOriginXRef.current) / FIRE_LOOK_R;
-    const dx = Math.max(-1, Math.min(1, raw));
-    onFireLookStick(dx);
+    const rawX = (e.clientX - fireOriginXRef.current) / FIRE_LOOK_R;
+    const rawY = (e.clientY - fireOriginYRef.current) / FIRE_LOOK_R;
+    const dx = Math.max(-1, Math.min(1, rawX));
+    const dy = Math.max(-1, Math.min(1, rawY));
+    onFireLookStick(dx, dy);
   };
 
   const handleFirePointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
     e.stopPropagation();
     setFireHeld(false);
-    onFireLookStick(0);
+    onFireLookStick(0, 0);
     onFireHold(false);
     e.currentTarget.blur();
   };
@@ -175,7 +179,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
   useEffect(() => {
     return () => {
-      onFireLookStick(0);
+      onFireLookStick(0, 0);
       onFireHold(false);
     };
   }, [onFireHold, onFireLookStick]);
@@ -682,7 +686,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       )}
 
       {/* ================================================================ */}
-      {/* BOTTOM-LEFT: virtual joystick only                               */}
+      {/* BOTTOM-LEFT: move stick ghost · BOTTOM-RIGHT: look stick ghost   */}
       {/* ================================================================ */}
       {hud.isTouchDevice && !hud.leftStick.active && (
         <div
@@ -693,6 +697,18 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           }}
         >
           <div className="w-10 h-10 rounded-full bg-slate-200/35 border border-slate-100/50" />
+        </div>
+      )}
+      {hud.isTouchDevice && !hud.rightStick.active && !fireHeld && (
+        <div
+          className="fixed right-[7.5rem] sm:right-[8.5rem] bottom-28 w-20 h-20 rounded-full flex items-center justify-center opacity-30 pointer-events-none"
+          style={{
+            border: '1.5px solid rgba(251, 146, 60, 0.5)',
+            background: 'radial-gradient(circle, rgba(40,18,8,0.16), rgba(28,12,6,0.42))',
+          }}
+          aria-hidden="true"
+        >
+          <div className="w-8 h-8 rounded-full bg-orange-200/30 border border-orange-100/40" />
         </div>
       )}
 
@@ -715,6 +731,31 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               background: 'radial-gradient(circle at 35% 35%, rgba(186,230,253,0.92), rgba(56,189,248,0.68))',
               border: '1.5px solid rgba(255,255,255,0.8)',
               boxShadow: '0 0 14px rgba(56,189,248,0.6)',
+            }}
+          />
+        </div>
+      )}
+
+      {/* Right look stick — yaw + pitch camera orbit (PUBG-style) */}
+      {hud.rightStick.active && (
+        <div className="fixed inset-0 pointer-events-none z-30">
+          <div
+            className="absolute w-36 h-36 -ml-[72px] -mt-[72px] rounded-full"
+            style={{
+              left: hud.rightStick.originX,
+              top: hud.rightStick.originY,
+              border: '1.5px solid rgba(251, 146, 60, 0.7)',
+              background: 'rgba(28, 14, 8, 0.34)',
+            }}
+          />
+          <div
+            className="absolute w-14 h-14 -ml-7 -mt-7 rounded-full"
+            style={{
+              left: hud.rightStick.knobX,
+              top: hud.rightStick.knobY,
+              background: 'radial-gradient(circle at 35% 35%, rgba(254,215,170,0.95), rgba(249,115,22,0.72))',
+              border: '1.5px solid rgba(255,255,255,0.8)',
+              boxShadow: '0 0 14px rgba(249,115,22,0.55)',
             }}
           />
         </div>
@@ -832,8 +873,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           onPointerUp={handleFirePointerUp}
           onPointerCancel={handleFirePointerUp}
           disabled={hud.downed}
-          aria-label="Střílet — podrž a táhni do stran míříš proporcionálně"
-          title="Podrž = palba · táhni do stran = plynulé míření"
+          aria-label="Střílet — podrž a táhni: vlevo/vpravo míříš, nahoru/dolů kamera"
+          title="Podrž = palba · táhni L/R = yaw · nahoru/dolů = pitch"
           className="pointer-events-auto tac-touch-btn ez-fire-btn rounded-full flex flex-col items-center justify-center text-orange-100 cursor-pointer touch-none disabled:opacity-40"
           style={{
             borderColor: fireHeld || hud.rightStick.firing ? '#fdba74' : 'rgba(249, 115, 22, 0.85)',

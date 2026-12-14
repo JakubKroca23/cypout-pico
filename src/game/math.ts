@@ -307,6 +307,59 @@ export function applyTouchStickWorldYaw(
   return normalizeAngle(currentAngle + signed * yawSpeedRadPerSec * dt);
 }
 
+/**
+ * Right-look stick vertical: finger down (positive dy) looks down (higher pitch).
+ * Clamped so you can peek roofs without flipping under the ground.
+ */
+export function applyTouchStickPitch(
+  currentPitch: number,
+  stickDy: number,
+  dt: number,
+  pitchSpeedRadPerSec: number,
+  deadzone: number,
+  minPitch: number,
+  maxPitch: number,
+): number {
+  if (Math.abs(stickDy) <= deadzone) return currentPitch;
+  const deflect = (Math.abs(stickDy) - deadzone) / (1 - deadzone);
+  const signed = Math.sign(stickDy) * deflect;
+  return clamp(currentPitch + signed * pitchSpeedRadPerSec * dt, minPitch, maxPitch);
+}
+
+/**
+ * PUBG-style orbit camera behind the player.
+ * yaw 0 faces +X; pitch 0 is horizontal, positive pitch looks down (camera rises).
+ */
+export function thirdPersonOrbitPose(
+  px: number,
+  py: number,
+  pz: number,
+  yaw: number,
+  pitch: number,
+  distance: number,
+  shoulder: number,
+  lookAhead: number,
+  lookHeight: number,
+): { camX: number; camY: number; camZ: number; lookX: number; lookY: number; lookZ: number } {
+  const cosY = Math.cos(yaw);
+  const sinY = Math.sin(yaw);
+  const cosP = Math.cos(pitch);
+  const sinP = Math.sin(pitch);
+  const backX = cosY * cosP;
+  const backZ = sinY * cosP;
+  // Screen-right relative to facing on XZ
+  const rx = -sinY;
+  const rz = cosY;
+  return {
+    camX: px - backX * distance + rx * shoulder,
+    camY: py + sinP * distance,
+    camZ: pz - backZ * distance + rz * shoulder,
+    lookX: px + cosY * lookAhead + rx * shoulder * 0.35,
+    lookY: py + lookHeight,
+    lookZ: pz + sinY * lookAhead + rz * shoulder * 0.35,
+  };
+}
+
 /** @deprecated Prefer applyTouchStickWorldYaw — swipe deltas felt jumpy on touch. */
 export function applyTouchLookDeltaYaw(
   currentAngle: number,
