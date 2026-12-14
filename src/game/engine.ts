@@ -969,11 +969,16 @@ export class TacticalGameEngine {
     const halfW = halfH * this.camera.aspect;
     const charHalfHeight = 0.92 * anchorScale;
     this.titleAnchor.position.set(halfW * 0.5, -charHalfHeight, -anchorDist);
-    this.titleAnchor.rotation.set(0, TacticalGameEngine.TITLE_FACE_YAW + this.titleYaw, 0);
+    // Quaternius +90° face-fix vs procedural +X: add PI so the lobby still faces the camera.
+    const titleFace =
+      TacticalGameEngine.TITLE_FACE_YAW +
+      this.titleYaw +
+      (this.titleRig.quaternius ? Math.PI : 0);
+    this.titleAnchor.rotation.set(0, titleFace, 0);
     this.titleAnchor.scale.setScalar(anchorScale);
     this.titleRig.root.position.set(0, 0, 0);
     this.titleRig.root.rotation.set(0, 0, 0);
-    this.titleRig.bodyPivot.rotation.y = this.titleRig.quaternius ? -Math.PI / 2 : 0;
+    this.titleRig.bodyPivot.rotation.y = this.titleRig.quaternius ? Math.PI / 2 : 0;
     const isPiko = this.selectedClass === 'tank';
     const twitchX = isPiko ? Math.sin(this.elapsedTime * 27) * 0.012 : 0;
     const twitchZ = isPiko ? Math.cos(this.elapsedTime * 33) * 0.012 : 0;
@@ -5087,10 +5092,10 @@ export class TacticalGameEngine {
     } else {
       rig.root.visible = true;
     }
-    // Quaternius bodyPivot already has -90° face-fix; keep facing on the outer yaw only.
-    const faceBase = rig.quaternius ? -Math.PI / 2 : 0;
+    // Quaternius bodyPivot already has +90° face-fix (+Z → +X); keep facing on the outer yaw only.
+    const faceBase = rig.quaternius ? Math.PI / 2 : 0;
     if (rig.quaternius) {
-      // Facing is applied on root so the model's built-in -90° offset stays intact.
+      // Facing is applied on root so the model's built-in +90° offset stays intact.
       rig.root.rotation.y = -s.angle;
       rig.bodyPivot.rotation.y = faceBase;
     } else {
@@ -5423,7 +5428,7 @@ export class TacticalGameEngine {
     const yaw = Math.atan2(-_vFacing.z, _vFacing.x);
     if (p.rig.quaternius) {
       p.rig.root.rotation.y = yaw;
-      p.rig.bodyPivot.rotation.y = -Math.PI / 2;
+      p.rig.bodyPivot.rotation.y = Math.PI / 2;
     } else {
       p.rig.bodyPivot.rotation.y = yaw;
     }
