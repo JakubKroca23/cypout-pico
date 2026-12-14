@@ -320,8 +320,8 @@
 }
 
 /*
- * Bottom-right combat: fire toward center (drag=aim+fire),
- * action cluster flush to the right edge.
+ * Bottom-right combat: fire centered on the left,
+ * two 3-button columns (mid + outer) with a light thumb arc.
  */
 .ez-combat-arc {
   --anchor-sz: 3.85rem;
@@ -330,11 +330,13 @@
   --ads-sz: 4.35rem;
   --fire-sz: 5.6rem;
   --combat-gap: 0.45rem;
-  --actions-width: calc(var(--btn-sz) * 2 + var(--combat-gap));
+  --mid-col-width: max(var(--btn-sz), var(--anchor-sz));
+  --outer-col-width: max(var(--btn-sz), var(--grenade-sz), var(--ads-sz));
+  --actions-width: calc(var(--mid-col-width) + var(--outer-col-width) + var(--combat-gap));
   --combat-width: calc(var(--fire-sz) + var(--actions-width) + var(--combat-gap));
   display: flex;
   flex-direction: row;
-  align-items: flex-end;
+  align-items: center;
   justify-content: flex-end;
   gap: var(--combat-gap);
   width: var(--combat-width);
@@ -344,20 +346,13 @@
 
 .ez-combat-actions {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: flex-end;
   gap: var(--combat-gap);
   flex-shrink: 0;
 }
 
-.ez-combat-grid {
-  display: grid;
-  grid-template-columns: repeat(2, var(--btn-sz));
-  grid-auto-rows: var(--btn-sz);
-  gap: var(--combat-gap);
-}
-
-.ez-combat-ability-col {
+.ez-combat-col {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -366,12 +361,14 @@
   flex-shrink: 0;
 }
 
-.ez-combat-fire-row {
-  display: flex;
-  flex-direction: row;
-  align-items: flex-end;
-  justify-content: flex-end;
-  gap: var(--combat-gap);
+/* Mid column sits slightly higher so the outer thumb arc stays reachable */
+.ez-combat-col--mid {
+  width: var(--mid-col-width);
+  padding-bottom: calc(var(--ads-sz) - var(--anchor-sz));
+}
+
+.ez-combat-col--outer {
+  width: var(--outer-col-width);
 }
 
 .ez-arc-anchor {
@@ -408,8 +405,8 @@
 }
 
 .ez-weapon-strip {
-  /* Clear lane for fire (center-ward) + action cluster on the right */
-  right: 13.5rem;
+  /* Clear lane for fire (center-ward) + mid/outer action columns on the right */
+  right: 14.25rem;
 }
 
 .ez-minimap {
@@ -428,7 +425,7 @@
   }
 
   .ez-weapon-strip {
-    right: 14.75rem;
+    right: 15.5rem;
   }
 
   .ez-minimap {
@@ -448,7 +445,7 @@
   }
 
   .ez-weapon-strip {
-    right: 15.75rem;
+    right: 16.5rem;
   }
 
   .ez-minimap {
