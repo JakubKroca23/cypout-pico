@@ -11,6 +11,8 @@ export interface WetGroundUniforms {
   uNearRadius: { value: number };
   uDarknessStrength: { value: number };
   uUavActive: { value: number };
+  /** 1 = default wet look; >1 boosts puddle shimmer (Svinov station). */
+  uWetBoost: { value: number };
 }
 
 /**
@@ -31,6 +33,7 @@ export function applyWetAsphaltShader(material: THREE.MeshStandardMaterial): Wet
     uNearRadius: { value: 6.35 },
     uDarknessStrength: { value: 0.0 },
     uUavActive: { value: 0.0 },
+    uWetBoost: { value: 1.0 },
   };
 
   material.onBeforeCompile = (shader) => {
@@ -44,6 +47,7 @@ export function applyWetAsphaltShader(material: THREE.MeshStandardMaterial): Wet
     shader.uniforms.uNearRadius = uniforms.uNearRadius;
     shader.uniforms.uDarknessStrength = uniforms.uDarknessStrength;
     shader.uniforms.uUavActive = uniforms.uUavActive;
+    shader.uniforms.uWetBoost = uniforms.uWetBoost;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -71,6 +75,7 @@ export function applyWetAsphaltShader(material: THREE.MeshStandardMaterial): Wet
         uniform float uNearRadius;
         uniform float uDarknessStrength;
         uniform float uUavActive;
+        uniform float uWetBoost;
         varying vec3 vWorldPos;
 
         `,
@@ -112,17 +117,21 @@ export function applyWetAsphaltShader(material: THREE.MeshStandardMaterial): Wet
         // True tactical night darkness outside player aura & flashlight beam
         diffuseColor.rgb *= lightMask;
 
-        // Wet puddle specular & asphalt micro-grain glint strictly inside lit zones
-        float wetness = smoothstep(0.54, 0.10, roughnessFactor);
+        // Wet puddle specular & asphalt micro-grain glint (uWetBoost for station maps)
+        float wetBoost = max(0.5, uWetBoost);
+        float wetness = smoothstep(0.54, 0.10, roughnessFactor) * wetBoost;
         float microGrain = fract(sin(dot(floor(vWorldPos.xz * 7.5), vec2(12.9898, 78.233))) * 43758.5453);
         float shimmer = 0.72 + 0.28 * sin(uTime * 3.8 + vWorldPos.x * 2.1 + vWorldPos.z * 1.7);
+        float puddleMask = smoothstep(0.55, 0.15, fract(vWorldPos.x * 0.11 + vWorldPos.z * 0.09 + sin(vWorldPos.x * 0.4) * 0.08));
         float glint = smoothstep(0.84, 0.99, microGrain) * (0.35 + wetness * 0.75) * shimmer;
+        float mirrorSheen = puddleMask * wetness * (0.08 + 0.14 * shimmer) * visFactor;
 
         // Dazzling warm-white incandescent LED hotspot + cool optical spill + soft personal light pool
         vec3 hotCol = vec3(1.0, 0.94, 0.80);
         vec3 beamCol = vec3(0.45, 0.68, 0.92);
         vec3 nearCol = vec3(0.20, 0.30, 0.42);
         totalEmissiveRadiance += vec3(0.03, 0.055, 0.09) * wetness * 0.45 * visFactor * uDarknessStrength;
+        totalEmissiveRadiance += vec3(0.55, 0.72, 0.85) * mirrorSheen * (0.55 + 0.45 * uDarknessStrength);
         totalEmissiveRadiance += hotCol * coneHotspot * (0.34 + wetness * 0.92 + glint * 0.55) * uDarknessStrength;
         totalEmissiveRadiance += beamCol * coneMain * (0.14 + wetness * 0.42 + glint * 0.22) * uDarknessStrength;
         totalEmissiveRadiance += nearCol * nearVis * (0.20 + wetness * 0.36 + glint * 0.14) * uDarknessStrength;
@@ -137,7 +146,7 @@ export function applyWetAsphaltShader(material: THREE.MeshStandardMaterial): Wet
         totalEmissiveRadiance += stormCol * (stormEdgeGlow * (0.55 + wetness * 0.95) + outsideGlow) * pulse;`,
       );
   };
-  material.customProgramCacheKey = () => 'wet_asphalt_pbr_fow_v5_dark';
+  material.customProgramCacheKey = () => 'wet_asphalt_pbr_fow_v6_station';
   return uniforms;
 }
 

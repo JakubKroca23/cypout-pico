@@ -227,8 +227,17 @@ export interface SavedRecords {
   bestDamage: number;
 }
 
-export const WORLD_SIZE = 120; // 120m x 120m compact industrial yard
+export const WORLD_SIZE = 120; // default compact arena (most maps)
 export const HALF_WORLD = WORLD_SIZE / 2;
+
+/** Per-map playable arena size in meters (square). Svinov stretches toward the highway bridges. */
+export function mapWorldSize(mapKey: MapKey): number {
+  return mapKey === 'svinov' ? 280 : WORLD_SIZE;
+}
+
+export function mapHalfWorld(mapKey: MapKey): number {
+  return mapWorldSize(mapKey) * 0.5;
+}
 
 /** Optiky: zoomMult < 1 = kamera blíž při ADS, visionMult prodlužuje dohled, coneNarrow zužuje kužel. */
 export const SCOPES: Record<
@@ -571,10 +580,10 @@ export const MAPS: Record<MapKey, MapDef> = {
   svinov: {
     key: 'svinov',
     name: 'Svinov nádraží',
-    subtitle: 'Ostrava · Přednádraží & koleje',
+    subtitle: 'Ostrava · 280×280 m · až po mosty',
     location: '49.823°N, 18.210°E',
     badge: 'OSTRAVA · ČD',
-    desc: 'Celé nádraží Ostrava-Svinov: hala, taxi, autobusák, náměstí, podchod i lávka přes koleje a nástupiště vzadu.',
+    desc: 'Velké Ostrava-Svinov: hala a přednádraží, taxi/bus, podchod i lávka, koleje vzadu a silniční tah až k Svinovským mostům.',
     accentColor: '#ea580c',
   },
 };

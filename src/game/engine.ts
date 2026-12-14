@@ -9,6 +9,7 @@ import {
   SCOPES,
   WEAPONS,
   WORLD_SIZE,
+  mapWorldSize,
   type ClassKey,
   type GamePhase,
   type HitDirectionHud,
@@ -363,6 +364,10 @@ export class TacticalGameEngine {
   private bazalyStaticGroup: THREE.Group | null = null;
   private svinovStaticGroup: THREE.Group | null = null;
   private groundMat!: THREE.MeshStandardMaterial;
+  private groundMesh: THREE.Mesh | null = null;
+  /** Active arena size for the selected map (Svinov is larger). */
+  private playWorldSize = WORLD_SIZE;
+  private halfWorld = HALF_WORLD;
   private dovGroundTexture: THREE.CanvasTexture | null = null;
   private stodolniGroundTexture: THREE.CanvasTexture | null = null;
   private bazalyGroundTexture: THREE.CanvasTexture | null = null;
@@ -723,11 +728,11 @@ export class TacticalGameEngine {
       this.mapPreviewPitch = 0.62;
       this.mapPreviewDist = 72;
     } else if (this.selectedMap === 'svinov') {
-      this.mapPreviewYaw = 0.58;
-      this.mapPreviewPitch = 0.58;
-      this.mapPreviewDist = 78;
-      this.mapPreviewTargetX = 0;
-      this.mapPreviewTargetZ = -8;
+      this.mapPreviewYaw = 0.62;
+      this.mapPreviewPitch = 0.52;
+      this.mapPreviewDist = 118;
+      this.mapPreviewTargetX = -20;
+      this.mapPreviewTargetZ = -10;
     } else {
       this.mapPreviewYaw = 0.75;
       this.mapPreviewPitch = 0.66;
@@ -745,7 +750,7 @@ export class TacticalGameEngine {
   public zoomMapPreview(scaleFactor: number): void {
     if (this.phase !== 'title' || this.titleStep !== 'map') return;
     this.mapPreviewAutoSpin = false;
-    this.mapPreviewDist = clamp(this.mapPreviewDist * scaleFactor, 16, 120);
+    this.mapPreviewDist = clamp(this.mapPreviewDist * scaleFactor, 16, this.selectedMap === 'svinov' ? 200 : 120);
   }
 
   public panMapPreview(screenDx: number, screenDy: number): void {
@@ -756,8 +761,9 @@ export class TacticalGameEngine {
     const sinY = Math.sin(this.mapPreviewYaw);
     const moveX = (-sinY * screenDx - cosY * screenDy) * scale;
     const moveZ = (cosY * screenDx - sinY * screenDy) * scale;
-    this.mapPreviewTargetX = clamp(this.mapPreviewTargetX + moveX, -48, 48);
-    this.mapPreviewTargetZ = clamp(this.mapPreviewTargetZ + moveZ, -48, 48);
+    const panLimit = this.selectedMap === 'svinov' ? 120 : 48;
+    this.mapPreviewTargetX = clamp(this.mapPreviewTargetX + moveX, -panLimit, panLimit);
+    this.mapPreviewTargetZ = clamp(this.mapPreviewTargetZ + moveZ, -panLimit, panLimit);
   }
 
   public setTimeOfDay(timeOfDay: TimeOfDay): void {
@@ -1376,10 +1382,11 @@ export class TacticalGameEngine {
     this.groundMat = groundMat;
     this.wetGroundUniforms = applyWetAsphaltShader(groundMat);
 
-    // Extended outdoor asphalt yard (200m x 200m) so edges dissolve naturally into fog
+    // Extended outdoor asphalt so edges dissolve into fog (resized per map via ensurePlayWorldSize)
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(WORLD_SIZE + 80, WORLD_SIZE + 80), groundMat);
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
+    this.groundMesh = ground;
     this.arenaPivot.add(ground);
 
     const compound = createPerimeterCompound(WORLD_SIZE, this.textures);
@@ -1390,7 +1397,22 @@ export class TacticalGameEngine {
     this.arenaPivot.add(this.yardStaticGroup);
   }
 
+  private ensurePlayWorldSize(mapKey: MapKey): void {
+    const next = mapWorldSize(mapKey);
+    this.playWorldSize = next;
+    this.halfWorld = next * 0.5;
+    if (!this.groundMesh) return;
+    const want = next + 80;
+    const geo = this.groundMesh.geometry as THREE.PlaneGeometry;
+    const params = geo.parameters;
+    if (Math.abs(params.width - want) > 0.5 || Math.abs(params.height - want) > 0.5) {
+      geo.dispose();
+      this.groundMesh.geometry = new THREE.PlaneGeometry(want, want);
+    }
+  }
+
   private applyMapStaticEnvironment(mapKey: MapKey): void {
+    this.ensurePlayWorldSize(mapKey);
     this.yardStaticGroup.visible = false;
     if (this.dovStaticGroup) this.dovStaticGroup.visible = false;
     if (this.stodolniStaticGroup) this.stodolniStaticGroup.visible = false;
@@ -1440,6 +1462,7 @@ export class TacticalGameEngine {
       if (!this.svinovGroundTexture) {
         this.svinovGroundTexture = createSvinovGroundTexture(this.renderer.capabilities.getMaxAnisotropy());
       }
+      // Always rebuild Svinov architecture when missing (280m + bridges layout)
       if (!this.svinovStaticGroup) {
         this.svinovStaticGroup = createSvinovArchitectureGroup(!this.isSoftwareGl);
         this.arenaPivot.add(this.svinovStaticGroup);
@@ -1447,6 +1470,8 @@ export class TacticalGameEngine {
       this.svinovStaticGroup.visible = true;
       if (this.groundMat.map !== this.svinovGroundTexture) {
         this.groundMat.map = this.svinovGroundTexture;
+        this.groundMat.roughness = 0.55;
+        this.groundMat.metalness = 0.28;
         this.groundMat.needsUpdate = true;
       }
     } else {
@@ -1816,11 +1841,11 @@ export class TacticalGameEngine {
     this.zone = {
       x: 0,
       z: 0,
-      r: HALF_WORLD * 1.24,
-      startR: HALF_WORLD * 1.24,
+      r: this.halfWorld * 1.24,
+      startR: this.halfWorld * 1.24,
       targetX: (Math.random() - 0.5) * 20,
       targetZ: (Math.random() - 0.5) * 20,
-      targetR: HALF_WORLD * 0.72,
+      targetR: this.halfWorld * 0.72,
       phase: 1,
       timer: 22,
       shrinking: false,
@@ -1829,7 +1854,7 @@ export class TacticalGameEngine {
 
     let obsId = 1;
     const canPlace = (x: number, z: number, w: number, d: number, pad = 2.8) => {
-      if (Math.abs(x) + w / 2 > HALF_WORLD - 4 || Math.abs(z) + d / 2 > HALF_WORLD - 4) return false;
+      if (Math.abs(x) + w / 2 > this.halfWorld - 4 || Math.abs(z) + d / 2 > this.halfWorld - 4) return false;
       for (const o of this.obstacles) {
         if (
           x - w / 2 - pad < o.maxX &&
@@ -1923,8 +1948,8 @@ export class TacticalGameEngine {
         const horiz = Math.random() > 0.5;
         const w = horiz ? 8.2 + Math.random() * 1.8 : 3.4;
         const d = horiz ? 3.4 : 8.2 + Math.random() * 1.8;
-        const x = (Math.random() - 0.5) * (WORLD_SIZE - 16);
-        const z = (Math.random() - 0.5) * (WORLD_SIZE - 16);
+        const x = (Math.random() - 0.5) * (this.playWorldSize - 16);
+        const z = (Math.random() - 0.5) * (this.playWorldSize - 16);
         if (Math.hypot(x, z) < 7.5) continue; // Keep central spawn lane open
         if (canPlace(x, z, w, d, 3.8)) {
           addObs('container', x, z, w, d, 2.9, containerOpts(placed % 3 === 0, placed % 3));
@@ -1937,8 +1962,8 @@ export class TacticalGameEngine {
         const horiz = Math.random() > 0.5;
         const w = horiz ? 4.4 : 1.0;
         const d = horiz ? 1.0 : 4.4;
-        const x = (Math.random() - 0.5) * (WORLD_SIZE - 14);
-        const z = (Math.random() - 0.5) * (WORLD_SIZE - 14);
+        const x = (Math.random() - 0.5) * (this.playWorldSize - 14);
+        const z = (Math.random() - 0.5) * (this.playWorldSize - 14);
         if (canPlace(x, z, w, d, 2.2)) {
           addObs('barrier', x, z, w, d, 1.15, barrierOpts(placed % 2 === 0));
           placed++;
@@ -1947,8 +1972,8 @@ export class TacticalGameEngine {
 
       placed = 0;
       for (let tries = 0; tries < 360 && placed < 22; tries++) {
-        const x = (Math.random() - 0.5) * (WORLD_SIZE - 14);
-        const z = (Math.random() - 0.5) * (WORLD_SIZE - 14);
+        const x = (Math.random() - 0.5) * (this.playWorldSize - 14);
+        const z = (Math.random() - 0.5) * (this.playWorldSize - 14);
         if (canPlace(x, z, 1.85, 1.85, 1.7)) {
           addObs('crate', x, z, 1.85, 1.85, 1.4, {
             blocksVision: true,
@@ -1962,8 +1987,8 @@ export class TacticalGameEngine {
 
       placed = 0;
       for (let tries = 0; tries < 300 && placed < 22; tries++) {
-        const x = (Math.random() - 0.5) * (WORLD_SIZE - 14);
-        const z = (Math.random() - 0.5) * (WORLD_SIZE - 14);
+        const x = (Math.random() - 0.5) * (this.playWorldSize - 14);
+        const z = (Math.random() - 0.5) * (this.playWorldSize - 14);
         if (canPlace(x, z, 1.15, 1.15, 1.4)) {
           const explosive = Math.random() < 0.62;
           addObs('barrel', x, z, 1.15, 1.15, 1.35, {
@@ -2146,16 +2171,18 @@ export class TacticalGameEngine {
         this.obstacleMeshes.set(obs.id, bundle);
       }
 
-      // Fuel / gas bottles near bus terminal & parking
+      // Fuel / gas bottles near bus terminal, parking & highway approach
       const gasSpots: [number, number][] = [
-        [-44, -10],
-        [-44, 8],
-        [42, -8],
-        [42, 6],
-        [-30, -36],
-        [30, -36],
-        [-16, 10],
-        [16, 12],
+        [-100, -8],
+        [-100, 16],
+        [100, -8],
+        [100, 14],
+        [-48, -78],
+        [48, -78],
+        [-28, 12],
+        [28, 20],
+        [-80, -5],
+        [-80, 18],
       ];
       for (const [gx, gz] of gasSpots) {
         if (canPlace(gx, gz, 1.15, 1.15, 0.8)) {
@@ -2171,12 +2198,12 @@ export class TacticalGameEngine {
 
       // Signature supply drop on the station clock plaza
       const plazaSupply = createLootMesh('supply');
-      plazaSupply.group.position.set(0, 0, -16);
+      plazaSupply.group.position.set(0, 0, -40);
       this.worldGroup.add(plazaSupply.group);
       this.loots.push({
         id: ++this.lootSeq,
         x: 0,
-        z: -16,
+        z: -40,
         type: 'supply',
         phase: 0,
         collected: false,
@@ -2217,8 +2244,8 @@ export class TacticalGameEngine {
         const horiz = Math.random() > 0.5;
         const w = horiz ? 8.6 + Math.random() * 2.2 : 3.5;
         const d = horiz ? 3.5 : 8.6 + Math.random() * 2.2;
-        const x = (Math.random() - 0.5) * (WORLD_SIZE - 18);
-        const z = (Math.random() - 0.5) * (WORLD_SIZE - 18);
+        const x = (Math.random() - 0.5) * (this.playWorldSize - 18);
+        const z = (Math.random() - 0.5) * (this.playWorldSize - 18);
         if (canPlace(x, z, w, d, 4.4)) {
           addObs('container', x, z, w, d, 2.9, containerOpts(placed % 3 === 0, placed % 3));
           placed++;
@@ -2231,8 +2258,8 @@ export class TacticalGameEngine {
         const horiz = Math.random() > 0.5;
         const w = horiz ? 4.4 : 1.0;
         const d = horiz ? 1.0 : 4.4;
-        const x = (Math.random() - 0.5) * (WORLD_SIZE - 14);
-        const z = (Math.random() - 0.5) * (WORLD_SIZE - 14);
+        const x = (Math.random() - 0.5) * (this.playWorldSize - 14);
+        const z = (Math.random() - 0.5) * (this.playWorldSize - 14);
         if (canPlace(x, z, w, d, 2.4)) {
           addObs('barrier', x, z, w, d, 1.15, barrierOpts(placed % 2 === 0));
           placed++;
@@ -2242,8 +2269,8 @@ export class TacticalGameEngine {
       // Scatter destructible wooden crates & explosive barrels
       placed = 0;
       for (let tries = 0; tries < 360 && placed < 24; tries++) {
-        const x = (Math.random() - 0.5) * (WORLD_SIZE - 14);
-        const z = (Math.random() - 0.5) * (WORLD_SIZE - 14);
+        const x = (Math.random() - 0.5) * (this.playWorldSize - 14);
+        const z = (Math.random() - 0.5) * (this.playWorldSize - 14);
         if (canPlace(x, z, 1.85, 1.85, 1.8)) {
           addObs('crate', x, z, 1.85, 1.85, 1.4, {
             blocksVision: true,
@@ -2257,8 +2284,8 @@ export class TacticalGameEngine {
 
       placed = 0;
       for (let tries = 0; tries < 300 && placed < 24; tries++) {
-        const x = (Math.random() - 0.5) * (WORLD_SIZE - 14);
-        const z = (Math.random() - 0.5) * (WORLD_SIZE - 14);
+        const x = (Math.random() - 0.5) * (this.playWorldSize - 14);
+        const z = (Math.random() - 0.5) * (this.playWorldSize - 14);
         if (canPlace(x, z, 1.15, 1.15, 1.4)) {
           const explosive = Math.random() < 0.62;
           addObs('barrel', x, z, 1.15, 1.15, 1.35, {
@@ -2325,7 +2352,8 @@ export class TacticalGameEngine {
 
     // Randomize player drop sector around outer ring so every match feels fresh
     const spawnBaseAngle = Math.random() * Math.PI * 2;
-    const playerSpawnRad = 36 + Math.random() * 8;
+    const spawnScale = this.playWorldSize / WORLD_SIZE;
+    const playerSpawnRad = (36 + Math.random() * 8) * Math.min(1.65, 0.55 + spawnScale * 0.45);
     const playerSpawnX = Math.cos(spawnBaseAngle) * playerSpawnRad;
     const playerSpawnZ = Math.sin(spawnBaseAngle) * playerSpawnRad;
 
@@ -2388,17 +2416,18 @@ export class TacticalGameEngine {
       }
     }
 
-    // Ring drops across the yard (richer than original, calmer than peak density)
+    // Ring drops across the yard (scaled out on larger arenas like Svinov)
+    const ringScale = Math.min(2.1, this.playWorldSize / WORLD_SIZE);
     const ringLoot: { r: number; count: number; table: LootType[] }[] = [
-      { r: 12, count: 12, table: ['ammo', 'ammo', 'medkit', 'stim', 'weapon', 'weapon', 'armor', 'grenade'] },
-      { r: 22, count: 16, table: ['ammo', 'ammo', 'medkit', 'stim', 'weapon', 'weapon', 'armor', 'overcharge', 'silencer', 'scope'] },
-      { r: 34, count: 16, table: ['weapon', 'weapon', 'scope', 'stim', 'ammo', 'grenade', 'armor', 'overcharge', 'medkit'] },
-      { r: 46, count: 14, table: ['weapon', 'scope', 'medkit', 'stim', 'ammo', 'ammo', 'armor', 'silencer', 'grenade'] },
+      { r: 12 * ringScale, count: 12, table: ['ammo', 'ammo', 'medkit', 'stim', 'weapon', 'weapon', 'armor', 'grenade'] },
+      { r: 22 * ringScale, count: 16, table: ['ammo', 'ammo', 'medkit', 'stim', 'weapon', 'weapon', 'armor', 'overcharge', 'silencer', 'scope'] },
+      { r: 34 * ringScale, count: 18, table: ['weapon', 'weapon', 'scope', 'stim', 'ammo', 'grenade', 'armor', 'overcharge', 'medkit'] },
+      { r: 46 * ringScale, count: 16, table: ['weapon', 'scope', 'medkit', 'stim', 'ammo', 'ammo', 'armor', 'silencer', 'grenade'] },
     ];
     for (const ring of ringLoot) {
       for (let i = 0; i < ring.count; i++) {
         const ang = (i / ring.count) * Math.PI * 2 + Math.random() * 0.4;
-        const rad = ring.r + (Math.random() - 0.5) * 6;
+        const rad = ring.r + (Math.random() - 0.5) * 6 * ringScale;
         const t = ring.table[Math.floor(Math.random() * ring.table.length)];
         trySpawnNear(
           Math.cos(ang) * rad,
@@ -2529,8 +2558,8 @@ export class TacticalGameEngine {
     for (let i = 0; i < 84; i++) {
       const ang = Math.random() * Math.PI * 2;
       const r = i === 0 ? 0 : i < 40 ? Math.random() * radius : radius + Math.random() * 20;
-      const x = clamp(cx + Math.cos(ang) * r, -HALF_WORLD + 4, HALF_WORLD - 4);
-      const z = clamp(cz + Math.sin(ang) * r, -HALF_WORLD + 4, HALF_WORLD - 4);
+      const x = clamp(cx + Math.cos(ang) * r, -this.halfWorld + 4, this.halfWorld - 4);
+      const z = clamp(cz + Math.sin(ang) * r, -this.halfWorld + 4, this.halfWorld - 4);
       let blocked = false;
       for (const o of this.obstacles) {
         if (o.destroyed) continue;
@@ -3804,8 +3833,8 @@ export class TacticalGameEngine {
       } else if (ai.thinkTimer <= 0 || dist2D(s.x, s.z, ai.goalX, ai.goalZ) < 2.6) {
         const a = Math.random() * Math.PI * 2;
         const rr = Math.random() * Math.max(8, this.zone.r * 0.72);
-        ai.goalX = clamp(this.zone.x + Math.cos(a) * rr, -HALF_WORLD + 6, HALF_WORLD - 6);
-        ai.goalZ = clamp(this.zone.z + Math.sin(a) * rr, -HALF_WORLD + 6, HALF_WORLD - 6);
+        ai.goalX = clamp(this.zone.x + Math.cos(a) * rr, -this.halfWorld + 6, this.halfWorld - 6);
+        ai.goalZ = clamp(this.zone.z + Math.sin(a) * rr, -this.halfWorld + 6, this.halfWorld - 6);
         ai.thinkTimer = 2.8 + Math.random() * 2.8;
       }
       const a = Math.atan2(ai.goalZ - s.z, ai.goalX - s.x);
@@ -4011,8 +4040,8 @@ export class TacticalGameEngine {
         this.zone.phase++;
         this.zone.startR = this.zone.r;
         this.zone.targetR = Math.max(7, this.zone.r * 0.58);
-        this.zone.targetX = clamp(this.zone.x + (Math.random() - 0.5) * 14, -HALF_WORLD + 16, HALF_WORLD - 16);
-        this.zone.targetZ = clamp(this.zone.z + (Math.random() - 0.5) * 14, -HALF_WORLD + 16, HALF_WORLD - 16);
+        this.zone.targetX = clamp(this.zone.x + (Math.random() - 0.5) * 14, -this.halfWorld + 16, this.halfWorld - 16);
+        this.zone.targetZ = clamp(this.zone.z + (Math.random() - 0.5) * 14, -this.halfWorld + 16, this.halfWorld - 16);
         this.zone.timer = 36;
         this.zone.dps = Math.min(13, 3.8 + this.zone.phase * 1.8);
       }
@@ -4142,8 +4171,8 @@ export class TacticalGameEngine {
         this.updateAI(s, dt, attackTokens);
       }
 
-      s.x = clamp(s.x + (s.vx + s.knockVx) * dt, -HALF_WORLD + 1.5, HALF_WORLD - 1.5);
-      s.z = clamp(s.z + (s.vz + s.knockVz) * dt, -HALF_WORLD + 1.5, HALF_WORLD - 1.5);
+      s.x = clamp(s.x + (s.vx + s.knockVx) * dt, -this.halfWorld + 1.5, this.halfWorld - 1.5);
+      s.z = clamp(s.z + (s.vz + s.knockVz) * dt, -this.halfWorld + 1.5, this.halfWorld - 1.5);
       s.knockVx *= Math.pow(0.02, dt);
       s.knockVz *= Math.pow(0.02, dt);
 
@@ -4420,7 +4449,7 @@ export class TacticalGameEngine {
         this.spawnParticle(b.x, 1.05, b.z, -b.vx * 0.08, 0.5, -b.vz * 0.08, 0.25, 1.15, '#ffae42', -1.5);
       }
 
-      let remove = b.life <= 0 || Math.abs(b.x) > HALF_WORLD || Math.abs(b.z) > HALF_WORLD;
+      let remove = b.life <= 0 || Math.abs(b.x) > this.halfWorld || Math.abs(b.z) > this.halfWorld;
       let rocketDetonate = b.isRocket && remove;
       const owner = this.soldiers.find((u) => u.id === b.ownerId) ?? null;
 
@@ -5063,13 +5092,22 @@ export class TacticalGameEngine {
     }
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.lerp(this.tmpSkyColor, skyLerp);
+      const svinov = this.selectedMap === 'svinov';
       const targetFogDensity = isPlayingDay
-        ? 0.006
+        ? svinov
+          ? 0.0045
+          : 0.006
         : isLobbyDay
-          ? 0.005
+          ? svinov
+            ? 0.0038
+            : 0.005
           : isLobbyNight
-            ? 0.0075
-            : 0.032;
+            ? svinov
+              ? 0.0055
+              : 0.0075
+            : svinov
+              ? 0.018
+              : 0.032;
       this.scene.fog.density = damp(this.scene.fog.density, targetFogDensity, 5, dt);
     }
 
@@ -5098,6 +5136,19 @@ export class TacticalGameEngine {
     );
     this.wetGroundUniforms.uUavActive.value = 0.0;
     this.wetGroundUniforms.uNearRadius.value = this.NEAR_VISION_RADIUS;
+    this.wetGroundUniforms.uWetBoost.value = damp(
+      this.wetGroundUniforms.uWetBoost.value,
+      this.selectedMap === 'svinov' ? 1.85 : 1.0,
+      4,
+      dt,
+    );
+    if (this.selectedMap === 'svinov') {
+      this.groundMat.roughness = damp(this.groundMat.roughness, isPlayingDay || isLobbyDay ? 0.42 : 0.55, 4, dt);
+      this.groundMat.metalness = damp(this.groundMat.metalness, 0.28, 4, dt);
+    } else {
+      this.groundMat.roughness = damp(this.groundMat.roughness, 0.92, 4, dt);
+      this.groundMat.metalness = damp(this.groundMat.metalness, 0.14, 4, dt);
+    }
     this.stormWallMat.uniforms.uTime.value = this.elapsedTime;
     this.flashlightMat.uniforms.uTime.value = this.elapsedTime;
 
@@ -5572,6 +5623,15 @@ export class TacticalGameEngine {
         (deck.maxX - deck.minX) * sc,
         (deck.maxZ - deck.minZ) * sc,
       );
+      for (const hb of SVINOV_MAP_DATA.highwayBridges) {
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.4)';
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = 1.2;
+        const bx = (hb.cx - hb.deckW * 0.5 - originX) * sc;
+        const bz = (hb.z0 - originZ) * sc;
+        ctx.fillRect(bx, bz, hb.deckW * sc, (hb.z1 - hb.z0) * sc);
+        ctx.strokeRect(bx, bz, hb.deckW * sc, (hb.z1 - hb.z0) * sc);
+      }
       for (const b of SVINOV_MAP_DATA.buildings) {
         if (b.kind === 'canopy' || b.kind === 'bridge_pillar') continue;
         const bx = (b.cx - b.w * 0.5 - originX) * sc;
