@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  aimDirectionFromMuzzleToRayPoint,
   aimDirectionFromYawPitch,
   applyTouchStickPitch,
   applyTouchStickWorldYaw,
+  blendAimTowardTarget,
   bulletHitsSoldierCapsule,
   calculateDamageImpact,
   computeConeRaycastPointsXZ,
@@ -20,6 +22,7 @@ import {
   resolveCircleRectXZ,
   arenaPivotForPlayer,
   arenaYawForFacing,
+  stickDeflection,
   thirdPersonOrbitPose,
   touchCameraYawFromFacing,
   updateFollowCameraYaw,
@@ -215,6 +218,38 @@ test('aimDirectionFromYawPitch aims up/down and along facing', () => {
 
   const down = aimDirectionFromYawPitch(Math.PI / 2, -0.3);
   assert.ok(down.y < 0 && down.z > 0.9);
+});
+
+test('aimDirectionFromMuzzleToRayPoint corrects third-person parallax', () => {
+  // Camera behind/right of muzzle, looking along +X; aim point should pull right of parallel.
+  const aim = aimDirectionFromMuzzleToRayPoint(
+    0,
+    1.15,
+    0,
+    -4,
+    2.2,
+    0.8,
+    1,
+    0,
+    0,
+    20,
+  );
+  assert.ok(aim.x > 0.95, `forward component ${aim.x}`);
+  assert.ok(aim.z > 0.02, `should bias toward ray (z=${aim.z})`);
+});
+
+test('blendAimTowardTarget pulls aim toward chest', () => {
+  const blended = blendAimTowardTarget(1, 0, 0, 0, 1.15, 0, 10, 1.15, 2, 0.5);
+  assert.ok(blended.z > 0.05, 'assist should add lateral pull');
+  assert.ok(Math.abs(Math.hypot(blended.x, blended.y, blended.z) - 1) < 1e-6);
+});
+
+test('stickDeflection deadzones and eases near centre', () => {
+  assert.equal(stickDeflection(0.08, 0.12, 1.45), 0);
+  const near = Math.abs(stickDeflection(0.35, 0.12, 1.45));
+  const far = Math.abs(stickDeflection(1, 0.12, 1.45));
+  assert.ok(near < 0.45, `near centre should be soft (${near})`);
+  assert.ok(Math.abs(far - 1) < 1e-6);
 });
 
 test('isTargetOnAimRay soft-locks enemies near the aim ray', () => {

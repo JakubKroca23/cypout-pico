@@ -3,6 +3,7 @@ import { SCOPES, WEAPONS, type HudSnapshot, type ScopeLevel } from '../game/type
 import {
   AbilityIcon,
   AdsIcon,
+  AutoFireIcon,
   FireBurstIcon,
   GrenadeIcon,
   MedkitIcon,
@@ -19,6 +20,7 @@ interface GameHUDProps {
   onMinimapRef: (canvas: HTMLCanvasElement | null) => void;
   onTogglePause: () => void;
   onToggleMute: () => void;
+  onToggleAutoFire: () => void;
   onReload: () => void;
   onMedkit: () => void;
   onGrenade: () => void;
@@ -48,6 +50,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onMinimapRef,
   onTogglePause,
   onToggleMute,
+  onToggleAutoFire,
   onReload,
   onMedkit,
   onGrenade,
@@ -67,7 +70,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const [fireHeld, setFireHeld] = useState(false);
   const fireOriginXRef = useRef(0);
   const fireOriginYRef = useRef(0);
-  const FIRE_LOOK_R = 96;
+  /** Larger radius = finer fire-button drag aim (less twitchy). */
+  const FIRE_LOOK_R = 118;
   const [grenadeDrag, setGrenadeDrag] = useState<{
     pointerId: number;
     originX: number;
@@ -579,10 +583,26 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       </div>
 
       {/* ================================================================ */}
-      {/* TOP-RIGHT: speaker + pause, then circular minimap                */}
+      {/* TOP-RIGHT: autofire + speaker + pause, then circular minimap     */}
       {/* ================================================================ */}
       <div className="fixed top-2.5 right-2.5 sm:top-3.5 sm:right-4 flex flex-row items-start gap-1.5 sm:gap-2">
         <div className="pointer-events-auto flex flex-col items-end gap-1 pt-0.5">
+          <button
+            type="button"
+            tabIndex={-1}
+            onClick={blurAfterClick(onToggleAutoFire)}
+            aria-label={hud.autoFire ? 'Vypnout autostřelbu' : 'Zapnout autostřelbu'}
+            title={hud.autoFire ? 'Autostřelba ON (F)' : 'Autostřelba OFF (F)'}
+            className="w-7 h-7 sm:w-8 sm:h-8 rounded flex items-center justify-center tac-hud-surface cursor-pointer"
+            style={{
+              color: hud.autoFire ? '#fdba74' : 'rgb(226 232 240)',
+              borderColor: hud.autoFire ? 'rgba(249, 115, 22, 0.7)' : undefined,
+              boxShadow: hud.autoFire ? '0 0 10px rgba(249, 115, 22, 0.35)' : undefined,
+            }}
+          >
+            <AutoFireIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+          </button>
+
           <button
             type="button"
             tabIndex={-1}
