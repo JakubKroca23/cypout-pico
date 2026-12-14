@@ -81,8 +81,13 @@ function quipSampleKey(cls: ClassKey, kind: QuipKind, index: number): string {
   return `quip:${cls}:${kind}:${index}`;
 }
 
+const BASE_URL = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
+function assetUrl(p: string): string {
+  return `${BASE_URL}${p.replace(/^\/+/, '')}`;
+}
+
 function quipSampleUrl(cls: ClassKey, kind: QuipKind, index: number): string {
-  return `/voice/${cls}/${kind}-${index + 1}.mp3`;
+  return assetUrl(`voice/${cls}/${kind}-${index + 1}.mp3`);
 }
 
 export class TacticalAudio {
@@ -166,7 +171,7 @@ export class TacticalAudio {
     const ctx = this.ctx;
     const p = (async () => {
       try {
-        const res = await fetch(url);
+        const res = await fetch(url.startsWith(BASE_URL) ? url : assetUrl(url));
         if (!res.ok) return null;
         const raw = await res.arrayBuffer();
         const audio = await ctx.decodeAudioData(raw.slice(0));

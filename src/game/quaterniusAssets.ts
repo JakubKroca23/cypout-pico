@@ -52,9 +52,12 @@ function normalizeClipName(name: string): string {
   return (parts[parts.length - 1] || name).toLowerCase();
 }
 
+const BASE_URL = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
+
 async function loadGltf(url: string): Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }> {
   const loader = new GLTFLoader();
-  return loader.loadAsync(url);
+  const resolved = url.startsWith(BASE_URL) ? url : `${BASE_URL}${url.replace(/^\/+/, '')}`;
+  return loader.loadAsync(resolved);
 }
 
 function fixQuaterniusMaterial(m: THREE.Material): void {
