@@ -787,11 +787,99 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       </div>
 
       {/* ================================================================ */}
-      {/* RIGHT: Compact combat cluster — bigger buttons, tighter spacing  */}
-      {/* Container is pointer-events-none so empty space passes to aim!    */}
+      {/* RIGHT: Vertical stack + ability — flex, no overlapping arcs      */}
       {/* ================================================================ */}
       <div className="pointer-events-none ez-combat-arc fixed right-2 sm:right-4 bottom-2 sm:bottom-4">
-        {/* Corner anchor: Ability (lightning — distinct from medkit/shield) */}
+        <div className="ez-combat-stack pointer-events-none">
+          <button
+            type="button"
+            tabIndex={-1}
+            onPointerDown={tapAction(onReload)}
+            aria-label="Přebít zbraň"
+            title="Přebít (R)"
+            className="pointer-events-auto tac-touch-btn ez-arc-btn rounded-full flex items-center justify-center text-slate-100 cursor-pointer touch-none"
+          >
+            <ReloadIcon className={`w-[54%] h-[54%] ${hud.reloading ? 'animate-spin text-sky-300' : ''}`} />
+            <span className="absolute bottom-0.5 right-1.5 text-[9px] font-mono-num font-bold text-slate-400">R</span>
+          </button>
+
+          <button
+            type="button"
+            tabIndex={-1}
+            onPointerDown={handleGrenadePointerDown}
+            onPointerMove={handleGrenadePointerMove}
+            onPointerUp={handleGrenadePointerUp}
+            onPointerCancel={handleGrenadePointerCancel}
+            aria-label={`Podrž a táhni pro hod granátu, zbývá ${hud.grenades}`}
+            title="Granát (G) — podrž a táhni směrem hodu"
+            disabled={hud.grenades <= 0}
+            className="pointer-events-auto tac-touch-btn ez-arc-btn ez-arc-btn--grenade rounded-full flex items-center justify-center text-amber-300 disabled:opacity-40 cursor-pointer touch-none"
+            style={{
+              borderColor: grenadeDrag ? '#fbbf24' : 'rgba(245, 158, 11, 0.72)',
+              boxShadow: grenadeDrag
+                ? '0 0 22px rgba(245, 158, 11, 0.7), inset 0 1px 2px rgba(255,255,255,0.25)'
+                : undefined,
+            }}
+          >
+            <GrenadeIcon className="w-[56%] h-[56%]" />
+            <span className="absolute -top-1 -right-1 min-w-[20px] h-[20px] px-1 rounded-full bg-slate-950 border border-amber-400/85 text-[10px] font-mono-num font-bold text-amber-200 flex items-center justify-center">
+              {hud.grenades}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            tabIndex={-1}
+            onPointerDown={tapAction(onMedkit)}
+            aria-label={
+              hud.medkits <= 0
+                ? 'Nemáš lékárničku'
+                : hud.hp >= hud.maxHp
+                  ? 'Lékárnička — máš plné HP'
+                  : `Použít lékárničku, zbývá ${hud.medkits}`
+            }
+            title={
+              hud.hp >= hud.maxHp && hud.medkits > 0
+                ? 'Lékárnička (Q) — funguje jen když nemáš full HP'
+                : 'Lékárnička (Q)'
+            }
+            disabled={hud.medkits <= 0}
+            className="pointer-events-auto tac-touch-btn ez-arc-btn rounded-full flex items-center justify-center text-emerald-300 disabled:opacity-40 cursor-pointer touch-none"
+            style={{
+              borderColor: medkitUsable ? 'rgba(52, 211, 153, 0.85)' : 'rgba(52, 211, 153, 0.35)',
+              opacity: hud.medkits > 0 && !medkitUsable ? 0.55 : undefined,
+              boxShadow: medkitUsable ? '0 0 16px rgba(52, 211, 153, 0.35)' : undefined,
+            }}
+          >
+            <MedkitIcon className="w-[54%] h-[54%]" />
+            <span className="absolute -top-1 -right-1 min-w-[20px] h-[20px] px-1 rounded-full bg-slate-950 border border-emerald-400/80 text-[10px] font-mono-num font-bold text-emerald-200 flex items-center justify-center">
+              {hud.medkits}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            tabIndex={-1}
+            onPointerDown={tapAction(onMelee)}
+            disabled={hud.meleeCd > 0.05}
+            aria-label="Útok zblízka (V)"
+            title="Útok zblízka (V)"
+            className="pointer-events-auto tac-touch-btn ez-arc-btn relative overflow-hidden rounded-full flex items-center justify-center text-orange-300 disabled:opacity-60 cursor-pointer touch-none"
+            style={{ borderColor: 'rgba(249, 115, 22, 0.72)' }}
+          >
+            {hud.meleeCd > 0.05 && hud.meleeMaxCd > 0 && (
+              <div
+                className="absolute inset-x-0 bottom-0 bg-slate-950/75 pointer-events-none"
+                style={{ height: `${Math.min(100, (hud.meleeCd / hud.meleeMaxCd) * 100)}%` }}
+              />
+            )}
+            <MeleeIcon className="relative z-10 w-[54%] h-[54%]" />
+            {!hud.isTouchDevice && (
+              <span className="absolute bottom-0.5 right-1.5 text-[9px] font-mono-num font-bold text-orange-200/80">V</span>
+            )}
+          </button>
+        </div>
+
         <button
           type="button"
           tabIndex={-1}
@@ -828,98 +916,6 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   : hud.abilityName.slice(0, 6)}
             </span>
           </span>
-        </button>
-
-        {/* Arc slot 1 (bottom edge, left of Ability): Reload */}
-        <button
-          type="button"
-          tabIndex={-1}
-          onPointerDown={tapAction(onReload)}
-          aria-label="Přebít zbraň"
-          title="Přebít (R)"
-          className="pointer-events-auto tac-touch-btn ez-arc-btn ez-arc-pos--reload rounded-full flex items-center justify-center text-slate-100 cursor-pointer touch-none"
-        >
-          <ReloadIcon className={`w-[54%] h-[54%] ${hud.reloading ? 'animate-spin text-sky-300' : ''}`} />
-          <span className="absolute bottom-0.5 right-1.5 text-[9px] font-mono-num font-bold text-slate-400">R</span>
-        </button>
-
-        {/* Arc slot 2 (lower-mid arc): Hold-and-drag Grenade */}
-        <button
-          type="button"
-          tabIndex={-1}
-          onPointerDown={handleGrenadePointerDown}
-          onPointerMove={handleGrenadePointerMove}
-          onPointerUp={handleGrenadePointerUp}
-          onPointerCancel={handleGrenadePointerCancel}
-          aria-label={`Podrž a táhni pro hod granátu, zbývá ${hud.grenades}`}
-          title="Granát (G) — podrž a táhni směrem hodu"
-          disabled={hud.grenades <= 0}
-          className="pointer-events-auto tac-touch-btn ez-arc-btn ez-arc-btn--grenade ez-arc-pos--grenade rounded-full flex items-center justify-center text-amber-300 disabled:opacity-40 cursor-pointer touch-none"
-          style={{
-            borderColor: grenadeDrag ? '#fbbf24' : 'rgba(245, 158, 11, 0.72)',
-            boxShadow: grenadeDrag
-              ? '0 0 22px rgba(245, 158, 11, 0.7), inset 0 1px 2px rgba(255,255,255,0.25)'
-              : undefined,
-          }}
-        >
-          <GrenadeIcon className="w-[56%] h-[56%]" />
-          <span className="absolute -top-1 -right-1 min-w-[20px] h-[20px] px-1 rounded-full bg-slate-950 border border-amber-400/85 text-[10px] font-mono-num font-bold text-amber-200 flex items-center justify-center">
-            {hud.grenades}
-          </span>
-        </button>
-
-        {/* Arc slot 3: Medkit — heals only when damaged */}
-        <button
-          type="button"
-          tabIndex={-1}
-          onPointerDown={tapAction(onMedkit)}
-          aria-label={
-            hud.medkits <= 0
-              ? 'Nemáš lékárničku'
-              : hud.hp >= hud.maxHp
-                ? 'Lékárnička — máš plné HP'
-                : `Použít lékárničku, zbývá ${hud.medkits}`
-          }
-          title={
-            hud.hp >= hud.maxHp && hud.medkits > 0
-              ? 'Lékárnička (Q) — funguje jen když nemáš full HP'
-              : 'Lékárnička (Q)'
-          }
-          disabled={hud.medkits <= 0}
-          className="pointer-events-auto tac-touch-btn ez-arc-btn ez-arc-pos--medkit rounded-full flex items-center justify-center text-emerald-300 disabled:opacity-40 cursor-pointer touch-none"
-          style={{
-            borderColor: medkitUsable ? 'rgba(52, 211, 153, 0.85)' : 'rgba(52, 211, 153, 0.35)',
-            opacity: hud.medkits > 0 && !medkitUsable ? 0.55 : undefined,
-            boxShadow: medkitUsable ? '0 0 16px rgba(52, 211, 153, 0.35)' : undefined,
-          }}
-        >
-          <MedkitIcon className="w-[54%] h-[54%]" />
-          <span className="absolute -top-1 -right-1 min-w-[20px] h-[20px] px-1 rounded-full bg-slate-950 border border-emerald-400/80 text-[10px] font-mono-num font-bold text-emerald-200 flex items-center justify-center">
-            {hud.medkits}
-          </span>
-        </button>
-
-        {/* Arc slot 4 (right edge, straight above Ability): Real Melee Attack */}
-        <button
-          type="button"
-          tabIndex={-1}
-          onPointerDown={tapAction(onMelee)}
-          disabled={hud.meleeCd > 0.05}
-          aria-label="Útok zblízka (V)"
-          title="Útok zblízka (V)"
-          className="pointer-events-auto tac-touch-btn ez-arc-btn ez-arc-pos--melee relative overflow-hidden rounded-full flex items-center justify-center text-orange-300 disabled:opacity-60 cursor-pointer touch-none"
-          style={{ borderColor: 'rgba(249, 115, 22, 0.72)' }}
-        >
-          {hud.meleeCd > 0.05 && hud.meleeMaxCd > 0 && (
-            <div
-              className="absolute inset-x-0 bottom-0 bg-slate-950/75 pointer-events-none"
-              style={{ height: `${Math.min(100, (hud.meleeCd / hud.meleeMaxCd) * 100)}%` }}
-            />
-          )}
-          <MeleeIcon className="relative z-10 w-[54%] h-[54%]" />
-          {!hud.isTouchDevice && (
-            <span className="absolute bottom-0.5 right-1.5 text-[9px] font-mono-num font-bold text-orange-200/80">V</span>
-          )}
         </button>
       </div>
     </div>

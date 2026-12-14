@@ -3801,7 +3801,7 @@ export class TacticalGameEngine {
       const bob = Math.sin(l.phase) * 0.14;
       l.bundle.iconGroup.position.y = 0.65 + bob;
       l.bundle.iconGroup.rotation.y += dt * 1.4;
-      l.bundle.label.position.y = 1.22 + bob;
+      l.bundle.label.position.y = 1.55 + bob;
       l.bundle.beaconMat.uniforms.uTime.value = this.elapsedTime;
     }
   }
@@ -3947,7 +3947,7 @@ export class TacticalGameEngine {
         }
 
         if (this.isTouchDevice) {
-          // Hard lock: character + flashlight/aim cone always face screen-up.
+          // Touch look already wrote p.angle; keep target in sync so the mesh yaws with aim.
           p.targetAngle = p.angle;
           this.camYaw = touchCameraYawFromFacing(p.angle);
         } else if (this.mouse.active) {
@@ -3975,7 +3975,9 @@ export class TacticalGameEngine {
             : null;
         if (aimTarget !== null) {
           p.targetAngle = aimTarget;
-          p.angle = dampAngle(p.angle, aimTarget, 32, dt);
+          // Snappy turn so the body clearly faces the enemy being shot.
+          p.angle = dampAngle(p.angle, aimTarget, this.isTouchDevice ? 48 : 36, dt);
+          if (this.isTouchDevice) this.camYaw = touchCameraYawFromFacing(p.angle);
         }
         const wantFire =
           aimTarget !== null ||
@@ -4482,7 +4484,7 @@ export class TacticalGameEngine {
       l.bundle.iconGroup.position.y = 0.65 + bob;
       l.bundle.iconGroup.rotation.y += dt * 1.4;
       // Label is a Sprite (camera-facing) — bob with the loot, never spin with the icon.
-      l.bundle.label.position.y = 1.22 + bob;
+      l.bundle.label.position.y = 1.55 + bob;
       const labelMat = l.bundle.label.material as THREE.SpriteMaterial;
       labelMat.opacity = l === this.nearbyPickup ? 1 : 0.92;
       l.bundle.beaconMat.uniforms.uTime.value = this.elapsedTime;
@@ -4896,8 +4898,9 @@ export class TacticalGameEngine {
 
   private updateVisualShadersAndCamera(dt: number): void {
     const p = this.player;
-    if (this.isTouchDevice && this.phase !== 'title' && p) this.applyTouchArenaLock(p);
-    else this.clearArenaLock();
+    // Never glue the player to screen-up — character must visibly yaw with aim.
+    // Follow-cam + mesh rotation from `s.angle` handles both touch and desktop.
+    this.clearArenaLock();
 
     const isDay = this.selectedTimeOfDay === 'day';
     const isPlayingNight = this.phase !== 'title' && !isDay;
@@ -5220,29 +5223,23 @@ export class TacticalGameEngine {
       // Higher optics look farther ahead along aim
       const leadBoost = 0.9 + scope.visionMult * 0.55;
 
-      if (this.touchViewLocked) {
+      // Follow cam for everyone — mesh yaws with `p.angle` (no screen-up visual lock).
+      if (this.isTouchDevice) {
         this.camYaw = touchCameraYawFromFacing(p.angle);
-        this.camFocusX = p.x;
-        this.camFocusZ = p.z;
-        const lead = p.alive && !p.downed ? 1.15 * leadBoost : 0;
-        // Player is held at the scene origin. Screen-up is -Z.
-        this.camera.position.set(sx, camHeight, camDist + sz);
-        this.camera.lookAt(sx * 0.28, 1.55, -lead);
-        this.lockPlayerVisualToScreenUp();
       } else {
         this.camYaw = updateFollowCameraYaw(this.camYaw, p.angle, 0.28, 2.45, 1.65, dt);
-        const lead = p.alive && !p.downed ? 1.95 * leadBoost : 0;
-        const targetX = p.x + Math.cos(this.camYaw) * lead;
-        const targetZ = p.z + Math.sin(this.camYaw) * lead;
-        this.camFocusX = damp(this.camFocusX, targetX, 7.0, dt);
-        this.camFocusZ = damp(this.camFocusZ, targetZ, 7.0, dt);
-        this.camera.position.set(
-          this.camFocusX - Math.cos(this.camYaw) * camDist + sx,
-          camHeight,
-          this.camFocusZ - Math.sin(this.camYaw) * camDist + sz,
-        );
-        this.camera.lookAt(this.camFocusX + sx * 0.28, 1.55, this.camFocusZ + sz * 0.28);
       }
+      const lead = p.alive && !p.downed ? 1.95 * leadBoost : 0;
+      const targetX = p.x + Math.cos(this.camYaw) * lead;
+      const targetZ = p.z + Math.sin(this.camYaw) * lead;
+      this.camFocusX = damp(this.camFocusX, targetX, 7.0, dt);
+      this.camFocusZ = damp(this.camFocusZ, targetZ, 7.0, dt);
+      this.camera.position.set(
+        this.camFocusX - Math.cos(this.camYaw) * camDist + sx,
+        camHeight,
+        this.camFocusZ - Math.sin(this.camYaw) * camDist + sz,
+      );
+      this.camera.lookAt(this.camFocusX + sx * 0.28, 1.35, this.camFocusZ + sz * 0.28);
     }
 
     // Shadow frustum: keep keyLight completely static in lobby so DOV shadows never swim/jitter!

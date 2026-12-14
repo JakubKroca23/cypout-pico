@@ -1001,28 +1001,30 @@ function lootLabelText(type: LootType, weaponKey?: WeaponKey): string {
 
 function createLootLabelSprite(text: string, colorHex: string): THREE.Sprite {
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 64;
+  canvas.width = 512;
+  canvas.height = 128;
   const ctx = canvas.getContext('2d')!;
-  ctx.clearRect(0, 0, 256, 64);
+  ctx.clearRect(0, 0, 512, 128);
 
-  const padX = 14;
-  ctx.font = 'bold 28px "Segoe UI", "Arial Narrow", Arial, sans-serif';
+  const padX = 28;
+  ctx.font = 'bold 52px "Segoe UI", "Arial Narrow", Arial, sans-serif';
   const metrics = ctx.measureText(text);
-  const tw = Math.min(228, metrics.width);
+  const tw = Math.min(456, metrics.width);
   const boxW = tw + padX * 2;
-  const boxX = (256 - boxW) / 2;
+  const boxX = (512 - boxW) / 2;
+  const boxY = 22;
+  const boxH = 84;
 
-  ctx.fillStyle = 'rgba(7, 12, 18, 0.82)';
+  ctx.fillStyle = 'rgba(7, 12, 18, 0.88)';
   ctx.strokeStyle = colorHex;
-  ctx.lineWidth = 3;
-  const r = 12;
+  ctx.lineWidth = 5;
+  const r = 22;
   ctx.beginPath();
-  ctx.moveTo(boxX + r, 12);
-  ctx.arcTo(boxX + boxW, 12, boxX + boxW, 52, r);
-  ctx.arcTo(boxX + boxW, 52, boxX, 52, r);
-  ctx.arcTo(boxX, 52, boxX, 12, r);
-  ctx.arcTo(boxX, 12, boxX + boxW, 12, r);
+  ctx.moveTo(boxX + r, boxY);
+  ctx.arcTo(boxX + boxW, boxY, boxX + boxW, boxY + boxH, r);
+  ctx.arcTo(boxX + boxW, boxY + boxH, boxX, boxY + boxH, r);
+  ctx.arcTo(boxX, boxY + boxH, boxX, boxY, r);
+  ctx.arcTo(boxX, boxY, boxX + boxW, boxY, r);
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
@@ -1030,7 +1032,7 @@ function createLootLabelSprite(text: string, colorHex: string): THREE.Sprite {
   ctx.fillStyle = '#f8fafc';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text, 128, 33, 228);
+  ctx.fillText(text, 256, 66, 456);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -1042,8 +1044,8 @@ function createLootLabelSprite(text: string, colorHex: string): THREE.Sprite {
     depthTest: true,
   });
   const sprite = new THREE.Sprite(mat);
-  sprite.scale.set(1.55, 0.39, 1);
-  sprite.position.y = 1.22;
+  sprite.scale.set(2.85, 0.72, 1);
+  sprite.position.y = 1.55;
   sprite.center.set(0.5, 0.5);
   return sprite;
 }
