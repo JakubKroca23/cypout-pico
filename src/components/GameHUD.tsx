@@ -1,12 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { SCOPES, WEAPONS, type HudSnapshot, type ScopeLevel } from '../game/types';
 import {
+  AbilityIcon,
   GrenadeIcon,
   MedkitIcon,
   MeleeIcon,
   PauseIcon,
   ReloadIcon,
-  ShieldIcon,
   SoundOffIcon,
   SoundOnIcon,
   WeaponSilhouette,
@@ -62,8 +62,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     curY: number;
   } | null>(null);
 
-  const GRENADE_DRAG_MAX = 110;
-  const GRENADE_DRAG_THRESHOLD = 14;
+  const GRENADE_DRAG_MAX = 140;
+  const GRENADE_DRAG_THRESHOLD = 12;
 
   const handleGrenadePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (hud.grenades <= 0) return;
@@ -74,7 +74,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     const cy = rect.top + rect.height / 2;
     e.currentTarget.setPointerCapture(e.pointerId);
     setGrenadeDrag({ pointerId: e.pointerId, originX: cx, originY: cy, curX: e.clientX, curY: e.clientY });
-    onGrenadeAimPreview(true, 0, 1, 0.55);
+    onGrenadeAimPreview(true, 0, 1, 0.4);
   };
 
   const handleGrenadePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -147,10 +147,19 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const abilityActive = hud.abilityTimer > 0;
   const abilityCdPct =
     hud.abilityMaxCd > 0 ? Math.max(0, Math.min(100, (hud.abilityCd / hud.abilityMaxCd) * 100)) : 0;
+  const medkitUsable = hud.medkits > 0 && hud.hp < hud.maxHp && !hud.downed;
 
   const isLowHp = !hud.downed && hpPct > 0 && hpPct <= 30;
   const blurAfterClick = (fn: () => void) => (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
+    fn();
+    e.currentTarget.blur();
+  };
+  /** Touch-safe tap: canvas never sees the pointer, click still works on desktop. */
+  const tapAction = (fn: () => void) => (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.stopPropagation();
+    e.preventDefault();
     fn();
     e.currentTarget.blur();
   };
@@ -542,25 +551,54 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
       {hud.downed && (
         <div
-          className="fixed top-[42%] left-1/2 -translate-x-1/2 -translate-y-1/2 px-4 py-2 rounded tac-hud-surface flex flex-col items-center gap-1 min-w-[220px] max-w-[90vw]"
+          className="fixed top-[38%] left-1/2 -translate-x-1/2 -translate-y-1/2 px-4 py-3 rounded tac-hud-surface flex flex-col items-center gap-2.5 min-w-[240px] max-w-[90vw] pointer-events-auto"
           style={{ borderColor: 'rgba(239, 68, 68, 0.65)' }}
         >
           <span className="font-display font-bold text-xs tracking-[0.14em] text-red-400 uppercase text-center">
-            {hud.reviveProgress > 0
+            {hud.reviveProgress > 0.02
               ? 'SELF-REZ… VSTÁVEJ CYPU'
               : hud.selfRezAvailable
-                ? 'LEŽÍŠ JAKO CYP — MEZERNÍK = SELF-REZ'
+                ? 'LEŽÍŠ JAKO CYP'
                 : 'LEŽÍŠ JAKO CYP — SELF-REZ UŽ NENÍ'}
           </span>
           <div className="w-full h-1.5 bg-slate-800 rounded-sm overflow-hidden">
             <div
               className="h-full transition-all"
               style={{
-                width: `${hud.reviveProgress > 0 ? hud.reviveProgress * 100 : Math.max(0, hud.bleedHp)}%`,
-                background: hud.reviveProgress > 0 ? '#34d399' : '#ef4444',
+                width: `${hud.reviveProgress > 0.02 ? hud.reviveProgress * 100 : Math.max(0, hud.bleedHp)}%`,
+                background: hud.reviveProgress > 0.02 ? '#34d399' : '#ef4444',
               }}
             />
           </div>
+          {hud.selfRezAvailable && (
+            <button
+              type="button"
+              tabIndex={-1}
+              onPointerDown={tapAction(onAbility)}
+              disabled={hud.reviveProgress > 0.02}
+              aria-label="Self-rez — vstaň"
+              title="Self-rez (Mezerník)"
+              className="pointer-events-auto tac-touch-btn relative w-full min-h-[3.4rem] sm:min-h-[3.8rem] rounded-xl flex items-center justify-center gap-2 px-4 text-emerald-100 cursor-pointer touch-none disabled:opacity-80 disabled:cursor-default overflow-hidden"
+              style={{
+                borderColor: hud.reviveProgress > 0.02 ? 'rgba(52, 211, 153, 0.9)' : 'rgba(52, 211, 153, 0.75)',
+                background:
+                  'radial-gradient(circle at 35% 25%, rgba(16, 185, 129, 0.45), rgba(6, 24, 18, 0.95))',
+                boxShadow: '0 0 22px rgba(52, 211, 153, 0.35)',
+              }}
+            >
+              {hud.reviveProgress > 0.02 && (
+                <div
+                  className="absolute inset-y-0 left-0 bg-emerald-400/25 pointer-events-none"
+                  style={{ width: `${hud.reviveProgress * 100}%` }}
+                />
+              )}
+              <span className="relative z-10 font-display font-bold text-sm sm:text-base tracking-[0.16em] uppercase">
+                {hud.reviveProgress > 0.02
+                  ? `VSTÁVÁM ${Math.round(hud.reviveProgress * 100)}%`
+                  : 'SELF-REZ'}
+              </span>
+            </button>
+          )}
         </div>
       )}
 
@@ -629,43 +667,6 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           />
         </div>
       )}
-
-      {/* Fixed upper-right fire zone: finger in this band = shoot; lower right = aim only */}
-      {hud.isTouchDevice && hud.phase === 'playing' && (() => {
-        const firing = !!hud.rightStick.firing;
-        const active = !!hud.rightStick.active;
-        const depth = Math.max(0, Math.min(1, hud.rightStick.pushUpRatio ?? 0));
-        return (
-          <div className="fixed inset-0 pointer-events-none z-30" aria-hidden="true">
-            <div
-              className="absolute top-0 right-0 w-1/2 transition-colors duration-100"
-              style={{
-                height: '30%',
-                background: firing
-                  ? `linear-gradient(180deg, rgba(249,115,22,${0.22 + depth * 0.18}) 0%, rgba(251,146,60,0.08) 70%, transparent 100%)`
-                  : active
-                    ? 'linear-gradient(180deg, rgba(56,189,248,0.12) 0%, rgba(56,189,248,0.04) 65%, transparent 100%)'
-                    : 'linear-gradient(180deg, rgba(148,163,184,0.07) 0%, transparent 85%)',
-                borderBottom: firing
-                  ? '1.5px solid rgba(253, 224, 71, 0.7)'
-                  : '1px dashed rgba(148, 186, 224, 0.35)',
-                boxShadow: firing ? 'inset 0 0 28px rgba(249, 115, 22, 0.25)' : 'none',
-              }}
-            />
-            <div
-              className="absolute right-[12%] top-[max(10px,env(safe-area-inset-top,0px))] px-2 py-0.5 rounded-full font-mono-num text-[9px] font-bold tracking-wider uppercase"
-              style={{
-                background: firing ? 'rgba(234, 88, 12, 0.92)' : 'rgba(11, 17, 25, 0.72)',
-                border: `1px solid ${firing ? '#fde047' : 'rgba(148, 186, 224, 0.4)'}`,
-                color: firing ? '#fffbeb' : '#bae6fd',
-                boxShadow: firing ? '0 0 14px rgba(249, 115, 22, 0.85)' : 'none',
-              }}
-            >
-              {firing ? 'PALBA' : 'STŘELBA'}
-            </div>
-          </div>
-        );
-      })()}
 
       {/* Grenade hold-and-drag directional aim overlay */}
       {grenadeDrag && (() => {
@@ -786,26 +787,29 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       </div>
 
       {/* ================================================================ */}
-      {/* RIGHT: Ergonomic bottom-right quarter-circle arc (mobile shooter) */}
+      {/* RIGHT: Compact combat cluster — bigger buttons, tighter spacing  */}
       {/* Container is pointer-events-none so empty space passes to aim!    */}
       {/* ================================================================ */}
-      <div className="pointer-events-none ez-combat-arc fixed right-6 sm:right-9 bottom-5 sm:bottom-8">
-        {/* Corner anchor: Primary Ability button */}
+      <div className="pointer-events-none ez-combat-arc fixed right-2 sm:right-4 bottom-2 sm:bottom-4">
+        {/* Corner anchor: Ability (lightning — distinct from medkit/shield) */}
         <button
           type="button"
           tabIndex={-1}
-          onClick={blurAfterClick(onAbility)}
+          onPointerDown={tapAction(onAbility)}
           aria-label={`Aktivovat schopnost ${hud.abilityName}`}
           title={`${hud.abilityName} (Mezerník)`}
-          className="pointer-events-auto tac-touch-btn ez-arc-anchor relative rounded-full flex items-center justify-center overflow-hidden cursor-pointer"
+          className="pointer-events-auto tac-touch-btn ez-arc-anchor relative rounded-full flex items-center justify-center overflow-hidden cursor-pointer touch-none"
           style={{
-            borderColor: abilityActive ? '#34d399' : abilityReady ? '#38bdf8' : 'rgba(148, 186, 224, 0.28)',
-            color: abilityActive ? '#6ee7b7' : abilityReady ? '#7dd3fc' : '#64748b',
+            borderColor: abilityActive ? '#fbbf24' : abilityReady ? '#c084fc' : 'rgba(192, 132, 252, 0.35)',
+            color: abilityActive ? '#fde68a' : abilityReady ? '#e9d5ff' : '#64748b',
             boxShadow: abilityActive
-              ? '0 0 22px rgba(52, 211, 153, 0.5)'
+              ? '0 0 26px rgba(251, 191, 36, 0.55)'
               : abilityReady
-                ? '0 0 18px rgba(56, 189, 248, 0.35)'
+                ? '0 0 20px rgba(192, 132, 252, 0.45)'
                 : undefined,
+            background: abilityReady || abilityActive
+              ? 'radial-gradient(circle at 35% 28%, rgba(88, 28, 135, 0.88), rgba(15, 10, 28, 0.96))'
+              : undefined,
           }}
         >
           {!abilityReady && !abilityActive && (
@@ -815,17 +819,14 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             />
           )}
           <span className="relative z-10 flex flex-col items-center justify-center gap-0.5">
-            <ShieldIcon className="w-6 h-6 sm:w-7 sm:h-7" />
-            {!abilityReady && !abilityActive && (
-              <span className="font-mono-num text-[10px] font-bold text-slate-100 leading-none">
-                {Math.ceil(hud.abilityCd)}s
-              </span>
-            )}
-            {abilityActive && (
-              <span className="font-mono-num text-[10px] font-bold text-emerald-300 leading-none">
-                {hud.abilityTimer.toFixed(1)}s
-              </span>
-            )}
+            <AbilityIcon className="w-7 h-7 sm:w-8 sm:h-8" />
+            <span className="font-mono-num text-[9px] font-bold leading-none tracking-wide uppercase opacity-90">
+              {abilityActive
+                ? `${hud.abilityTimer.toFixed(1)}s`
+                : !abilityReady
+                  ? `${Math.ceil(hud.abilityCd)}s`
+                  : hud.abilityName.slice(0, 6)}
+            </span>
           </span>
         </button>
 
@@ -833,10 +834,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         <button
           type="button"
           tabIndex={-1}
-          onClick={blurAfterClick(onReload)}
+          onPointerDown={tapAction(onReload)}
           aria-label="Přebít zbraň"
           title="Přebít (R)"
-          className="pointer-events-auto tac-touch-btn ez-arc-btn ez-arc-pos--reload rounded-full flex items-center justify-center text-slate-100 cursor-pointer"
+          className="pointer-events-auto tac-touch-btn ez-arc-btn ez-arc-pos--reload rounded-full flex items-center justify-center text-slate-100 cursor-pointer touch-none"
         >
           <ReloadIcon className={`w-[54%] h-[54%] ${hud.reloading ? 'animate-spin text-sky-300' : ''}`} />
           <span className="absolute bottom-0.5 right-1.5 text-[9px] font-mono-num font-bold text-slate-400">R</span>
@@ -867,16 +868,30 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </span>
         </button>
 
-        {/* Arc slot 3 (upper-mid arc): Medkit */}
+        {/* Arc slot 3: Medkit — heals only when damaged */}
         <button
           type="button"
           tabIndex={-1}
-          onClick={blurAfterClick(onMedkit)}
-          aria-label={`Použít lékárničku, zbývá ${hud.medkits}`}
-          title="Lékárnička (Q)"
+          onPointerDown={tapAction(onMedkit)}
+          aria-label={
+            hud.medkits <= 0
+              ? 'Nemáš lékárničku'
+              : hud.hp >= hud.maxHp
+                ? 'Lékárnička — máš plné HP'
+                : `Použít lékárničku, zbývá ${hud.medkits}`
+          }
+          title={
+            hud.hp >= hud.maxHp && hud.medkits > 0
+              ? 'Lékárnička (Q) — funguje jen když nemáš full HP'
+              : 'Lékárnička (Q)'
+          }
           disabled={hud.medkits <= 0}
-          className="pointer-events-auto tac-touch-btn ez-arc-btn ez-arc-pos--medkit rounded-full flex items-center justify-center text-emerald-300 disabled:opacity-40 cursor-pointer"
-          style={{ borderColor: 'rgba(52, 211, 153, 0.6)' }}
+          className="pointer-events-auto tac-touch-btn ez-arc-btn ez-arc-pos--medkit rounded-full flex items-center justify-center text-emerald-300 disabled:opacity-40 cursor-pointer touch-none"
+          style={{
+            borderColor: medkitUsable ? 'rgba(52, 211, 153, 0.85)' : 'rgba(52, 211, 153, 0.35)',
+            opacity: hud.medkits > 0 && !medkitUsable ? 0.55 : undefined,
+            boxShadow: medkitUsable ? '0 0 16px rgba(52, 211, 153, 0.35)' : undefined,
+          }}
         >
           <MedkitIcon className="w-[54%] h-[54%]" />
           <span className="absolute -top-1 -right-1 min-w-[20px] h-[20px] px-1 rounded-full bg-slate-950 border border-emerald-400/80 text-[10px] font-mono-num font-bold text-emerald-200 flex items-center justify-center">
@@ -888,11 +903,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         <button
           type="button"
           tabIndex={-1}
-          onClick={blurAfterClick(onMelee)}
+          onPointerDown={tapAction(onMelee)}
           disabled={hud.meleeCd > 0.05}
           aria-label="Útok zblízka (V)"
           title="Útok zblízka (V)"
-          className="pointer-events-auto tac-touch-btn ez-arc-btn ez-arc-pos--melee relative overflow-hidden rounded-full flex items-center justify-center text-orange-300 disabled:opacity-60 cursor-pointer"
+          className="pointer-events-auto tac-touch-btn ez-arc-btn ez-arc-pos--melee relative overflow-hidden rounded-full flex items-center justify-center text-orange-300 disabled:opacity-60 cursor-pointer touch-none"
           style={{ borderColor: 'rgba(249, 115, 22, 0.72)' }}
         >
           {hud.meleeCd > 0.05 && hud.meleeMaxCd > 0 && (

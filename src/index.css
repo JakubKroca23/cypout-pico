@@ -320,16 +320,15 @@
 }
 
 /*
- * Ergonomic bottom-right quarter-circle arc for combat buttons.
- * Radius R is sized so chord distance (0.518 * R) always leaves a clear ~0.9rem gap.
+ * Compact bottom-right combat cluster: big buttons, short arc (close together).
  */
 .ez-combat-arc {
-  --arc-r: 7.4rem;
-  --anchor-sz: 3.6rem;
-  --btn-sz: 2.85rem;
-  --grenade-sz: 3.1rem;
-  width: calc(var(--arc-r) + var(--btn-sz) + 0.5rem);
-  height: calc(var(--arc-r) + var(--btn-sz) + 2.6rem);
+  --arc-r: 6.35rem;
+  --anchor-sz: 4.9rem;
+  --btn-sz: 4.35rem;
+  --grenade-sz: 4.65rem;
+  width: calc(var(--arc-r) + var(--btn-sz) + 0.55rem);
+  height: calc(var(--arc-r) + var(--btn-sz) + 2.4rem);
   margin-bottom: env(safe-area-inset-bottom, 0px);
 }
 
@@ -355,16 +354,16 @@
 /* 0° (bottom edge, left of Ability) */
 .ez-arc-pos--reload {
   right: calc(var(--arc-r) * 1.0);
-  bottom: 0.2rem;
+  bottom: 0.1rem;
 }
 
-/* 30° along quarter-circle arc */
+/* ~30° */
 .ez-arc-pos--grenade {
   right: calc(var(--arc-r) * 0.866);
   bottom: calc(var(--arc-r) * 0.5);
 }
 
-/* 60° along quarter-circle arc */
+/* ~60° */
 .ez-arc-pos--medkit {
   right: calc(var(--arc-r) * 0.5);
   bottom: calc(var(--arc-r) * 0.866);
@@ -372,15 +371,14 @@
 
 /* 90° (right edge, straight above Ability) */
 .ez-arc-pos--melee {
-  right: 0.2rem;
+  right: 0.1rem;
   bottom: calc(var(--arc-r) * 1.0);
 }
 
-/* AUTO pill tucked cleanly above Melee along right edge */
 .ez-arc-auto {
   position: absolute;
   right: 0;
-  bottom: calc(var(--arc-r) * 1.0 + var(--btn-sz) + 0.65rem);
+  bottom: calc(var(--arc-r) * 1.0 + var(--btn-sz) + 0.55rem);
   height: 1.75rem;
   padding-inline: 0.6rem;
   font-size: 10px;
@@ -393,10 +391,10 @@
 
 @media (min-height: 480px) {
   .ez-combat-arc {
-    --arc-r: 8.4rem;
-    --anchor-sz: 4.1rem;
-    --btn-sz: 3.25rem;
-    --grenade-sz: 3.5rem;
+    --arc-r: 7.15rem;
+    --anchor-sz: 5.45rem;
+    --btn-sz: 4.85rem;
+    --grenade-sz: 5.15rem;
   }
 
   .ez-arc-auto {
@@ -413,10 +411,10 @@
 
 @media (min-height: 700px) {
   .ez-combat-arc {
-    --arc-r: 9.2rem;
-    --anchor-sz: 4.5rem;
-    --btn-sz: 3.55rem;
-    --grenade-sz: 3.85rem;
+    --arc-r: 7.85rem;
+    --anchor-sz: 5.85rem;
+    --btn-sz: 5.2rem;
+    --grenade-sz: 5.5rem;
   }
 
   .ez-minimap {

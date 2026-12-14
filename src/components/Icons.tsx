@@ -515,3 +515,10 @@ export const ShieldIcon: React.FC<{ className?: string }> = ({ className = 'w-5 
     <path d="M9.5 12.2l1.8 1.8 3.4-3.6" strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 );
+
+/** Distinct ability / ultimate glyph (not a shield — that read as heal). */
+export const AbilityIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={className} aria-hidden="true">
+    <path d="M13 2L6 13h5l-1 9 8-12h-5l0-8z" strokeLinejoin="round" strokeLinecap="round" />
+  </svg>
+);

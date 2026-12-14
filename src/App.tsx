@@ -40,7 +40,7 @@ export default function App() {
   const matchLoadGenRef = useRef(0);
 
   const [selectedClass, setSelectedClass] = useState<ClassKey>('assault');
-  const [selectedMap, setSelectedMap] = useState<MapKey>('yard');
+  const [selectedMap, setSelectedMap] = useState<MapKey>('dov');
   const [selectedTimeOfDay, setSelectedTimeOfDay] = useState<TimeOfDay>('night');
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [records, setRecords] = useState<SavedRecords>(() => loadRecords());
@@ -104,9 +104,15 @@ export default function App() {
       const params = new URLSearchParams(window.location.search);
       const rawMap = params.get('map');
       const paramMap: MapKey =
-        rawMap === 'dov' ? 'dov' : rawMap === 'stodolni' ? 'stodolni' : rawMap === 'bazaly' ? 'bazaly' : 'yard';
+        rawMap === 'yard'
+          ? 'yard'
+          : rawMap === 'stodolni'
+            ? 'stodolni'
+            : rawMap === 'bazaly'
+              ? 'bazaly'
+              : 'dov';
       const paramTime: TimeOfDay = params.get('time') === 'day' ? 'day' : 'night';
-      if (paramMap !== 'yard') {
+      if (rawMap) {
         setSelectedMap(paramMap);
         engine.setSelectedMap(paramMap);
       }

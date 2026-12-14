@@ -203,6 +203,9 @@ interface GrenadeEntity {
   vy: number;
   vz: number;
   fuse: number;
+  targetX: number;
+  targetZ: number;
+  grounded: boolean;
   ownerId: number;
   teamId: number;
   mesh: THREE.Group;
@@ -318,30 +321,6 @@ function detectSoftwareWebGL(): boolean {
 
 /** Touch look: radians of yaw per horizontal pixel of finger movement. */
 const TOUCH_LOOK_RAD_PER_PX = 0.0048;
-/** Top fraction of the screen that is the right-side fire zone (finger inside = shoot). */
-const TOUCH_FIRE_ZONE_TOP_FRAC = 0.30;
-/** Small hysteresis below the fire line so edge flicker does not chatter. */
-const TOUCH_FIRE_ZONE_RELEASE_FRAC = 0.34;
-
-function touchFireZoneBottomY(screenH: number): number {
-  return screenH * TOUCH_FIRE_ZONE_TOP_FRAC;
-}
-
-function updateRightPadFireFromY(
-  stick: { firing: boolean; pushUpRatio: number },
-  clientY: number,
-  screenH: number,
-): void {
-  const fireBottom = touchFireZoneBottomY(screenH);
-  const releaseBottom = screenH * TOUCH_FIRE_ZONE_RELEASE_FRAC;
-  if (!stick.firing && clientY <= fireBottom) {
-    stick.firing = true;
-  } else if (stick.firing && clientY > releaseBottom) {
-    stick.firing = false;
-  }
-  // 0 below the zone → 1 at the very top of the screen (HUD fill depth).
-  stick.pushUpRatio = clientY >= fireBottom ? 0 : clamp((fireBottom - clientY) / Math.max(1, fireBottom), 0, 1);
-}
 
 export class TacticalGameEngine {
   private mountEl: HTMLElement;
@@ -379,7 +358,7 @@ export class TacticalGameEngine {
   private dovGroundTexture: THREE.CanvasTexture | null = null;
   private stodolniGroundTexture: THREE.CanvasTexture | null = null;
   private bazalyGroundTexture: THREE.CanvasTexture | null = null;
-  private selectedMap: MapKey = 'yard';
+  private selectedMap: MapKey = 'dov';
   private titleStep: 'class' | 'map' = 'class';
   private builtLobbyMap: MapKey | null = null;
   private mapPreviewYaw = 0.65;
@@ -1167,7 +1146,7 @@ export class TacticalGameEngine {
     }
     const worldDir = this.screenDirToWorldXZ(screenX / len, screenY / len);
     const wLen = Math.hypot(worldDir.x, worldDir.z) || 1;
-    const dist = 4.5 + clamp(power, 0, 1) * 14.0;
+    const dist = 3.5 + clamp(power, 0, 1) * 18.0;
     const tx = p.x + (worldDir.x / wLen) * dist;
     const tz = p.z + (worldDir.z / wLen) * dist;
     this.throwGrenade(p, tx, tz);
@@ -2167,7 +2146,7 @@ export class TacticalGameEngine {
       lootPositions.every((p) => dist2D(p.x, p.z, x, z) >= minDist);
 
     const spawnLoot = (x: number, z: number, type: LootType, weaponKey?: WeaponKey, scopeLevel?: ScopeLevel) => {
-      if (!lootClearOf(x, z, 2.8)) return false;
+      if (!lootClearOf(x, z, 2.1)) return false;
       const bundle = createLootMesh(type, weaponKey);
       bundle.group.position.set(x, 0, z);
       this.worldGroup.add(bundle.group);
@@ -2211,14 +2190,14 @@ export class TacticalGameEngine {
     const playerSpawnX = Math.cos(spawnBaseAngle) * playerSpawnRad;
     const playerSpawnZ = Math.sin(spawnBaseAngle) * playerSpawnRad;
 
-    // Starter kit near player's drop
+    // Starter kit near player's drop (extra weapons/ammo so the first gun is easy to find)
     const starterPool: LootType[] = [
-      'weapon', 'medkit', 'armor', 'ammo', 'grenade', 'stim', 'overcharge', 'silencer',
+      'weapon', 'weapon', 'ammo', 'ammo', 'medkit', 'armor', 'grenade', 'stim', 'overcharge', 'silencer',
     ];
     const shuffledStarter = starterPool.slice().sort(() => Math.random() - 0.5);
     for (let si = 0; si < shuffledStarter.length; si++) {
       const a = (si / shuffledStarter.length) * Math.PI * 2 + Math.random() * 0.5;
-      const dist = 3.0 + Math.random() * 5.5;
+      const dist = 2.4 + Math.random() * 4.8;
       const lt = shuffledStarter[si];
       trySpawnNear(
         playerSpawnX + Math.cos(a) * dist,
@@ -2244,11 +2223,11 @@ export class TacticalGameEngine {
       .slice()
       .sort(() => Math.random() - 0.5);
     const coverLootTable: LootType[] = [
-      'ammo', 'ammo', 'medkit', 'stim', 'armor', 'grenade', 'weapon',
-      'scope', 'overcharge', 'silencer', 'ammo', 'medkit',
+      'ammo', 'ammo', 'ammo', 'weapon', 'weapon', 'medkit', 'stim', 'armor', 'grenade',
+      'scope', 'overcharge', 'silencer', 'ammo', 'medkit', 'weapon',
     ];
     let coverLootI = 0;
-    const coverLootCap = 42;
+    const coverLootCap = 58;
     for (const obs of coverAnchors) {
       if (coverLootI >= coverLootCap) break;
       const picks = obs.type === 'building' || obs.type === 'container' ? 2 : 1;
@@ -2272,10 +2251,10 @@ export class TacticalGameEngine {
 
     // Ring drops across the yard (richer than original, calmer than peak density)
     const ringLoot: { r: number; count: number; table: LootType[] }[] = [
-      { r: 12, count: 8, table: ['ammo', 'medkit', 'stim', 'weapon', 'armor', 'grenade'] },
-      { r: 22, count: 12, table: ['ammo', 'medkit', 'stim', 'weapon', 'armor', 'overcharge', 'silencer', 'scope'] },
-      { r: 34, count: 12, table: ['weapon', 'scope', 'stim', 'ammo', 'grenade', 'armor', 'overcharge', 'medkit'] },
-      { r: 46, count: 10, table: ['weapon', 'scope', 'medkit', 'stim', 'ammo', 'armor', 'silencer'] },
+      { r: 12, count: 12, table: ['ammo', 'ammo', 'medkit', 'stim', 'weapon', 'weapon', 'armor', 'grenade'] },
+      { r: 22, count: 16, table: ['ammo', 'ammo', 'medkit', 'stim', 'weapon', 'weapon', 'armor', 'overcharge', 'silencer', 'scope'] },
+      { r: 34, count: 16, table: ['weapon', 'weapon', 'scope', 'stim', 'ammo', 'grenade', 'armor', 'overcharge', 'medkit'] },
+      { r: 46, count: 14, table: ['weapon', 'scope', 'medkit', 'stim', 'ammo', 'ammo', 'armor', 'silencer', 'grenade'] },
     ];
     for (const ring of ringLoot) {
       for (let i = 0; i < ring.count; i++) {
@@ -2889,7 +2868,15 @@ export class TacticalGameEngine {
   }
 
   private useMedkit(s: SoldierEntity): void {
-    if (!s.alive || s.downed || s.medkits <= 0 || s.hp >= s.maxHp) return;
+    if (!s.alive || s.downed) return;
+    if (s.medkits <= 0) {
+      if (s.isPlayer) this.showToast('NEMÁŠ LÉKÁRNIČKU TY VOLE');
+      return;
+    }
+    if (s.hp >= s.maxHp) {
+      if (s.isPlayer) this.showToast('MÁŠ FULL HP — LÉKÁRNA AŽ AŽ BUDEŠ ZRANĚNEJ');
+      return;
+    }
     s.medkits--;
     s.hp = Math.min(s.maxHp, s.hp + 58);
     for (let i = 0; i < 14; i++) {
@@ -2909,8 +2896,18 @@ export class TacticalGameEngine {
     s.grenades--;
     const dx = tx - s.x;
     const dz = tz - s.z;
-    const d = clamp(Math.hypot(dx, dz), 3, 19);
+    const d = clamp(Math.hypot(dx, dz), 2.5, 22);
     const a = Math.atan2(dz, dx);
+    // Face the throw direction so the character matches the lob.
+    s.targetAngle = a;
+    s.angle = a;
+
+    // Ballistic flight time scales with range — lands near the aim ring.
+    const flight = clamp(0.55 + d * 0.032, 0.7, 1.25);
+    const startY = 1.15;
+    const landY = 0.22;
+    const gAcc = 18;
+    const vy = (landY - startY) / flight + 0.5 * gAcc * flight;
 
     const mesh = new THREE.Group();
     const body = new THREE.Mesh(
@@ -2920,32 +2917,35 @@ export class TacticalGameEngine {
     const led = new THREE.Mesh(new THREE.SphereGeometry(0.08, 6, 6), new THREE.MeshBasicMaterial({ color: 0xff3838 }));
     led.position.y = 0.22;
     mesh.add(body, led);
-    mesh.position.set(s.x + Math.cos(a) * 0.8, 1.1, s.z + Math.sin(a) * 0.8);
+    mesh.position.set(s.x + Math.cos(a) * 0.85, startY, s.z + Math.sin(a) * 0.85);
     this.fxGroup.add(mesh);
 
-    // Clear 0.65s+ visual telegraph ring on ground
+    // Landing telegraph stays on the aimed spot (not glued to the flying mesh).
     const ringMesh = new THREE.Mesh(
-      new THREE.RingGeometry(7.2, 7.6, 36),
+      new THREE.RingGeometry(2.4, 2.75, 40),
       new THREE.MeshBasicMaterial({
         color: 0xef4444,
         transparent: true,
-        opacity: 0.42,
+        opacity: 0.55,
         side: THREE.DoubleSide,
         depthWrite: false,
       }),
     );
     ringMesh.rotation.x = -Math.PI / 2;
-    ringMesh.position.set(tx, 0.06, tz);
+    ringMesh.position.set(tx, 0.07, tz);
     this.fxGroup.add(ringMesh);
 
     this.grenades.push({
       x: mesh.position.x,
-      y: 1.1,
+      y: startY,
       z: mesh.position.z,
-      vx: Math.cos(a) * (d / 1.05),
-      vy: 6.4,
-      vz: Math.sin(a) * (d / 1.05),
-      fuse: 1.75,
+      vx: (tx - mesh.position.x) / flight,
+      vy,
+      vz: (tz - mesh.position.z) / flight,
+      fuse: flight + 0.28,
+      targetX: tx,
+      targetZ: tz,
+      grounded: false,
       ownerId: s.id,
       teamId: s.teamId,
       mesh,
@@ -3171,14 +3171,10 @@ export class TacticalGameEngine {
 
     if (dCam < 38) {
       const factor = 1 - dCam / 38;
-      this.trauma = Math.min(1, this.trauma + 0.55 * factor);
-      // Only first blast in a chain gets hitstop — stacked freezes feel like a full hitch
-      if (this.explosionsThisFrame === 1) {
-        this.hitstopTimer = Math.max(this.hitstopTimer, 0.028 * factor);
-      }
+      this.trauma = Math.min(0.72, this.trauma + 0.28 * factor);
       this.blastLight.position.set(x, 2.4, z);
-      this.blastLightIntensity = Math.max(this.blastLightIntensity, 28 * factor);
-      if (this.explosionsThisFrame === 1) triggerHaptic([30, 18, 35]);
+      this.blastLightIntensity = Math.max(this.blastLightIntensity, 22 * factor);
+      if (this.explosionsThisFrame === 1) triggerHaptic([22, 12, 22]);
     }
 
     this.queueDecal(x, z, radius * 0.85, 'scorch');
@@ -3187,7 +3183,7 @@ export class TacticalGameEngine {
       this.spawnSonarRipple(x, z, radius * 1.4, true);
     }
 
-    const sparkCount = dCam > 40 ? 6 : dCam > 24 ? 10 : 16;
+    const sparkCount = dCam > 40 ? 4 : dCam > 24 ? 7 : 11;
     for (let i = 0; i < sparkCount; i++) {
       const a = Math.random() * Math.PI * 2;
       const sp = 5 + Math.random() * 14;
@@ -3422,13 +3418,16 @@ export class TacticalGameEngine {
 
     if (attacker && attacker.isPlayer && target.teamId !== 0) {
       this.kills++;
-      this.hitstopTimer = Math.max(this.hitstopTimer, 0.05);
-      this.trauma = Math.min(1, this.trauma + 0.35);
-      for (let i = 0; i < 10; i++) {
+      this.hitstopTimer = 0;
+      this.trauma = Math.min(0.65, this.trauma + 0.18);
+      for (let i = 0; i < 5; i++) {
         const a = Math.random() * Math.PI * 2;
-        this.spawnParticle(attacker.x, 1.0, attacker.z, Math.cos(a) * 3.5, 2.8, Math.sin(a) * 3.5, 0.4, 0.9, '#facc15', -1);
+        this.spawnParticle(attacker.x, 1.0, attacker.z, Math.cos(a) * 3.5, 2.8, Math.sin(a) * 3.5, 0.35, 0.85, '#facc15', -1);
       }
-      this.audio.playQuip('kill');
+      const audio = this.audio;
+      queueMicrotask(() => {
+        audio.playQuip('kill');
+      });
       this.showToast(
         this.kills >= 3
           ? `MASAKR PIČO (${this.kills})! +HP +VESTA`
@@ -3799,14 +3798,16 @@ export class TacticalGameEngine {
     for (const l of this.loots) {
       if (l.collected) continue;
       l.phase += dt * 3.0;
-      l.bundle.iconGroup.position.y = 0.65 + Math.sin(l.phase) * 0.14;
+      const bob = Math.sin(l.phase) * 0.14;
+      l.bundle.iconGroup.position.y = 0.65 + bob;
       l.bundle.iconGroup.rotation.y += dt * 1.4;
+      l.bundle.label.position.y = 1.22 + bob;
       l.bundle.beaconMat.uniforms.uTime.value = this.elapsedTime;
     }
   }
 
   private updatePlaying(dt: number): void {
-    // Real-time feedback timers tick even during hitstop freeze!
+    // Feedback timers always tick; hitstop no longer freezes simulation.
     if (this.trauma > 0) this.trauma = Math.max(0, this.trauma - dt * 2.2);
     if (this.damageFlash > 0) this.damageFlash = Math.max(0, this.damageFlash - dt * 2.4);
     if (this.meleeCd > 0) this.meleeCd = Math.max(0, this.meleeCd - dt);
@@ -3835,10 +3836,9 @@ export class TacticalGameEngine {
       }
     }
 
-    // Sim-level hitstop freeze frame
+    // Hitstop is visual-only (trauma/shake). Never freeze the sim — that felt like a hitch.
     if (this.hitstopTimer > 0) {
       this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
-      return;
     }
 
     // Spread chain detonations across frames (barrel stacks no longer freeze one tick)
@@ -3965,11 +3965,21 @@ export class TacticalGameEngine {
           p.angle = dampAngle(p.angle, p.targetAngle, 16, dt);
         }
 
-        // Touch: finger in the upper-right screen band fires; lower right aims only.
-        // Desktop: mouse click fires. No auto-fire.
+        // Auto-fire when an enemy is in weapon cone + range + LOS.
+        // Snap facing toward the target so the character points where shots go.
+        const wDef = WEAPONS[p.slots[p.activeSlot].weaponKey];
+        const halfCone = Math.max(0.22, wDef.coneAngle * 0.55 + p.currentSpread * 1.05);
+        const aimTarget =
+          wDef.key !== 'fists'
+            ? this.findAutoAimTarget(p, p.angle, halfCone, wDef.range)
+            : null;
+        if (aimTarget !== null) {
+          p.targetAngle = aimTarget;
+          p.angle = dampAngle(p.angle, aimTarget, 32, dt);
+        }
         const wantFire =
+          aimTarget !== null ||
           (!this.isTouchDevice && this.mouse.down) ||
-          (this.isTouchDevice && this.rightStick.active && this.rightStick.firing) ||
           this.rightTapFireTimer > 0;
         if (wantFire) {
           this.fireWeapon(p);
@@ -4122,7 +4132,7 @@ export class TacticalGameEngine {
       if (!s.downed) {
         for (const l of this.loots) {
           if (l.collected) continue;
-          if (distSq2D(s.x, s.z, l.x, l.z) < 2.45 * 2.45) {
+          if (distSq2D(s.x, s.z, l.x, l.z) < 2.85 * 2.85) {
             if (l.type === 'weapon' && l.weaponKey) {
               if (s.isPlayer) {
                 const owned = s.slots.find((sl) => sl.weaponKey === l.weaponKey);
@@ -4133,7 +4143,13 @@ export class TacticalGameEngine {
                   this.audio.playPickup(false);
                   this.showToast(`+NÁBOJE DO ${WEAPONS[owned.weaponKey].name}`);
                 } else {
-                  this.nearbyPickup = l;
+                  // Autoloot into an empty fist slot; prompt only when a swap is required.
+                  const emptyIdx = s.slots.findIndex((sl) => sl.weaponKey === 'fists');
+                  if (emptyIdx === 0 || emptyIdx === 1) {
+                    this.collectManualPickup(s, l);
+                  } else {
+                    this.nearbyPickup = l;
+                  }
                 }
               } else if (Math.random() < 0.08) {
                 const nw = WEAPONS[l.weaponKey];
@@ -4348,31 +4364,42 @@ export class TacticalGameEngine {
     this.tracerInst.instanceMatrix.needsUpdate = true;
     if (this.tracerInst.instanceColor) this.tracerInst.instanceColor.needsUpdate = true;
 
-    // 5. Grenades
+    // 5. Grenades — ballistic lob toward aim ring, sticky land, short post-bounce fuse
     for (let i = this.grenades.length - 1; i >= 0; i--) {
       const g = this.grenades[i];
       g.fuse -= dt;
-      const nx = g.x + g.vx * dt;
-      const nz = g.z + g.vz * dt;
-      if (raycastObstaclesXZ(g.x, g.z, nx, nz, this.obstacles, true)) {
-        g.vx *= -0.45;
-        g.vz *= -0.45;
-      } else {
-        g.x = nx;
-        g.z = nz;
-      }
-      g.vy -= 18 * dt;
-      g.y += g.vy * dt;
-      if (g.y < 0.22) {
-        g.y = 0.22;
-        g.vy *= -0.42;
-        g.vx *= 0.65;
-        g.vz *= 0.65;
+      if (!g.grounded) {
+        const nx = g.x + g.vx * dt;
+        const nz = g.z + g.vz * dt;
+        if (raycastObstaclesXZ(g.x, g.z, nx, nz, this.obstacles, true)) {
+          g.vx *= -0.35;
+          g.vz *= -0.35;
+        } else {
+          g.x = nx;
+          g.z = nz;
+        }
+        g.vy -= 18 * dt;
+        g.y += g.vy * dt;
+        if (g.y <= 0.22) {
+          g.y = 0.22;
+          g.grounded = true;
+          g.vx = 0;
+          g.vy = 0;
+          g.vz = 0;
+          g.x = g.targetX;
+          g.z = g.targetZ;
+          g.fuse = Math.min(g.fuse, 0.22);
+        }
       }
       g.mesh.position.set(g.x, g.y, g.z);
-      g.mesh.rotation.x += dt * 7;
-      g.ringMesh.position.set(g.x, 0.06, g.z);
-      (g.ringMesh.material as THREE.MeshBasicMaterial).opacity = 0.25 + (1 - clamp(g.fuse / 1.45, 0, 1)) * 0.45;
+      g.mesh.rotation.x += dt * (g.grounded ? 2 : 9);
+      // Keep telegraph on the intended impact point so the lob reads clearly.
+      g.ringMesh.position.set(g.targetX, 0.07, g.targetZ);
+      const pulse = 1 + Math.sin(this.elapsedTime * 14) * 0.08;
+      g.ringMesh.scale.setScalar(pulse);
+      (g.ringMesh.material as THREE.MeshBasicMaterial).opacity = g.grounded
+        ? 0.85
+        : 0.4 + (1 - clamp(g.fuse / 1.4, 0, 1)) * 0.4;
 
       if (g.fuse <= 0) {
         const owner = this.soldiers.find((u) => u.id === g.ownerId) ?? null;
@@ -4451,8 +4478,13 @@ export class TacticalGameEngine {
       }
       if (!l.bundle.group.visible) continue;
       l.phase += dt * 3.0;
-      l.bundle.iconGroup.position.y = 0.65 + Math.sin(l.phase) * 0.14;
+      const bob = Math.sin(l.phase) * 0.14;
+      l.bundle.iconGroup.position.y = 0.65 + bob;
       l.bundle.iconGroup.rotation.y += dt * 1.4;
+      // Label is a Sprite (camera-facing) — bob with the loot, never spin with the icon.
+      l.bundle.label.position.y = 1.22 + bob;
+      const labelMat = l.bundle.label.material as THREE.SpriteMaterial;
+      labelMat.opacity = l === this.nearbyPickup ? 1 : 0.92;
       l.bundle.beaconMat.uniforms.uTime.value = this.elapsedTime;
       l.bundle.beaconMat.uniforms.uHighlight.value = l === this.nearbyPickup ? 1 : 0;
     }
@@ -5057,22 +5089,24 @@ export class TacticalGameEngine {
               ? this.screenDirToWorldXZ(this.grenadeAimState.screenX / sLen, this.grenadeAimState.screenY / sLen)
               : { x: Math.cos(p.angle), z: Math.sin(p.angle) };
           const wLen = Math.hypot(worldDir.x, worldDir.z) || 1;
-          dist = 4.5 + this.grenadeAimState.power * 14.0;
+          dist = 3.5 + this.grenadeAimState.power * 18.0;
           tx = p.x + (worldDir.x / wLen) * dist;
           tz = p.z + (worldDir.z / wLen) * dist;
         }
 
         this.grenadeAimRing.position.set(tx, 0.08, tz);
         const pulse = 1 + Math.sin(this.elapsedTime * 10) * 0.06;
-        this.grenadeAimRing.scale.setScalar(pulse);
+        // Match blast telegraph scale (~7.8m radius feel via larger ring).
+        this.grenadeAimRing.scale.setScalar(1.85 * pulse);
         this.grenadeAimRing.visible = true;
 
         const gPos = this.grenadeAimLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+        const flight = clamp(0.55 + dist * 0.032, 0.7, 1.25);
         for (let i = 0; i <= 16; i++) {
           const t = i / 16;
           const gx = lerp(p.x, tx, t);
           const gz = lerp(p.z, tz, t);
-          const gy = 1.05 * (1 - t) + 0.08 * t + Math.sin(t * Math.PI) * (1.8 + dist * 0.14);
+          const gy = 1.15 * (1 - t) + 0.22 * t + Math.sin(t * Math.PI) * (1.4 + flight * 1.6);
           gPos.setXYZ(i, gx, gy, gz);
         }
         gPos.needsUpdate = true;
@@ -5180,9 +5214,9 @@ export class TacticalGameEngine {
       const shakeAmt = this.trauma * this.trauma * 0.75;
       const sx = (Math.random() - 0.5) * shakeAmt;
       const sz = (Math.random() - 0.5) * shakeAmt;
-      // Closer 3/4 tactical cam — more character presence, less bird's-eye
-      const camDist = 7.15 * this.camZoom;
-      const camHeight = 13.4 * this.camZoom;
+      // Pulled back + higher for readable arena (was too close after chase tilt)
+      const camDist = 10.4 * this.camZoom;
+      const camHeight = 15.8 * this.camZoom;
       // Higher optics look farther ahead along aim
       const leadBoost = 0.9 + scope.visionMult * 0.55;
 
@@ -5193,7 +5227,7 @@ export class TacticalGameEngine {
         const lead = p.alive && !p.downed ? 1.15 * leadBoost : 0;
         // Player is held at the scene origin. Screen-up is -Z.
         this.camera.position.set(sx, camHeight, camDist + sz);
-        this.camera.lookAt(sx * 0.28, 1.05, -lead);
+        this.camera.lookAt(sx * 0.28, 1.55, -lead);
         this.lockPlayerVisualToScreenUp();
       } else {
         this.camYaw = updateFollowCameraYaw(this.camYaw, p.angle, 0.28, 2.45, 1.65, dt);
@@ -5207,7 +5241,7 @@ export class TacticalGameEngine {
           camHeight,
           this.camFocusZ - Math.sin(this.camYaw) * camDist + sz,
         );
-        this.camera.lookAt(this.camFocusX + sx * 0.28, 1.05, this.camFocusZ + sz * 0.28);
+        this.camera.lookAt(this.camFocusX + sx * 0.28, 1.55, this.camFocusZ + sz * 0.28);
       }
     }
 
@@ -5836,7 +5870,7 @@ export class TacticalGameEngine {
             this.leftStick.dx = 0;
             this.leftStick.dy = 0;
           } else if (t.clientX >= w * 0.5 && !this.rightStick.active) {
-            // Right half: horizontal swipe aims; upper screen band fires while finger is there.
+            // Right half: horizontal swipe aims; auto-fire handles shooting.
             this.rightStick.active = true;
             this.rightStick.id = t.identifier;
             this.rightStick.originX = t.clientX;
@@ -5851,7 +5885,6 @@ export class TacticalGameEngine {
             this.rightStick.lookDeltaX = 0;
             this.rightStick.firing = false;
             this.rightStick.pushUpRatio = 0;
-            updateRightPadFireFromY(this.rightStick, t.clientY, window.innerHeight);
           }
         }
         this.emitHud();
@@ -5880,14 +5913,15 @@ export class TacticalGameEngine {
             this.leftStick.dx = dx / MAX_STICK_R;
             this.leftStick.dy = dy / MAX_STICK_R;
           } else if (this.rightStick.active && t.identifier === this.rightStick.id) {
-            // Horizontal motion turns aim; finger inside the fixed upper-right band fires.
+            // Horizontal motion turns aim; shooting is automatic when enemy is in range.
             const moveX = t.clientX - this.rightStick.lastX;
             this.rightStick.lookDeltaX += moveX;
             this.rightStick.lastX = t.clientX;
             this.rightStick.lastY = t.clientY;
             this.rightStick.originX = t.clientX;
             this.rightStick.originY = t.clientY;
-            updateRightPadFireFromY(this.rightStick, t.clientY, window.innerHeight);
+            this.rightStick.firing = false;
+            this.rightStick.pushUpRatio = 0;
             this.hudDirty = true;
           }
         }

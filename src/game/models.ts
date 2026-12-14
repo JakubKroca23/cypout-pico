@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { ClassKey, LootType, RectObstacle, WeaponKey } from './types';
+import { WEAPONS, type ClassKey, type LootType, type RectObstacle, type WeaponKey } from './types';
 import type { ProceduralTextureSet } from './textures';
 import { createHoloBeaconMaterial } from './shaders';
 import {
@@ -41,6 +41,8 @@ export interface LootMeshBundle {
   group: THREE.Group;
   iconGroup: THREE.Group;
   beaconMat: THREE.ShaderMaterial;
+  /** Screen-facing name plate (Sprite = always parallel to camera). */
+  label: THREE.Sprite;
 }
 
 const WPN = {
@@ -970,6 +972,82 @@ export function createBarrelMesh(obs: RectObstacle, castShadow: boolean): Obstac
   return { group, primaryMat };
 }
 
+function lootLabelText(type: LootType, weaponKey?: WeaponKey): string {
+  switch (type) {
+    case 'medkit':
+      return 'LÉKÁRNA';
+    case 'armor':
+      return 'VESTA';
+    case 'ammo':
+      return 'NÁBOJE';
+    case 'grenade':
+      return 'GRANÁT';
+    case 'scope':
+      return 'OPTIKA';
+    case 'stim':
+      return 'ENERGÁČ';
+    case 'supply':
+      return 'KONTRABAND';
+    case 'overcharge':
+      return 'TURBO';
+    case 'silencer':
+      return 'TLUMIČ';
+    case 'weapon':
+      return weaponKey ? WEAPONS[weaponKey].name.toUpperCase() : 'ZBRAŇ';
+    default:
+      return 'LOOT';
+  }
+}
+
+function createLootLabelSprite(text: string, colorHex: string): THREE.Sprite {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, 256, 64);
+
+  const padX = 14;
+  ctx.font = 'bold 28px "Segoe UI", "Arial Narrow", Arial, sans-serif';
+  const metrics = ctx.measureText(text);
+  const tw = Math.min(228, metrics.width);
+  const boxW = tw + padX * 2;
+  const boxX = (256 - boxW) / 2;
+
+  ctx.fillStyle = 'rgba(7, 12, 18, 0.82)';
+  ctx.strokeStyle = colorHex;
+  ctx.lineWidth = 3;
+  const r = 12;
+  ctx.beginPath();
+  ctx.moveTo(boxX + r, 12);
+  ctx.arcTo(boxX + boxW, 12, boxX + boxW, 52, r);
+  ctx.arcTo(boxX + boxW, 52, boxX, 52, r);
+  ctx.arcTo(boxX, 52, boxX, 12, r);
+  ctx.arcTo(boxX, 12, boxX + boxW, 12, r);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, 128, 33, 228);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  const mat = new THREE.SpriteMaterial({
+    map: tex,
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+  });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(1.55, 0.39, 1);
+  sprite.position.y = 1.22;
+  sprite.center.set(0.5, 0.5);
+  return sprite;
+}
+
 /**
  * Glowing Holographic 3D Loot Pickups matching the reference concept
  */
@@ -1004,6 +1082,9 @@ export function createLootMesh(type: LootType, weaponKey?: WeaponKey): LootMeshB
   beacon.position.y = 0.035;
   group.add(beacon);
 
+  const label = createLootLabelSprite(lootLabelText(type, weaponKey), colorHex);
+  group.add(label);
+
   // Tall vertical flare pillar on rare Kontraband supply crates so squads contest them
   if (type === 'supply') {
     const pillar = new THREE.Mesh(
@@ -1034,7 +1115,7 @@ export function createLootMesh(type: LootType, weaponKey?: WeaponKey): LootMeshB
   const quaterniusLoot = areQuaterniusAssetsReady() ? cloneQuaterniusLootModel(type) : null;
   if (quaterniusLoot && type !== 'weapon') {
     iconGroup.add(quaterniusLoot);
-    return { group, iconGroup, beaconMat };
+    return { group, iconGroup, beaconMat, label };
   }
 
   if (type === 'medkit') {
@@ -1142,7 +1223,7 @@ export function createLootMesh(type: LootType, weaponKey?: WeaponKey): LootMeshB
     iconGroup.add(wModel);
   }
 
-  return { group, iconGroup, beaconMat };
+  return { group, iconGroup, beaconMat, label };
 }
 
 /**
