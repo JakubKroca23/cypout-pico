@@ -351,15 +351,21 @@ function detectSoftwareWebGL(): boolean {
 }
 
 /** Touch: rotate facing yaw (rad/s) at full right-stick / fire-look horizontal deflection. */
-const TOUCH_WORLD_YAW_SPEED = 2.55;
-const TOUCH_WORLD_PITCH_SPEED = 1.85;
-const TOUCH_RIGHT_STICK_YAW_DEADZONE = 0.12;
-const TOUCH_RIGHT_STICK_PITCH_DEADZONE = 0.12;
-const TOUCH_STICK_RESPONSE_EXP = 1.35;
-/** PUBG-style look pitch: negative = look up, positive = look down. */
-const CAM_PITCH_MIN = -0.35;
-const CAM_PITCH_MAX = 0.72;
-const CAM_PITCH_DEFAULT = 0.2;
+const TOUCH_WORLD_YAW_SPEED = 3.95;
+/** Mild view-only pitch (aim stays horizontal L/R). */
+const TOUCH_WORLD_PITCH_SPEED = 0.9;
+const TOUCH_RIGHT_STICK_YAW_DEADZONE = 0.08;
+const TOUCH_RIGHT_STICK_PITCH_DEADZONE = 0.28;
+/** Near-linear stick curve — more proportional than the old ease-in. */
+const TOUCH_STICK_RESPONSE_EXP = 1.08;
+/**
+ * Arcade fixed look-down (a bit higher + steeper than the over-shoulder screenshot).
+ * Stick pitch only nudges the view slightly; combat aim is yaw-only.
+ */
+const CAM_PITCH_DEFAULT = 0.78;
+const CAM_PITCH_FLAVOR = 0.11;
+const CAM_PITCH_MIN = CAM_PITCH_DEFAULT - CAM_PITCH_FLAVOR;
+const CAM_PITCH_MAX = CAM_PITCH_DEFAULT + CAM_PITCH_FLAVOR;
 
 export class TacticalGameEngine {
   private mountEl: HTMLElement;
@@ -529,7 +535,7 @@ export class TacticalGameEngine {
   private rightTapFireTimer = 0;
   /** Touch/UI fire button held — replaces auto-fire. */
   private hudFireHeld = false;
-  /** Fire-button look stick (−1…1) while firing — yaw + pitch. */
+  /** Fire-button look stick (−1…1) while firing — yaw aim + mild view pitch. */
   private hudFireLookDx = 0;
   private hudFireLookDy = 0;
   /** Touch/UI ADS toggle — behind-shoulder optic zoom. */
@@ -565,11 +571,11 @@ export class TacticalGameEngine {
     dps: 4.5,
   };
 
-  // Smooth camera state — PUBG-style orbit behind the player.
+  // Smooth camera state — arcade high look-down orbit behind the player.
   private camFocusX = 0;
   private camFocusZ = 0;
   private camYaw = -Math.PI * 0.25;
-  /** Look pitch: 0 ≈ horizontal, + looks down (camera rises). */
+  /** Fixed arcade look-down (+ = camera rises / looks down); mild stick flavor only. */
   private camPitch = CAM_PITCH_DEFAULT;
   private camZoom = 1.0;
   /** World visuals parented here so a touch turn rotates the arena, not the character. */
@@ -1272,7 +1278,7 @@ export class TacticalGameEngine {
     }
   }
 
-  /** Fire-button look stick (−1…1): yaw (dx) + pitch (dy), same as the right pad. */
+  /** Fire-button look stick (−1…1): yaw aim (dx) + mild view pitch (dy). */
   public setHudFireLookStick(dx: number, dy = 0): void {
     if (this.phase !== 'playing' || !this.hudFireHeld) {
       this.hudFireLookDx = 0;
@@ -4347,12 +4353,13 @@ export class TacticalGameEngine {
     }
     this.updateStormLightning(dt);
 
-    // 2. Player input — PUBG touch model:
-    //    right pad / fire look = yaw + pitch camera aim;
+    // 2. Player input — arcade touch model:
+    //    right pad / fire look = yaw only (L/R aim);
+    //    pitch is a tiny view nudge that settles back to the fixed angle;
     //    left stick moves screen-relative to facing.
     const p = this.player;
     if (p && p.alive) {
-      // Proportional look: stick deflection → continuous yaw/pitch rate.
+      // Proportional look: stick deflection → continuous yaw rate (+ mild view pitch).
       let lookDx = 0;
       let lookDy = 0;
       if (this.rightStick.active) {
@@ -4376,6 +4383,7 @@ export class TacticalGameEngine {
           p.targetAngle = p.angle;
           if (this.hudFireHeld || this.rightStick.active) this.isTouchDevice = true;
         }
+        // View flavor only — does not change combat aim (yaw-only).
         const nextPitch = applyTouchStickPitch(
           this.camPitch,
           lookDy,
@@ -4488,16 +4496,6 @@ export class TacticalGameEngine {
             const wantYaw = Math.atan2(autoTarget.z - p.z, autoTarget.x - p.x);
             p.angle = dampAngle(p.angle, wantYaw, this.isTouchDevice ? 3.8 : 5.2, dt);
             p.targetAngle = p.angle;
-            if (this.isTouchDevice) {
-              const horiz = Math.max(0.8, dist2D(p.x, p.z, autoTarget.x, autoTarget.z));
-              // camPitch+: look down. Keep reticle near chest height at typical ranges.
-              const wantPitch = clamp(
-                Math.atan2(0.08, horiz) + CAM_PITCH_DEFAULT * 0.35,
-                CAM_PITCH_MIN,
-                CAM_PITCH_MAX,
-              );
-              this.camPitch = damp(this.camPitch, wantPitch, 2.8, dt);
-            }
           }
         }
         const wantFire =
@@ -5776,17 +5774,17 @@ export class TacticalGameEngine {
       this.adsBlend = damp(this.adsBlend, wantAds ? 1 : 0, 11, dt);
       const ads = clamp(this.adsBlend, 0, 1);
 
-      // Hip = PUBG over-shoulder (full torso in frame); ADS = tighter + less shoulder.
-      const hipDist = 5.25 * (aspect < 1 ? 1.1 : 1.0);
-      const adsDist = (3.05 + scope.zoomMult * 0.75) * (aspect < 1 ? 1.06 : 1.0);
+      // Hip = arcade high look-down; ADS = tighter + less shoulder.
+      const hipDist = 6.15 * (aspect < 1 ? 1.08 : 1.0);
+      const adsDist = (3.35 + scope.zoomMult * 0.7) * (aspect < 1 ? 1.05 : 1.0);
       const camDist = lerp(hipDist, adsDist, ads);
-      const hipShoulder = 0.72;
-      const adsShoulder = 0.32;
+      const hipShoulder = 0.55;
+      const adsShoulder = 0.28;
       const shoulder = lerp(hipShoulder, adsShoulder, ads);
-      const hipLookAhead = 0.55;
+      const hipLookAhead = 0.7;
       const adsLookAhead = 1.8 + scope.visionMult * 0.9;
       const lookAhead = p.alive && !p.downed ? lerp(hipLookAhead, adsLookAhead, ads) : 0.25;
-      const lookHeight = lerp(1.05, 1.28, ads);
+      const lookHeight = lerp(0.92, 1.2, ads);
 
       const shakeAmt = this.trauma * this.trauma * (0.55 - ads * 0.28);
       const sx = (Math.random() - 0.5) * shakeAmt;
@@ -5795,10 +5793,16 @@ export class TacticalGameEngine {
 
       if (this.isTouchDevice) {
         this.camYaw = touchCameraYawFromFacing(p.angle);
+        // Settle view pitch back to the fixed arcade angle when not nudging.
+        const pitching =
+          (this.rightStick.active && Math.abs(this.rightStick.dy) > TOUCH_RIGHT_STICK_PITCH_DEADZONE) ||
+          (this.hudFireHeld && Math.abs(this.hudFireLookDy) > TOUCH_RIGHT_STICK_PITCH_DEADZONE);
+        if (!pitching) {
+          this.camPitch = damp(this.camPitch, CAM_PITCH_DEFAULT, 4.2, dt);
+        }
       } else {
         // Snappier follow so screen-centre aim tracks the mouse turn without lag mud.
         this.camYaw = updateFollowCameraYaw(this.camYaw, p.angle, 0.18, 3.6, 2.6, dt);
-        // Desktop keeps a comfortable default pitch (mouse aims on ground XZ).
         this.camPitch = damp(this.camPitch, CAM_PITCH_DEFAULT, 5.5, dt);
       }
 

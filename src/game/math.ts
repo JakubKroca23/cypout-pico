@@ -324,7 +324,7 @@ export function applyTouchStickWorldYaw(
 
 /**
  * Right-look stick vertical: finger down (positive dy) looks down (higher pitch).
- * Clamped so you can peek roofs without flipping under the ground.
+ * Used for a mild view nudge around the fixed arcade pitch — not combat aim.
  */
 export function applyTouchStickPitch(
   currentPitch: number,
