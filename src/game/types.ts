@@ -583,7 +583,7 @@ export const MAPS: Record<MapKey, MapDef> = {
     subtitle: 'Ostrava · 280×280 m · až po mosty',
     location: '49.823°N, 18.210°E',
     badge: 'OSTRAVA · ČD',
-    desc: 'Reálnější Ostrava-Svinov: Peterkova, neobarokní hala + skleněná přístavba, fontána, 2 podchody, 4 nástupiště a Svinovské mosty s tramvají na severu.',
+    desc: 'Ostrava-Svinov: koleje N–S, Peterkova + kruháče (nám. Dr. Brauna, Bílovecká), Filandr sklo, neobarokní hala, 2 podchody a Svinovské mosty s tramvají.',
     accentColor: '#ea580c',
   },
 };

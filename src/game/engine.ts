@@ -1460,7 +1460,7 @@ export class TacticalGameEngine {
       }
     } else if (mapKey === 'svinov') {
       // Rebuild when layout revision bumps (Peterkova / mosty realism pass)
-      const SVINOV_ARCH_REV = 3;
+      const SVINOV_ARCH_REV = 4;
       if ((this as { svinovArchRev?: number }).svinovArchRev !== SVINOV_ARCH_REV) {
         if (this.svinovStaticGroup) {
           this.arenaPivot.remove(this.svinovStaticGroup);
@@ -5620,9 +5620,20 @@ export class TacticalGameEngine {
         ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
         ctx.lineWidth = 1.2;
         ctx.beginPath();
-        ctx.moveTo((t.x0 - originX) * sc, (t.z - originZ) * sc);
-        ctx.lineTo((t.x1 - originX) * sc, (t.z - originZ) * sc);
+        ctx.moveTo((t.x - originX) * sc, (t.z0 - originZ) * sc);
+        ctx.lineTo((t.x - originX) * sc, (t.z1 - originZ) * sc);
         ctx.stroke();
+      }
+      for (const rb of SVINOV_MAP_DATA.roundabouts) {
+        ctx.strokeStyle = 'rgba(234, 88, 12, 0.45)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc((rb.x - originX) * sc, (rb.z - originZ) * sc, rb.r * sc, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(31, 77, 54, 0.5)';
+        ctx.beginPath();
+        ctx.arc((rb.x - originX) * sc, (rb.z - originZ) * sc, rb.r * 0.35 * sc, 0, Math.PI * 2);
+        ctx.fill();
       }
       const deck = SVINOV_MAP_DATA.bridgeDeck;
       ctx.fillStyle = 'rgba(234, 88, 12, 0.28)';
