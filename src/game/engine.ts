@@ -12,10 +12,12 @@ import {
   type ClassKey,
   type GamePhase,
   type HitDirectionHud,
+  type HitmarkerHud,
   type HudSnapshot,
   type KillFeedItem,
   type LootType,
   type MapKey,
+  type OffscreenMarkerHud,
   type RectObstacle,
   type ScopeLevel,
   type StickVisualState,
@@ -69,6 +71,18 @@ import {
   type SoldierRig,
 } from './models';
 import { DOV_MAP_DATA, createDovArchitectureGroup, createDovGroundTexture } from './maps/dovBuilder';
+import {
+  STODOLNI_MAP_DATA,
+  createStodolniArchitectureGroup,
+  createStodolniGroundTexture,
+  createStodolniPropMesh,
+} from './maps/stodolniBuilder';
+import {
+  BAZALY_MAP_DATA,
+  createBazalyArchitectureGroup,
+  createBazalyGroundTexture,
+  createBazalyPropMesh,
+} from './maps/bazalyBuilder';
 import { safeDisposeQuaterniusObject, updateQuaterniusLocomotion } from './quaterniusAssets';
 import { saveMatchRecord } from './records';
 
@@ -322,8 +336,12 @@ export class TacticalGameEngine {
   private fxGroup = new THREE.Group();
   private yardStaticGroup = new THREE.Group();
   private dovStaticGroup: THREE.Group | null = null;
+  private stodolniStaticGroup: THREE.Group | null = null;
+  private bazalyStaticGroup: THREE.Group | null = null;
   private groundMat!: THREE.MeshStandardMaterial;
   private dovGroundTexture: THREE.CanvasTexture | null = null;
+  private stodolniGroundTexture: THREE.CanvasTexture | null = null;
+  private bazalyGroundTexture: THREE.CanvasTexture | null = null;
   private selectedMap: MapKey = 'yard';
   private selectedTimeOfDay: TimeOfDay = 'night';
   private tmpSkyColor = new THREE.Color();
@@ -346,8 +364,16 @@ export class TacticalGameEngine {
   private laserLine!: THREE.Line;
   private grenadeAimRing!: THREE.Mesh;
   private grenadeAimLine!: THREE.Line;
-  private grenadeAimState = { active: false, screenX: 0, screenY: 1, power: 0 };
-  private readonly NEAR_VISION_RADIUS = 6.8;
+  private grenadeAimState = {
+    active: false,
+    screenX: 0,
+    screenY: 1,
+    power: 0,
+    useWorldTarget: false,
+    worldX: 0,
+    worldZ: 0,
+  };
+  private readonly NEAR_VISION_RADIUS = 7.4;
 
   // Pooled GPU InstancedMeshes (zero-GC render loop!)
   private readonly MAX_PARTICLES = 320;
@@ -391,11 +417,10 @@ export class TacticalGameEngine {
   // State machine & stats
   private phase: GamePhase = 'title';
   private selectedClass: ClassKey = 'assault';
-  private autoFire = true;
   private isTouchDevice = false;
   private elapsedTime = 0;
   private matchStartTime = 0;
-  private nextSupplyDropSec = 32;
+  private nextSupplyDropSec = 42;
   private lootSeq = 10000;
   private hitstopTimer = 0;
   private trauma = 0;
@@ -408,6 +433,13 @@ export class TacticalGameEngine {
   private endResult: HudSnapshot['endResult'] = null;
   private endDelayTimer = 0;
   private pendingEnd: { victory: boolean; place: number } | null = null;
+  private meleeCd = 0;
+  private readonly MELEE_MAX_CD = 0.72;
+  private hitmarkerTimer = 0;
+  private hitmarkerKind: HitmarkerHud['kind'] = 'hp';
+  private rightTapFireTimer = 0;
+  private desktopGrenadeHeld = false;
+  private lastMouseMoveTime = -10;
 
   private killFeed: KillFeedItem[] = [];
   private killFeedSeq = 1;
@@ -741,6 +773,13 @@ export class TacticalGameEngine {
     this.trauma = 0;
     this.damageFlash = 0;
     this.hitstopTimer = 0;
+    this.meleeCd = 0;
+    this.hitmarkerTimer = 0;
+    this.rightTapFireTimer = 0;
+    this.desktopGrenadeHeld = false;
+    this.grenadeAimState.active = false;
+    this.grenadeAimState.useWorldTarget = false;
+    this.nextSupplyDropSec = 42;
     this.matchStartTime = this.elapsedTime;
 
     this.buildArenaAndSquads(this.selectedClass);
@@ -797,12 +836,6 @@ export class TacticalGameEngine {
     this.emitHud();
   }
 
-  public toggleAutoFire(): void {
-    this.autoFire = !this.autoFire;
-    this.showToast(this.autoFire ? 'AUTOSTŘELBA ZAPNUTÁ TY VOLE' : 'AUTOSTŘELBA VYPNUTÁ');
-    this.emitHud();
-  }
-
   public toggleMute(): void {
     this.audio.init();
     this.audio.setMuted(!this.audio.isMuted());
@@ -820,11 +853,6 @@ export class TacticalGameEngine {
   }
 
   private screenDirToWorldXZ(screenX: number, screenY: number): { x: number; z: number } {
-    const p = this.player;
-    if (!p) return { x: 1, z: 0 };
-    if (this.isTouchDevice) {
-      return moveInputToWorldXZ(screenX, screenY, p.angle);
-    }
     this.camera.getWorldDirection(_camForward);
     _camForward.y = 0;
     if (_camForward.lengthSq() < 1e-6) _camForward.set(0, 0, -1);
@@ -836,27 +864,62 @@ export class TacticalGameEngine {
     };
   }
 
+  private getMouseGroundXZ(): { x: number; z: number } | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    _ndc.x = ((this.mouse.x - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+    _ndc.y = -((this.mouse.y - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+    _raycaster.setFromCamera(_ndc, this.camera);
+    if (_raycaster.ray.intersectPlane(_groundPlane, _planeHit)) {
+      return { x: _planeHit.x, z: _planeHit.z };
+    }
+    return null;
+  }
+
   public setGrenadeAimPreview(active: boolean, screenX = 0, screenY = 1, power = 0): void {
     this.grenadeAimState.active = active && this.phase === 'playing' && !!this.player && this.player.grenades > 0;
+    this.grenadeAimState.useWorldTarget = false;
     this.grenadeAimState.screenX = screenX;
     this.grenadeAimState.screenY = screenY;
     this.grenadeAimState.power = clamp(power, 0, 1);
   }
 
+  private updateDesktopGrenadeTarget(): { x: number; z: number } | null {
+    const p = this.player;
+    if (!p) return null;
+    const hit = this.mouse.active ? this.getMouseGroundXZ() : null;
+    const dx = hit ? hit.x - p.x : Math.cos(p.angle) * 12.5;
+    const dz = hit ? hit.z - p.z : Math.sin(p.angle) * 12.5;
+    const d = Math.hypot(dx, dz);
+    const clampedD = clamp(d || 12.5, 3.2, 18.5);
+    const a = d > 0.05 ? Math.atan2(dz, dx) : p.angle;
+    const tx = p.x + Math.cos(a) * clampedD;
+    const tz = p.z + Math.sin(a) * clampedD;
+    this.grenadeAimState.worldX = tx;
+    this.grenadeAimState.worldZ = tz;
+    return { x: tx, z: tz };
+  }
+
   public triggerGrenade(): void {
     if (this.phase !== 'playing' || !this.player) return;
     this.grenadeAimState.active = false;
+    this.grenadeAimState.useWorldTarget = false;
     const p = this.player;
-    this.throwGrenade(p, p.x + Math.cos(p.angle) * 14.5, p.z + Math.sin(p.angle) * 14.5);
+    const target = !this.isTouchDevice && this.mouse.active ? this.updateDesktopGrenadeTarget() : null;
+    if (target) {
+      this.throwGrenade(p, target.x, target.z);
+    } else {
+      this.throwGrenade(p, p.x + Math.cos(p.angle) * 13.0, p.z + Math.sin(p.angle) * 13.0);
+    }
   }
 
   public triggerGrenadeInScreenDir(screenX: number, screenY: number, power: number): void {
     this.grenadeAimState.active = false;
+    this.grenadeAimState.useWorldTarget = false;
     if (this.phase !== 'playing' || !this.player) return;
     const p = this.player;
     const len = Math.hypot(screenX, screenY);
     if (len < 0.05) {
-      this.throwGrenade(p, p.x + Math.cos(p.angle) * 14.5, p.z + Math.sin(p.angle) * 14.5);
+      this.throwGrenade(p, p.x + Math.cos(p.angle) * 13.0, p.z + Math.sin(p.angle) * 13.0);
       return;
     }
     const worldDir = this.screenDirToWorldXZ(screenX / len, screenY / len);
@@ -892,10 +955,77 @@ export class TacticalGameEngine {
     this.emitHud();
   }
 
-  public triggerFirePulse(): void {
+  public cycleScope(): void {
     if (this.phase !== 'playing' || !this.player) return;
+    const scopes = this.player.ownedScopes;
+    if (scopes.length <= 1) return;
+    const idx = scopes.indexOf(this.player.activeScope);
+    const next = scopes[(idx + 1) % scopes.length];
+    this.setScope(next);
+  }
+
+  public triggerMelee(): void {
+    if (this.phase !== 'playing' || !this.player) return;
+    const p = this.player;
+    if (!p.alive || p.downed || this.meleeCd > 0) return;
     this.audio.init();
-    this.fireWeapon(this.player);
+    this.meleeCd = this.MELEE_MAX_CD;
+    p.recoil = 0.42;
+
+    const range = 3.0;
+    const halfArc = 1.0; // ~115° wide tactical melee swing
+    const cx = p.x + Math.cos(p.angle) * 1.1;
+    const cz = p.z + Math.sin(p.angle) * 1.1;
+
+    this.spawnShockRing(cx, cz, 2.7, '#fb923c');
+    for (let i = 0; i < 10; i++) {
+      const a = p.angle + (i / 9 - 0.5) * halfArc * 1.7;
+      const sp = 5.5 + Math.random() * 4.5;
+      this.spawnParticle(
+        p.x + Math.cos(a) * 0.9,
+        1.0,
+        p.z + Math.sin(a) * 0.9,
+        Math.cos(a) * sp,
+        1.2 + Math.random() * 1.4,
+        Math.sin(a) * sp,
+        0.2,
+        0.95,
+        '#fed7aa',
+        6,
+      );
+    }
+
+    let hitAny = false;
+    for (const e of this.soldiers) {
+      if (!e.alive || e.teamId === p.teamId) continue;
+      const d = dist2D(p.x, p.z, e.x, e.z);
+      if (d > range + e.radius) continue;
+      const ang = Math.atan2(e.z - p.z, e.x - p.x);
+      if (Math.abs(normalizeAngle(ang - p.angle)) <= halfArc) {
+        e.knockVx += Math.cos(ang) * 13.5;
+        e.knockVz += Math.sin(ang) * 13.5;
+        this.damageSoldier(e, 44, p, 'PAŽBA DO KSICHTU', p.x, p.z, false);
+        hitAny = true;
+      }
+    }
+
+    for (const obs of this.obstacles) {
+      if (obs.destroyed || !obs.destructible) continue;
+      const d = dist2D(cx, cz, obs.x, obs.z);
+      if (d <= range + Math.max(obs.w, obs.d) * 0.55) {
+        this.damageObstacle(obs, 56, obs.x, obs.z, p, false);
+        hitAny = true;
+      }
+    }
+
+    if (hitAny) {
+      this.trauma = Math.min(1, this.trauma + 0.28);
+      triggerHaptic(22);
+    } else {
+      this.audio.playSwitch();
+      triggerHaptic(10);
+    }
+    this.emitHud();
   }
 
   public dispose(): void {
@@ -907,6 +1037,8 @@ export class TacticalGameEngine {
     this.audio.setMuted(true);
     if (this.titleRig) this.disposeObject3D(this.titleRig.root);
     this.dovGroundTexture?.dispose();
+    this.stodolniGroundTexture?.dispose();
+    this.bazalyGroundTexture?.dispose();
     this.textures.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.mountEl) {
@@ -946,14 +1078,14 @@ export class TacticalGameEngine {
     this.scene.add(this.rimLight);
 
     // Real tactical 3D weapon flashlight illuminating containers, barriers & enemies in beam
-    this.flashlightSpot = new THREE.SpotLight(0xfff1d4, 58, 34, Math.PI * 0.22, 0.52, 1.35);
+    this.flashlightSpot = new THREE.SpotLight(0xfff6e3, 72, 36, Math.PI * 0.24, 0.80, 1.25);
     this.flashlightSpot.position.set(0, 1.5, 0);
     this.flashlightSpot.castShadow = false;
     this.arenaPivot.add(this.flashlightSpot, this.flashlightSpot.target);
 
-    // Personal close-awareness glow illuminating the immediate ~6.8m radius around the operator
-    this.playerNearLight = new THREE.PointLight(0xaad4f5, 8.5, 11.5, 1.55);
-    this.playerNearLight.position.set(0, 2.3, 0);
+    // Smooth personal close-awareness glow illuminating the immediate area around the operator
+    this.playerNearLight = new THREE.PointLight(0xbadbff, 9.5, 14.5, 1.25);
+    this.playerNearLight.position.set(0, 2.6, 0);
     this.arenaPivot.add(this.playerNearLight);
 
     // Dynamic unshadowed point lights for muzzle flash & explosions
@@ -994,6 +1126,11 @@ export class TacticalGameEngine {
   }
 
   private applyMapStaticEnvironment(mapKey: MapKey): void {
+    this.yardStaticGroup.visible = false;
+    if (this.dovStaticGroup) this.dovStaticGroup.visible = false;
+    if (this.stodolniStaticGroup) this.stodolniStaticGroup.visible = false;
+    if (this.bazalyStaticGroup) this.bazalyStaticGroup.visible = false;
+
     if (mapKey === 'dov') {
       if (!this.dovGroundTexture) {
         this.dovGroundTexture = createDovGroundTexture(this.renderer.capabilities.getMaxAnisotropy());
@@ -1002,15 +1139,39 @@ export class TacticalGameEngine {
         this.dovStaticGroup = createDovArchitectureGroup(!this.isSoftwareGl);
         this.arenaPivot.add(this.dovStaticGroup);
       }
-      this.yardStaticGroup.visible = false;
       this.dovStaticGroup.visible = true;
       if (this.groundMat.map !== this.dovGroundTexture) {
         this.groundMat.map = this.dovGroundTexture;
         this.groundMat.needsUpdate = true;
       }
+    } else if (mapKey === 'stodolni') {
+      if (!this.stodolniGroundTexture) {
+        this.stodolniGroundTexture = createStodolniGroundTexture(this.renderer.capabilities.getMaxAnisotropy());
+      }
+      if (!this.stodolniStaticGroup) {
+        this.stodolniStaticGroup = createStodolniArchitectureGroup(!this.isSoftwareGl);
+        this.arenaPivot.add(this.stodolniStaticGroup);
+      }
+      this.stodolniStaticGroup.visible = true;
+      if (this.groundMat.map !== this.stodolniGroundTexture) {
+        this.groundMat.map = this.stodolniGroundTexture;
+        this.groundMat.needsUpdate = true;
+      }
+    } else if (mapKey === 'bazaly') {
+      if (!this.bazalyGroundTexture) {
+        this.bazalyGroundTexture = createBazalyGroundTexture(this.renderer.capabilities.getMaxAnisotropy());
+      }
+      if (!this.bazalyStaticGroup) {
+        this.bazalyStaticGroup = createBazalyArchitectureGroup(!this.isSoftwareGl);
+        this.arenaPivot.add(this.bazalyStaticGroup);
+      }
+      this.bazalyStaticGroup.visible = true;
+      if (this.groundMat.map !== this.bazalyGroundTexture) {
+        this.groundMat.map = this.bazalyGroundTexture;
+        this.groundMat.needsUpdate = true;
+      }
     } else {
       this.yardStaticGroup.visible = true;
-      if (this.dovStaticGroup) this.dovStaticGroup.visible = false;
       if (this.groundMat.map !== this.textures.asphaltMap) {
         this.groundMat.map = this.textures.asphaltMap;
         this.groundMat.needsUpdate = true;
@@ -1531,6 +1692,129 @@ export class TacticalGameEngine {
           placed++;
         }
       }
+    } else if (activeMap === 'stodolni') {
+      // Register Stodolní historic tenement buildings as indestructible cover
+      for (const b of STODOLNI_MAP_DATA.buildings) {
+        const obs = makeRectObstacle(obsId++, 'building', b.cx, b.cz, b.w, b.d, b.height, {
+          blocksVision: true,
+          destructible: false,
+          hp: 999999,
+          serial: b.name,
+        });
+        this.obstacles.push(obs);
+      }
+
+      // Realistic Stodolní urban cover: Ostrava taxis, parked cars, pub patios, kiosks, planters & bins (NO containers!)
+      for (const prop of STODOLNI_MAP_DATA.props) {
+        const obsType = prop.kind === 'kiosk' || prop.kind === 'dumpster' ? 'crate' : 'barrier';
+        const obs = makeRectObstacle(obsId++, obsType, prop.x, prop.z, prop.w, prop.d, prop.h, {
+          blocksVision: prop.blocksVision,
+          destructible: prop.destructible,
+          explosive: prop.explosive,
+          hp: prop.hp,
+          bulletDmgMult: prop.kind === 'planter' ? 0.55 : 0.85,
+          blastDmgMult: prop.explosive ? 1.35 : 1.1,
+        });
+        this.obstacles.push(obs);
+        const bundle = createStodolniPropMesh(prop.kind, obs, !this.isSoftwareGl, prop.color);
+        this.worldGroup.add(bundle.group);
+        this.obstacleMeshes.set(obs.id, bundle);
+      }
+
+      // A few explosive gas/beer-keg barrels tucked near Kebab 24/7, patios & courtyard corners
+      const gasSpots: [number, number][] = [
+        [-20.5, -9.2],
+        [-1.0, 9.2],
+        [23.5, -9.2],
+        [33.5, 8.8],
+        [-26.5, -28.5],
+        [12.0, -28.0],
+        [-15.5, 28.5],
+        [22.0, 28.5],
+      ];
+      for (const [gx, gz] of gasSpots) {
+        if (canPlace(gx, gz, 1.15, 1.15, 0.8)) {
+          addObs('barrel', gx, gz, 1.15, 1.15, 1.35, {
+            blocksVision: false,
+            destructible: true,
+            hp: 40,
+            explosive: true,
+            blastDmgMult: 1.45,
+          });
+        }
+      }
+    } else if (activeMap === 'bazaly') {
+      // Register Bazaly stadium grandstands & floodlight tower bases as indestructible cover
+      for (const st of BAZALY_MAP_DATA.stands) {
+        const obs = makeRectObstacle(obsId++, 'building', st.cx, st.cz, st.w, st.d, st.height, {
+          blocksVision: true,
+          destructible: false,
+          hp: 999999,
+          serial: st.name,
+        });
+        this.obstacles.push(obs);
+      }
+      for (const [tx, tz] of BAZALY_MAP_DATA.towers) {
+        const obs = makeRectObstacle(obsId++, 'building', tx, tz, 2.3, 2.3, 22, {
+          blocksVision: true,
+          destructible: false,
+          hp: 999999,
+          serial: 'Stožár osvětlení',
+        });
+        this.obstacles.push(obs);
+      }
+
+      // Realistic Bazaly cover: dugouts, adboards, training walls, bufet kiosks & ambulance/broadcast vans
+      for (const prop of BAZALY_MAP_DATA.props) {
+        const obsType = prop.kind === 'booth' || prop.kind === 'dugout' ? 'crate' : 'barrier';
+        const obs = makeRectObstacle(obsId++, obsType, prop.x, prop.z, prop.w, prop.d, prop.h, {
+          blocksVision: prop.blocksVision,
+          destructible: prop.destructible,
+          explosive: prop.explosive,
+          hp: prop.hp,
+          bulletDmgMult: prop.kind === 'adboard' ? 0.9 : 0.8,
+          blastDmgMult: prop.explosive ? 1.35 : 1.15,
+        });
+        this.obstacles.push(obs);
+        const bundle = createBazalyPropMesh(prop.kind, obs, !this.isSoftwareGl);
+        this.worldGroup.add(bundle.group);
+        this.obstacleMeshes.set(obs.id, bundle);
+      }
+
+      // Pyro / propane barrels near bufet kiosks & Kotel corners
+      const pyroSpots: [number, number][] = [
+        [-28, -51.5],
+        [28, -51.5],
+        [-28, 51.5],
+        [28, 51.5],
+        [-38, 26],
+        [38, -26],
+      ];
+      for (const [px, pz] of pyroSpots) {
+        if (canPlace(px, pz, 1.15, 1.15, 0.8)) {
+          addObs('barrel', px, pz, 1.15, 1.15, 1.35, {
+            blocksVision: false,
+            destructible: true,
+            hp: 40,
+            explosive: true,
+            blastDmgMult: 1.45,
+          });
+        }
+      }
+
+      // Signature Bazaly centerpiece: high-stakes Kontraband crate right on the center spot!
+      const centerSupply = createLootMesh('supply');
+      centerSupply.group.position.set(0, 0, 0);
+      this.worldGroup.add(centerSupply.group);
+      this.loots.push({
+        id: ++this.lootSeq,
+        x: 0,
+        z: 0,
+        type: 'supply',
+        phase: 0,
+        collected: false,
+        bundle: centerSupply,
+      });
     } else {
       // Heroic central container yard composition (2 reinforced anchors + 2 standard containers)
       addObs('container', -11.5, -8.5, 9.6, 3.6, 2.9, containerOpts(true, 0));
@@ -2655,13 +2939,13 @@ export class TacticalGameEngine {
 
     if (target.isPlayer && srcX !== null && srcZ !== null && !isStormOrFire) {
       const worldAngle = Math.atan2(srcZ - target.z, srcX - target.x);
-      // Screen-up is the player's facing (arena is spun so facing stays up-screen).
+      // Screen-up is camera forward (camYaw) on both desktop and touch.
       this.hitIndicators.push({
         id: this.hitSeq++,
-        angle: normalizeAngle(worldAngle - target.angle),
+        angle: normalizeAngle(worldAngle - this.camYaw),
         alpha: 1,
-        life: 0.6,
-        maxLife: 0.6,
+        life: 0.65,
+        maxLife: 0.65,
       });
       this.damageFlash = Math.min(0.8, this.damageFlash + 0.45);
       this.trauma = Math.min(1, this.trauma + 0.25);
@@ -2693,6 +2977,7 @@ export class TacticalGameEngine {
       return;
     }
 
+    const armorBefore = target.armor;
     const res = calculateDamageImpact({
       hp: target.hp,
       armor: target.armor,
@@ -2719,6 +3004,15 @@ export class TacticalGameEngine {
 
     if (attacker && attacker.isPlayer && target.teamId !== 0) {
       this.audio.playHitmarker(res.downedOrEliminated);
+      this.hitmarkerTimer = res.downedOrEliminated ? 0.34 : 0.22;
+      this.hitmarkerKind = res.downedOrEliminated
+        ? 'kill'
+        : pierceArmor
+          ? 'crit'
+          : armorBefore > 0 && res.armorAfter < armorBefore
+            ? 'armor'
+            : 'hp';
+      this.hudDirty = true;
     }
 
     if (res.downedOrEliminated) {
@@ -3117,22 +3411,42 @@ export class TacticalGameEngine {
     if (len > 0.05) {
       mx /= len;
       mz /= len;
-      // Local obstacle steering avoidance
-      const ahead = raycastObstaclesXZ(s.x, s.z, s.x + mx * 2.2, s.z + mz * 2.2, this.obstacles, false);
+      // Multi-ray local obstacle steering avoidance (navigates corners & DOV buildings cleanly)
+      const baseAng = Math.atan2(mz, mx);
+      const ahead = raycastObstaclesXZ(s.x, s.z, s.x + mx * 2.4, s.z + mz * 2.4, this.obstacles, false);
       if (ahead) {
-        const px = -mz * ai.strafeDir;
-        const pz = mx * ai.strafeDir;
-        mx = px;
-        mz = pz;
+        const offsets = [
+          0.65 * ai.strafeDir,
+          -0.65 * ai.strafeDir,
+          1.25 * ai.strafeDir,
+          -1.25 * ai.strafeDir,
+          Math.PI * 0.5 * ai.strafeDir,
+        ];
+        let steered = false;
+        for (const off of offsets) {
+          const testAng = baseAng + off;
+          const tx = Math.cos(testAng);
+          const tz = Math.sin(testAng);
+          if (!raycastObstaclesXZ(s.x, s.z, s.x + tx * 2.3, s.z + tz * 2.3, this.obstacles, false)) {
+            mx = tx;
+            mz = tz;
+            steered = true;
+            break;
+          }
+        }
+        if (!steered) {
+          mx = -mz * ai.strafeDir;
+          mz = mx * ai.strafeDir;
+        }
       }
-      const spd = s.speed * (s.teamId === 0 ? 0.88 : 0.74);
-      s.vx = mx * spd;
-      s.vz = mz * spd;
+      const spd = s.speed * (s.teamId === 0 ? 0.80 : 0.64);
+      s.vx = damp(s.vx, mx * spd, 8, dt);
+      s.vz = damp(s.vz, mz * spd, 8, dt);
     } else {
       s.vx *= 0.8;
       s.vz *= 0.8;
     }
-    s.angle = dampAngle(s.angle, s.targetAngle, 6.2, dt);
+    s.angle = dampAngle(s.angle, s.targetAngle, 4.5, dt);
   }
 
   // =========================================================================
@@ -3228,6 +3542,14 @@ export class TacticalGameEngine {
     // Real-time feedback timers tick even during hitstop freeze!
     if (this.trauma > 0) this.trauma = Math.max(0, this.trauma - dt * 2.2);
     if (this.damageFlash > 0) this.damageFlash = Math.max(0, this.damageFlash - dt * 2.4);
+    if (this.meleeCd > 0) this.meleeCd = Math.max(0, this.meleeCd - dt);
+    if (this.hitmarkerTimer > 0) {
+      this.hitmarkerTimer = Math.max(0, this.hitmarkerTimer - dt);
+      this.hudDirty = true;
+    }
+    if (this.rightTapFireTimer > 0) {
+      this.rightTapFireTimer = Math.max(0, this.rightTapFireTimer - dt);
+    }
     if (this.toastTimer > 0) {
       this.toastTimer -= dt;
       if (this.toastTimer <= 0) this.toastText = null;
@@ -3252,21 +3574,21 @@ export class TacticalGameEngine {
       return;
     }
 
-    // 1. Storm Zone Shrinking (deliberate tactical pace)
+    // 1. Storm Zone Shrinking (slow, deliberate tactical pace)
     this.zone.timer -= dt;
     if (!this.zone.shrinking) {
       if (this.zone.timer <= 0) {
         this.zone.shrinking = true;
-        this.zone.timer = 26;
+        this.zone.timer = 38;
         this.audio.playZoneWarn();
         this.audio.playQuip('zone', true);
         this.showToast('BOUŘE SE ZAVÍRÁ TY PIČO — UTEČ!');
       }
     } else {
-      const shrinkSpeed = (this.zone.startR - this.zone.targetR) / 26;
+      const shrinkSpeed = (this.zone.startR - this.zone.targetR) / 38;
       this.zone.r = Math.max(this.zone.targetR, this.zone.r - shrinkSpeed * dt);
-      this.zone.x = lerp(this.zone.x, this.zone.targetX, dt * 0.1);
-      this.zone.z = lerp(this.zone.z, this.zone.targetZ, dt * 0.1);
+      this.zone.x = lerp(this.zone.x, this.zone.targetX, dt * 0.075);
+      this.zone.z = lerp(this.zone.z, this.zone.targetZ, dt * 0.075);
       if (this.zone.timer <= 0) {
         this.zone.shrinking = false;
         this.zone.phase++;
@@ -3274,37 +3596,20 @@ export class TacticalGameEngine {
         this.zone.targetR = Math.max(7, this.zone.r * 0.58);
         this.zone.targetX = clamp(this.zone.x + (Math.random() - 0.5) * 14, -HALF_WORLD + 16, HALF_WORLD - 16);
         this.zone.targetZ = clamp(this.zone.z + (Math.random() - 0.5) * 14, -HALF_WORLD + 16, HALF_WORLD - 16);
-        this.zone.timer = 28;
-        this.zone.dps = Math.min(15, 4.5 + this.zone.phase * 2.0);
+        this.zone.timer = 36;
+        this.zone.dps = Math.min(13, 3.8 + this.zone.phase * 1.8);
       }
     }
     this.updateStormLightning(dt);
 
-    // 2. Player input — battle-royale touch model:
-    //    facing is world yaw; the arena pivot spins under a fixed screen-up camera;
-    //    right stick yaws facing (world rotates); left stick moves screen-relative.
+    // 2. Player input — Movement aims & turns you; clicking/holding right side shoots (NO auto-fire!)
     const p = this.player;
     if (p && p.alive) {
-      if (this.isTouchDevice) {
-        // Right pad → proportional look from finger movement (hold still = no turn).
-        if (this.rightStick.active || this.rightStick.lookDeltaX !== 0) {
-          p.angle = applyTouchLookDeltaYaw(
-            p.angle,
-            this.rightStick.lookDeltaX,
-            TOUCH_LOOK_RAD_PER_PX,
-          );
-          p.targetAngle = p.angle;
-          this.rightStick.lookDeltaX = 0;
-        }
-        this.camYaw = touchCameraYawFromFacing(p.angle);
-        _camForward.set(Math.cos(this.camYaw), 0, Math.sin(this.camYaw));
-        _camRight.set(-_camForward.z, 0, _camForward.x);
-      } else {
-        this.camera.getWorldDirection(_camForward);
-        _camForward.y = 0;
-        _camForward.normalize();
-        _camRight.set(-_camForward.z, 0, _camForward.x);
-      }
+      this.camera.getWorldDirection(_camForward);
+      _camForward.y = 0;
+      if (_camForward.lengthSq() < 1e-6) _camForward.set(0, 0, -1);
+      _camForward.normalize();
+      _camRight.set(-_camForward.z, 0, _camForward.x);
 
       let screenX = 0;
       let screenY = 0;
@@ -3324,70 +3629,58 @@ export class TacticalGameEngine {
         screenY /= len;
       }
 
-      const backPedalMult = screenY < -0.25 ? 0.84 : 1.0;
       const abilitySpeedMult =
         p.abilityTimer > 0
           ? p.classKey === 'tank'
-            ? 1.32
+            ? 1.28
             : p.classKey === 'sniper'
-              ? 1.22
+              ? 1.18
               : p.classKey === 'medic'
-                ? 1.18
+                ? 1.15
                 : 1.0
           : 1.0;
-      const stimSpeedMult = p.stimTimer > 0 ? 1.18 : 1.0;
-      const spd = p.downed ? 2.1 : p.speed * backPedalMult * abilitySpeedMult * stimSpeedMult;
+      const stimSpeedMult = p.stimTimer > 0 ? 1.15 : 1.0;
+      const spd = p.downed ? 1.75 : p.speed * abilitySpeedMult * stimSpeedMult;
 
+      let worldMoveX = 0;
+      let worldMoveZ = 0;
       if (len > 0.06) {
-        // Touch: BR screen-relative move via facing. Desktop: camera-basis move.
-        const moveFacing = this.isTouchDevice ? p.angle : Math.atan2(_camForward.z, _camForward.x);
-        const worldMove = this.isTouchDevice
-          ? moveInputToWorldXZ(screenX, screenY, moveFacing)
-          : {
-              x: _camRight.x * screenX + _camForward.x * screenY,
-              z: _camRight.z * screenX + _camForward.z * screenY,
-            };
-        p.vx = damp(p.vx, worldMove.x * spd, 11, dt);
-        p.vz = damp(p.vz, worldMove.z * spd, 11, dt);
+        worldMoveX = _camRight.x * screenX + _camForward.x * screenY;
+        worldMoveZ = _camRight.z * screenX + _camForward.z * screenY;
+        p.vx = damp(p.vx, worldMoveX * spd, 8.5, dt);
+        p.vz = damp(p.vz, worldMoveZ * spd, 8.5, dt);
       } else {
-        p.vx = damp(p.vx, 0, 11, dt);
-        p.vz = damp(p.vz, 0, 11, dt);
+        p.vx = damp(p.vx, 0, 8.5, dt);
+        p.vz = damp(p.vz, 0, 8.5, dt);
       }
 
       if (!p.downed) {
-        const wDef = WEAPONS[p.slots[p.activeSlot].weaponKey];
+        if (this.desktopGrenadeHeld && p.grenades > 0) {
+          this.grenadeAimState.active = true;
+          this.grenadeAimState.useWorldTarget = true;
+          this.updateDesktopGrenadeTarget();
+        }
 
-        if (this.isTouchDevice) {
-          // Hard lock: character + flashlight/aim cone always face screen-up.
-          p.targetAngle = p.angle;
-          this.camYaw = touchCameraYawFromFacing(p.angle);
-        } else if (this.mouse.active) {
-          const rect = this.renderer.domElement.getBoundingClientRect();
-          _ndc.x = ((this.mouse.x - rect.left) / Math.max(1, rect.width)) * 2 - 1;
-          _ndc.y = -((this.mouse.y - rect.top) / Math.max(1, rect.height)) * 2 + 1;
-          _raycaster.setFromCamera(_ndc, this.camera);
-          if (_raycaster.ray.intersectPlane(_groundPlane, _planeHit)) {
-            p.targetAngle = Math.atan2(_planeHit.z - p.z, _planeHit.x - p.x);
-            // Snappy aim — slow damp felt like the gun was stuck in mud.
-            const aimDelta = Math.abs(normalizeAngle(p.targetAngle - p.angle));
-            p.angle = dampAngle(p.angle, p.targetAngle, aimDelta > 0.7 ? 38 : 26, dt);
-          }
-        } else if (!this.isTouchDevice && len > 0.14) {
-          // Keyboard-only: turn toward walk direction (touch never rotates from movement)
-          const moveAng = Math.atan2(p.vz, p.vx);
+        // Aiming: moving smoothly turns & aims you in your travel direction!
+        // On desktop, if standing still and actively moving mouse, mouse can also rotate facing.
+        const movingIntent = len > 0.1;
+        if (movingIntent) {
+          const moveAng = Math.atan2(worldMoveZ, worldMoveX);
           p.targetAngle = moveAng;
-          p.angle = dampAngle(p.angle, p.targetAngle, 16, dt);
+          p.angle = dampAngle(p.angle, p.targetAngle, 11.5, dt);
+        } else if (!this.isTouchDevice && this.mouse.active && this.elapsedTime - this.lastMouseMoveTime < 0.35) {
+          const hit = this.getMouseGroundXZ();
+          if (hit) {
+            p.targetAngle = Math.atan2(hit.z - p.z, hit.x - p.x);
+            p.angle = dampAngle(p.angle, p.targetAngle, 14, dt);
+          }
         }
 
-        // Touch: slide right thumb slightly UP from touch position to fire while aiming with the same thumb;
-        // auto-fire remains optional. Desktop: mouse click fires manually.
-        let wantFire =
-          (!this.isTouchDevice && this.mouse.down) ||
-          (this.isTouchDevice && this.rightStick.active && this.rightStick.firing);
-        if (!wantFire && this.autoFire) {
-          const autoTarget = this.findAutoAimTarget(p, p.angle, wDef.coneAngle * 0.48, wDef.range);
-          if (autoTarget !== null) wantFire = true;
-        }
+        // Manual shooting ONLY: right-side touch tap/hold OR mouse click (auto-fire completely removed)
+        const wantFire =
+          this.mouse.down ||
+          this.rightStick.active ||
+          this.rightTapFireTimer > 0;
         if (wantFire) {
           this.fireWeapon(p);
         }
@@ -3492,8 +3785,8 @@ export class TacticalGameEngine {
             this.emitSoldierQuip(reviver, 'revive');
           }
         } else {
-          s.reviveProgress = Math.max(0, s.reviveProgress - dt * 0.4);
-          s.bleedHp -= 5.0 * dt;
+          s.reviveProgress = Math.max(0, s.reviveProgress - dt * 0.35);
+          s.bleedHp -= 3.6 * dt;
           if (s.bleedHp <= 0) {
             this.eliminateSoldier(s, null, 'VYKRVÁCEL JAK CYP');
             continue;
@@ -3845,7 +4138,7 @@ export class TacticalGameEngine {
 
     // Periodic Kontraband airdrop inside the safe zone to drive exciting squad fights!
     if (this.phase === 'playing' && this.elapsedTime - this.matchStartTime >= this.nextSupplyDropSec) {
-      this.nextSupplyDropSec += 36;
+      this.nextSupplyDropSec += 44;
       const ang = Math.random() * Math.PI * 2;
       const rr = Math.random() * Math.max(6, this.zone.r * 0.55);
       const dropSpot = this.findFreeSpotNear(
@@ -3900,6 +4193,25 @@ export class TacticalGameEngine {
       l.bundle.iconGroup.rotation.y += dt * 1.4;
       l.bundle.beaconMat.uniforms.uTime.value = this.elapsedTime;
       l.bundle.beaconMat.uniforms.uHighlight.value = l === this.nearbyPickup ? 1 : 0;
+    }
+
+    // Visual damage readability on destructible cover: emit occasional smoke/sparks below 45% HP
+    for (const o of this.obstacles) {
+      if (o.destroyed || !o.destructible || o.hp > o.maxHp * 0.45) continue;
+      if (Math.random() < dt * 2.2 && distSq2D(o.x, o.z, this.camFocusX, this.camFocusZ) < 28 * 28) {
+        this.spawnParticle(
+          o.x + (Math.random() - 0.5) * o.w * 0.6,
+          o.h * 0.65,
+          o.z + (Math.random() - 0.5) * o.d * 0.6,
+          (Math.random() - 0.5) * 0.7,
+          1.4 + Math.random() * 1.2,
+          (Math.random() - 0.5) * 0.7,
+          0.55,
+          1.2,
+          o.hp < o.maxHp * 0.22 ? '#fb923c' : '#94a3b8',
+          -0.6,
+        );
+      }
     }
 
     this.updateRainAndAmbient(dt);
@@ -4031,6 +4343,14 @@ export class TacticalGameEngine {
       const pct = clamp(s.downed ? s.bleedHp / 100 : s.hp / s.maxHp, 0.01, 1);
       rig.hpBarFill.scale.x = pct;
       rig.hpBarFill.position.x = -(1 - pct) * 0.59;
+      const hasArmor = !s.downed && s.maxArmor > 0 && s.armor > 0.5;
+      rig.armorBarBg.visible = hasArmor;
+      rig.armorBarFill.visible = hasArmor;
+      if (hasArmor) {
+        const armorPct = clamp(s.armor / s.maxArmor, 0.02, 1);
+        rig.armorBarFill.scale.x = armorPct;
+        rig.armorBarFill.position.x = -(1 - armorPct) * 0.59;
+      }
     } else {
       rig.hpBarGroup.visible = false;
     }
@@ -4258,8 +4578,8 @@ export class TacticalGameEngine {
 
   private updateVisualShadersAndCamera(dt: number): void {
     const p = this.player;
-    if (this.isTouchDevice && this.phase !== 'title' && p) this.applyTouchArenaLock(p);
-    else this.clearArenaLock();
+    // Unified smooth follow camera on both desktop & touch (no instant arena-spin loop when turning with movement)
+    this.clearArenaLock();
 
     const isDay = this.selectedTimeOfDay === 'day';
     const isPlayingNight = this.phase !== 'title' && !isDay;
@@ -4335,35 +4655,37 @@ export class TacticalGameEngine {
       this.wetGroundUniforms.uConeCos.value = Math.cos(halfCone);
       this.wetGroundUniforms.uConeRange.value = visRange;
 
-      // Real 3D weapon flashlight & close awareness glow (night mode only)
+      // Real 3D weapon flashlight & silky close awareness glow (night mode only)
       if (isPlayingDay) {
         this.flashlightSpot.visible = false;
         this.playerNearLight.visible = false;
         this.flashlightMesh.visible = false;
       } else {
         this.flashlightSpot.visible = true;
-        this.flashlightSpot.angle = clamp(halfCone * 1.12, 0.32, 0.76);
-        this.flashlightSpot.distance = visRange * 1.3;
-        this.flashlightSpot.intensity = isPlayingNight ? 115 : 34;
+        this.flashlightSpot.angle = clamp(halfCone * 1.18, 0.34, 0.80);
+        this.flashlightSpot.penumbra = 0.82;
+        this.flashlightSpot.distance = visRange * 1.38;
+        this.flashlightSpot.intensity = isPlayingNight ? 155 : 38;
         this.flashlightSpot.position.set(
-          p.x + Math.cos(p.angle) * 0.45,
-          2.45,
-          p.z + Math.sin(p.angle) * 0.45,
+          p.x + Math.cos(p.angle) * 0.42,
+          2.35,
+          p.z + Math.sin(p.angle) * 0.42,
         );
         this.flashlightSpot.target.position.set(
           p.x + Math.cos(p.angle) * 12,
-          0.85,
+          0.8,
           p.z + Math.sin(p.angle) * 12,
         );
         this.flashlightSpot.target.updateMatrixWorld();
 
-        // Close personal awareness light around operator (primary light pool in the dark)
+        // Smooth wide personal awareness light around operator (no harsh ring edge)
         this.playerNearLight.visible = true;
-        this.playerNearLight.distance = 10.5;
-        this.playerNearLight.intensity = isPlayingNight ? 15.0 : 4.2;
-        this.playerNearLight.position.set(p.x, 2.5, p.z);
+        this.playerNearLight.distance = 14.5;
+        this.playerNearLight.decay = 1.25;
+        this.playerNearLight.intensity = isPlayingNight ? 14.5 : 4.2;
+        this.playerNearLight.position.set(p.x, 2.75, p.z);
 
-        // Raycasted volumetric flashlight cone
+        // Raycasted volumetric dazzling flashlight cone with hotspot + rain/mist shafts
         const posAttr = this.flashlightMesh.geometry.getAttribute('position') as THREE.BufferAttribute;
         posAttr.setXYZ(0, 0, 0, 0);
         for (let i = 0; i < pts.length; i++) {
@@ -4372,6 +4694,8 @@ export class TacticalGameEngine {
         posAttr.needsUpdate = true;
         this.flashlightMesh.position.set(p.x, 0.055, p.z);
         this.flashlightMat.uniforms.uRange.value = visRange;
+        this.flashlightMat.uniforms.uAimDir.value.set(Math.cos(p.angle), Math.sin(p.angle));
+        this.flashlightMat.uniforms.uHalfCone.value = halfCone;
         this.flashlightMesh.visible = true;
       }
 
@@ -4417,17 +4741,26 @@ export class TacticalGameEngine {
       lPos.needsUpdate = true;
       this.laserLine.visible = true;
 
-      // Live grenade drag-to-aim 3D preview arc & landing ring
+      // Live grenade drag-to-aim (touch) or G-hold cursor-aim (desktop) 3D preview arc & landing ring
       if (this.grenadeAimState.active && p.grenades > 0) {
-        const sLen = Math.hypot(this.grenadeAimState.screenX, this.grenadeAimState.screenY);
-        const worldDir =
-          sLen >= 0.05
-            ? this.screenDirToWorldXZ(this.grenadeAimState.screenX / sLen, this.grenadeAimState.screenY / sLen)
-            : { x: Math.cos(p.angle), z: Math.sin(p.angle) };
-        const wLen = Math.hypot(worldDir.x, worldDir.z) || 1;
-        const dist = 4.5 + this.grenadeAimState.power * 14.0;
-        const tx = p.x + (worldDir.x / wLen) * dist;
-        const tz = p.z + (worldDir.z / wLen) * dist;
+        let tx: number;
+        let tz: number;
+        let dist: number;
+        if (this.grenadeAimState.useWorldTarget) {
+          tx = this.grenadeAimState.worldX;
+          tz = this.grenadeAimState.worldZ;
+          dist = dist2D(p.x, p.z, tx, tz);
+        } else {
+          const sLen = Math.hypot(this.grenadeAimState.screenX, this.grenadeAimState.screenY);
+          const worldDir =
+            sLen >= 0.05
+              ? this.screenDirToWorldXZ(this.grenadeAimState.screenX / sLen, this.grenadeAimState.screenY / sLen)
+              : { x: Math.cos(p.angle), z: Math.sin(p.angle) };
+          const wLen = Math.hypot(worldDir.x, worldDir.z) || 1;
+          dist = 4.5 + this.grenadeAimState.power * 14.0;
+          tx = p.x + (worldDir.x / wLen) * dist;
+          tz = p.z + (worldDir.z / wLen) * dist;
+        }
 
         this.grenadeAimRing.position.set(tx, 0.08, tz);
         const pulse = 1 + Math.sin(this.elapsedTime * 10) * 0.06;
@@ -4643,6 +4976,61 @@ export class TacticalGameEngine {
       }
     }
 
+    // On Stodolní, render cobblestone street, tram avenue & neon-accented tenement blocks on radar
+    if (this.selectedMap === 'stodolni') {
+      for (const r of STODOLNI_MAP_DATA.roads) {
+        ctx.strokeStyle = r.kind === 'stodolni' ? 'rgba(236, 72, 153, 0.22)' : 'rgba(148, 163, 184, 0.16)';
+        ctx.lineWidth = Math.max(2, r.width * sc * 0.6);
+        ctx.beginPath();
+        r.points.forEach(([rx, rz], idx) => {
+          const px = (rx - originX) * sc;
+          const pz = (rz - originZ) * sc;
+          if (idx === 0) ctx.moveTo(px, pz);
+          else ctx.lineTo(px, pz);
+        });
+        ctx.stroke();
+      }
+      for (const b of STODOLNI_MAP_DATA.buildings) {
+        const bx = (b.cx - b.w * 0.5 - originX) * sc;
+        const bz = (b.cz - b.d * 0.5 - originZ) * sc;
+        ctx.fillStyle = 'rgba(30, 41, 59, 0.85)';
+        ctx.strokeStyle = b.neonColor;
+        ctx.lineWidth = 1.1;
+        ctx.fillRect(bx, bz, b.w * sc, b.d * sc);
+        ctx.strokeRect(bx, bz, b.w * sc, b.d * sc);
+      }
+    }
+
+    // On Bazaly, render green football pitch, white markings & blue-bordered stands on radar
+    if (this.selectedMap === 'bazaly') {
+      const pt = BAZALY_MAP_DATA.pitch;
+      const px1 = (pt.minX - originX) * sc;
+      const pz1 = (pt.minZ - originZ) * sc;
+      const pw = (pt.maxX - pt.minX) * sc;
+      const pd = (pt.maxZ - pt.minZ) * sc;
+      ctx.fillStyle = 'rgba(22, 101, 52, 0.34)';
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.45)';
+      ctx.lineWidth = 1;
+      ctx.fillRect(px1, pz1, pw, pd);
+      ctx.strokeRect(px1, pz1, pw, pd);
+      ctx.beginPath();
+      ctx.moveTo((0 - originX) * sc, pz1);
+      ctx.lineTo((0 - originX) * sc, pz1 + pd);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc((0 - originX) * sc, (0 - originZ) * sc, 7.8 * sc, 0, Math.PI * 2);
+      ctx.stroke();
+      for (const st of BAZALY_MAP_DATA.stands) {
+        const bx = (st.cx - st.w * 0.5 - originX) * sc;
+        const bz = (st.cz - st.d * 0.5 - originZ) * sc;
+        ctx.fillStyle = 'rgba(30, 58, 138, 0.55)';
+        ctx.strokeStyle = '#60a5fa';
+        ctx.lineWidth = 1.1;
+        ctx.fillRect(bx, bz, st.w * sc, st.d * sc);
+        ctx.strokeRect(bx, bz, st.w * sc, st.d * sc);
+      }
+    }
+
     // Live destructible obstacles relative to player
     ctx.fillStyle = 'rgba(120, 156, 190, 0.34)';
     for (const o of this.obstacles) {
@@ -4650,7 +5038,7 @@ export class TacticalGameEngine {
       ctx.fillRect((o.minX - originX) * sc, (o.minZ - originZ) * sc, Math.max(2, o.w * sc), Math.max(2, o.d * sc));
     }
 
-    // Storm ring
+    // Storm ring + dashed next safe zone preview
     const zx = (this.zone.x - originX) * sc;
     const zz = (this.zone.z - originZ) * sc;
     ctx.save();
@@ -4664,6 +5052,17 @@ export class TacticalGameEngine {
     ctx.beginPath();
     ctx.arc(zx, zz, this.zone.r * sc, 0, Math.PI * 2);
     ctx.stroke();
+
+    // Next safe zone circle (dashed amber/white so player can plan rotation early)
+    const nzx = (this.zone.targetX - originX) * sc;
+    const nzz = (this.zone.targetZ - originZ) * sc;
+    ctx.setLineDash([4, 4]);
+    ctx.strokeStyle = 'rgba(253, 224, 71, 0.72)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(nzx, nzz, this.zone.targetR * sc, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
     ctx.restore();
 
     // Out-of-sight enemy footstep clue trails on radar (night mode only)
@@ -4737,8 +5136,22 @@ export class TacticalGameEngine {
         ctx.closePath();
         ctx.fill();
         ctx.restore();
+      } else if (s.teamId === 0 && s.downed) {
+        // Distinct pulsing white/amber '+' revive cross for downed ally (never blends with red enemies)
+        const pulse = 0.78 + 0.22 * Math.sin(this.elapsedTime * 9);
+        ctx.save();
+        ctx.translate(ux, uz);
+        ctx.strokeStyle = `rgba(254, 240, 138, ${pulse.toFixed(2)})`;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(-4.5, 0);
+        ctx.lineTo(4.5, 0);
+        ctx.moveTo(0, -4.5);
+        ctx.lineTo(0, 4.5);
+        ctx.stroke();
+        ctx.restore();
       } else {
-        ctx.fillStyle = s.teamId === 0 ? (s.downed ? '#ff5e57' : '#38bdf8') : '#ef4444';
+        ctx.fillStyle = s.teamId === 0 ? '#38bdf8' : '#ef4444';
         ctx.beginPath();
         ctx.arc(ux, uz, 3.2, 0, Math.PI * 2);
         ctx.fill();
@@ -4779,11 +5192,61 @@ export class TacticalGameEngine {
 
     let nearbyPickup: HudSnapshot['nearbyPickup'] = null;
     if (this.nearbyPickup && this.nearbyPickup.type === 'weapon' && this.nearbyPickup.weaponKey) {
+      const nw = WEAPONS[this.nearbyPickup.weaponKey];
+      const dmgStr = nw.pellets > 1 ? `${Math.round(nw.dmg)}×${nw.pellets}` : `${Math.round(nw.dmg)}`;
       nearbyPickup = {
-        label: WEAPONS[this.nearbyPickup.weaponKey].name,
+        label: nw.name,
         kind: 'weapon',
         key: this.nearbyPickup.weaponKey,
+        detail: `DMG ${dmgStr} · ${Math.round(nw.range)}m · ${nw.role}`,
+        replaces: p ? WEAPONS[p.slots[p.activeSlot].weaponKey].name : undefined,
       };
+    }
+
+    const inStorm = !!p && p.alive && dist2D(p.x, p.z, this.zone.x, this.zone.z) > this.zone.r;
+
+    // Off-screen tactical edge markers (downed allies, Kontraband drops, safe zone when in storm)
+    const offscreenMarkers: OffscreenMarkerHud[] = [];
+    if (p && p.alive && this.phase === 'playing') {
+      for (const m of this.soldiers) {
+        if (m === p || !m.alive || !m.downed || m.teamId !== 0) continue;
+        const d = dist2D(p.x, p.z, m.x, m.z);
+        if (d > 9.5) {
+          const wAng = Math.atan2(m.z - p.z, m.x - p.x);
+          offscreenMarkers.push({
+            id: `down-${m.id}`,
+            kind: 'downed',
+            angle: normalizeAngle(wAng - this.camYaw),
+            distM: Math.round(d),
+            label: m.name,
+          });
+        }
+      }
+      for (const l of this.loots) {
+        if (l.collected || l.type !== 'supply') continue;
+        const d = dist2D(p.x, p.z, l.x, l.z);
+        if (d > 11.5) {
+          const wAng = Math.atan2(l.z - p.z, l.x - p.x);
+          offscreenMarkers.push({
+            id: `sup-${l.id}`,
+            kind: 'supply',
+            angle: normalizeAngle(wAng - this.camYaw),
+            distM: Math.round(d),
+            label: 'KONTRABAND',
+          });
+        }
+      }
+      if (inStorm) {
+        const d = dist2D(p.x, p.z, this.zone.x, this.zone.z);
+        const wAng = Math.atan2(this.zone.z - p.z, this.zone.x - p.x);
+        offscreenMarkers.push({
+          id: 'safe-zone',
+          kind: 'zone',
+          angle: normalizeAngle(wAng - this.camYaw),
+          distM: Math.max(1, Math.round(d - this.zone.r)),
+          label: 'BEZPEČÍ',
+        });
+      }
     }
 
     const leftStick: StickVisualState = {
@@ -4799,9 +5262,16 @@ export class TacticalGameEngine {
       originY: this.rightStick.originY,
       knobX: this.rightStick.lastX,
       knobY: this.rightStick.lastY,
-      firing: this.rightStick.firing,
-      pushUpRatio: this.rightStick.pushUpRatio,
+      firing: this.rightStick.active || this.rightTapFireTimer > 0,
     };
+
+    const hitmarker: HitmarkerHud | null =
+      this.hitmarkerTimer > 0
+        ? {
+            alpha: clamp(this.hitmarkerTimer / (this.hitmarkerKind === 'kill' ? 0.34 : 0.22), 0, 1),
+            kind: this.hitmarkerKind,
+          }
+        : null;
 
     this.onHudUpdate({
       phase: this.phase,
@@ -4809,7 +5279,7 @@ export class TacticalGameEngine {
       teamsCount: teamsSet.size,
       zoneTimer: Math.max(0, Math.ceil(this.zone.timer)),
       zoneShrinking: this.zone.shrinking,
-      inStorm: !!p && p.alive && dist2D(p.x, p.z, this.zone.x, this.zone.z) > this.zone.r,
+      inStorm,
       hp: p ? Math.ceil(p.hp) : 100,
       maxHp: p ? p.maxHp : 100,
       armor: p ? Math.ceil(p.armor) : 85,
@@ -4832,6 +5302,11 @@ export class TacticalGameEngine {
       abilityTimer: p ? p.abilityTimer : 0,
       abilityCd: p ? p.abilityCd : 0,
       abilityMaxCd: cls.abilityCd,
+      meleeCd: this.meleeCd,
+      meleeMaxCd: this.MELEE_MAX_CD,
+      ambushReady: !!p && p.alive && !p.downed && p.stillTimer >= 0.8,
+      stimTimer: p ? p.stimTimer : 0,
+      stealthTimer: p ? p.stealthTimer : 0,
       classKey: p ? p.classKey : this.selectedClass,
       mapKey: this.selectedMap,
       timeOfDay: this.selectedTimeOfDay,
@@ -4846,10 +5321,11 @@ export class TacticalGameEngine {
       killFeed: [...this.killFeed],
       nearbyPickup,
       toast: this.toastText,
-      autoFire: this.autoFire,
       muted: this.audio.isMuted(),
       damageFlash: this.damageFlash,
       hitIndicators: this.hitIndicators.map((h) => ({ id: h.id, angle: h.angle, alpha: h.alpha })),
+      hitmarker,
+      offscreenMarkers,
       leftStick,
       rightStick,
       isTouchDevice: this.isTouchDevice,
@@ -4918,9 +5394,16 @@ export class TacticalGameEngine {
 
       if (e.code === 'KeyR') this.startReload(this.player);
       else if (e.code === 'KeyH' || e.code === 'KeyQ') this.useMedkit(this.player);
-      else if (e.code === 'KeyG') this.triggerGrenade();
-      else if (e.code === 'KeyE') this.triggerPickup();
-      else if (e.code === 'KeyF') this.toggleAutoFire();
+      else if (e.code === 'KeyG' && !e.repeat) {
+        if (this.player.grenades > 0) {
+          this.desktopGrenadeHeld = true;
+          this.grenadeAimState.active = true;
+          this.grenadeAimState.useWorldTarget = true;
+          this.updateDesktopGrenadeTarget();
+        }
+      } else if (e.code === 'KeyE') this.triggerPickup();
+      else if (e.code === 'KeyV') this.triggerMelee();
+      else if (e.code === 'KeyC') this.cycleScope();
       else if (e.code === 'KeyM') this.toggleMute();
       else if (e.code === 'Space') {
         e.preventDefault();
@@ -4934,12 +5417,19 @@ export class TacticalGameEngine {
     });
 
     on(window, 'keyup', (ev: Event) => {
-      this.keys.delete((ev as KeyboardEvent).code);
+      const e = ev as KeyboardEvent;
+      this.keys.delete(e.code);
+      if (e.code === 'KeyG' && this.desktopGrenadeHeld) {
+        this.desktopGrenadeHeld = false;
+        this.triggerGrenade();
+      }
     });
 
     on(window, 'blur', () => {
       this.keys.clear();
       this.mouse.down = false;
+      this.desktopGrenadeHeld = false;
+      this.grenadeAimState.active = false;
       this.resetTouchSticks();
     });
 
@@ -4947,6 +5437,8 @@ export class TacticalGameEngine {
       if (document.hidden) {
         this.keys.clear();
         this.mouse.down = false;
+        this.desktopGrenadeHeld = false;
+        this.grenadeAimState.active = false;
         this.resetTouchSticks();
       }
     });
@@ -4956,6 +5448,7 @@ export class TacticalGameEngine {
       this.mouse.x = e.clientX;
       this.mouse.y = e.clientY;
       this.mouse.active = true;
+      this.lastMouseMoveTime = this.elapsedTime;
     });
 
     on(dom, 'mousedown', (ev: Event) => {
@@ -4965,7 +5458,14 @@ export class TacticalGameEngine {
         this.mouse.down = true;
         this.mouse.active = true;
         this.isTouchDevice = false;
+      } else if (e.button === 2 && this.phase === 'playing') {
+        e.preventDefault();
+        this.cycleScope();
       }
+    });
+
+    on(dom, 'contextmenu', (ev: Event) => {
+      if (this.phase === 'playing') ev.preventDefault();
     });
 
     on(window, 'mouseup', () => {
@@ -5012,6 +5512,7 @@ export class TacticalGameEngine {
             this.leftStick.dx = 0;
             this.leftStick.dy = 0;
           } else if (t.clientX >= w * 0.5 && !this.rightStick.active) {
+            // Tapping or holding anywhere on the right half immediately fires!
             this.rightStick.active = true;
             this.rightStick.id = t.identifier;
             this.rightStick.originX = t.clientX;
@@ -5024,8 +5525,9 @@ export class TacticalGameEngine {
             this.rightStick.dy = 0;
             this.rightStick.mag = 0;
             this.rightStick.lookDeltaX = 0;
-            this.rightStick.firing = false;
-            this.rightStick.pushUpRatio = 0;
+            this.rightStick.firing = true;
+            this.rightStick.pushUpRatio = 1;
+            this.rightTapFireTimer = 0.22;
           }
         }
         this.emitHud();
@@ -5054,34 +5556,9 @@ export class TacticalGameEngine {
             this.leftStick.dx = dx / MAX_STICK_R;
             this.leftStick.dy = dy / MAX_STICK_R;
           } else if (this.rightStick.active && t.identifier === this.rightStick.id) {
-            // Horizontal motion turns aim; deliberate upward push (~82px) from resting spot fires continuously
-            const FIRE_PUSH_PX = 82;
-            const FIRE_RELEASE_PX = 58;
-            const moveX = t.clientX - this.rightStick.lastX;
-            const moveY = t.clientY - this.rightStick.lastY;
-            this.rightStick.lookDeltaX += moveX;
             this.rightStick.lastX = t.clientX;
             this.rightStick.lastY = t.clientY;
-
-            // Keep Y anchor synced during downward drift or mostly-horizontal aim swipes (prevents accidental shots)
-            if (!this.rightStick.firing) {
-              if (t.clientY > this.rightStick.originY) {
-                this.rightStick.originY = t.clientY;
-              } else if (Math.abs(moveX) > Math.abs(moveY) * 1.45) {
-                this.rightStick.originY = lerp(this.rightStick.originY, t.clientY, 0.32);
-              }
-            }
-            // Slide guide follows thumb horizontally so it stays right above your thumb!
-            this.rightStick.originX = t.clientX;
-            const pushUp = Math.max(0, this.rightStick.originY - t.clientY);
-            this.rightStick.pushUpRatio = clamp(pushUp / FIRE_PUSH_PX, 0, 1);
-            if (!this.rightStick.firing && pushUp >= FIRE_PUSH_PX) {
-              this.rightStick.firing = true;
-            } else if (this.rightStick.firing && pushUp < FIRE_RELEASE_PX) {
-              this.rightStick.firing = false;
-              this.rightStick.originY = t.clientY;
-              this.rightStick.pushUpRatio = 0;
-            }
+            this.rightStick.firing = true;
             this.hudDirty = true;
           }
         }

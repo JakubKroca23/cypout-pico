@@ -78,32 +78,52 @@ export function applyWetAsphaltShader(material: THREE.MeshStandardMaterial): Wet
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
-        // Compute player close awareness radius + directional flashlight cone mask
+        // Compute silky Gaussian personal aura + dazzling multi-zone tactical flashlight beam
         vec2 toFrag = vWorldPos.xz - uPlayerPos;
         float fragDist = length(toFrag);
-        vec2 fragDir = fragDist > 0.001 ? toFrag / fragDist : uAimDir;
-        float aimDot = dot(fragDir, normalize(uAimDir));
+        vec2 aimNorm = normalize(uAimDir);
+        vec2 fragDir = fragDist > 0.001 ? toFrag / fragDist : aimNorm;
+        float aimDot = dot(fragDir, aimNorm);
 
-        float nearVis = 1.0 - smoothstep(uNearRadius * 0.48, uNearRadius * 1.05, fragDist);
-        float coneAngMask = smoothstep(uConeCos - 0.06, uConeCos + 0.055, aimDot);
-        float coneRangeMask = 1.0 - smoothstep(uConeRange * 0.62, uConeRange * 1.02, fragDist);
-        float coneVis = coneAngMask * coneRangeMask;
-        float coneCore = smoothstep(uConeCos + 0.02, min(0.995, uConeCos + 0.14), aimDot) * (1.0 - smoothstep(uConeRange * 0.25, uConeRange * 0.88, fragDist));
-        float visFactor = clamp(max(nearVis, coneVis), 0.0, 1.0);
-        float lightMask = mix(1.0, mix(0.012, 1.0, visFactor), uDarknessStrength);
+        // Smooth organic falloff around player (no harsh circle border)
+        float nearCore = exp(-pow(fragDist / max(0.5, uNearRadius * 0.64), 1.85));
+        float nearHalo = exp(-pow(fragDist / max(0.5, uNearRadius * 1.32), 2.15)) * 0.48;
+        float nearVis = clamp(nearCore + nearHalo, 0.0, 1.0);
 
-        // True Bullet Echo pitch-darkness outside player radius & flashlight beam
+        // Realistic flashlight beam: wide soft spill + bright main cone + blinding central hotspot
+        float distNorm = fragDist / max(1.0, uConeRange);
+        float coneDistFade = exp(-pow(distNorm * 1.08, 2.25)) * (1.0 - smoothstep(0.86, 1.14, distNorm));
+        float coneSpillAng = smoothstep(uConeCos - 0.14, uConeCos + 0.04, aimDot);
+        float coneMainAng = smoothstep(uConeCos - 0.04, uConeCos + 0.085, aimDot);
+        float coneHotAng = smoothstep(uConeCos + 0.025, min(0.9985, uConeCos + 0.18), aimDot);
+
+        float coneSpill = coneSpillAng * coneDistFade * 0.62;
+        float coneMain = coneMainAng * coneDistFade;
+        float invSq = 1.0 / (0.24 + distNorm * distNorm * 4.4);
+        float coneHotspot = coneHotAng * coneDistFade * clamp(invSq * 0.55, 0.0, 1.65);
+        float coneVis = clamp(max(coneSpill, coneMain), 0.0, 1.0);
+
+        // Smooth blend of near aura & flashlight beam into deep tactical night
+        float visFactor = clamp(1.0 - (1.0 - nearVis) * (1.0 - coneVis), 0.0, 1.0);
+        float lightMask = mix(1.0, mix(0.014, 1.0, smoothstep(0.0, 0.95, visFactor)), uDarknessStrength);
+
+        // True tactical night darkness outside player aura & flashlight beam
         diffuseColor.rgb *= lightMask;
 
         // Wet puddle specular & asphalt micro-grain glint strictly inside lit zones
-        float wetness = smoothstep(0.52, 0.12, roughnessFactor);
+        float wetness = smoothstep(0.54, 0.10, roughnessFactor);
         float microGrain = fract(sin(dot(floor(vWorldPos.xz * 7.5), vec2(12.9898, 78.233))) * 43758.5453);
-        float glint = smoothstep(0.86, 0.99, microGrain) * (0.35 + wetness * 0.65);
+        float shimmer = 0.72 + 0.28 * sin(uTime * 3.8 + vWorldPos.x * 2.1 + vWorldPos.z * 1.7);
+        float glint = smoothstep(0.84, 0.99, microGrain) * (0.35 + wetness * 0.75) * shimmer;
 
-        // Physically-motivated warm flashlight core + crisp personal light pool
-        totalEmissiveRadiance += vec3(0.025, 0.045, 0.075) * wetness * 0.4 * visFactor * uDarknessStrength;
-        totalEmissiveRadiance += (vec3(0.32, 0.26, 0.18) * coneCore + vec3(0.12, 0.16, 0.21) * coneVis) * (0.18 + wetness * 0.58 + glint * 0.28) * uDarknessStrength;
-        totalEmissiveRadiance += vec3(0.11, 0.16, 0.22) * nearVis * (0.24 + wetness * 0.45 + glint * 0.18) * uDarknessStrength;
+        // Dazzling warm-white incandescent LED hotspot + cool optical spill + soft personal light pool
+        vec3 hotCol = vec3(1.0, 0.94, 0.80);
+        vec3 beamCol = vec3(0.45, 0.68, 0.92);
+        vec3 nearCol = vec3(0.20, 0.30, 0.42);
+        totalEmissiveRadiance += vec3(0.03, 0.055, 0.09) * wetness * 0.45 * visFactor * uDarknessStrength;
+        totalEmissiveRadiance += hotCol * coneHotspot * (0.34 + wetness * 0.92 + glint * 0.55) * uDarknessStrength;
+        totalEmissiveRadiance += beamCol * coneMain * (0.14 + wetness * 0.42 + glint * 0.22) * uDarknessStrength;
+        totalEmissiveRadiance += nearCol * nearVis * (0.20 + wetness * 0.36 + glint * 0.14) * uDarknessStrength;
 
         // Fiery red-orange electrical storm reflection on wet asphalt (visible even through darkness!)
         float stormDist = length(vWorldPos.xz - uStormCenter);
@@ -189,7 +209,8 @@ export function createStormWallMaterial(): THREE.ShaderMaterial {
 }
 
 /**
- * Volumetric raycast-clipped flashlight cone shader
+ * Volumetric raycast-clipped dazzling tactical flashlight cone shader
+ * Features incandescent LED hotspot, soft optical spill, chromatic rim & drifting rain/mist shafts
  */
 export function createFlashlightConeMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
@@ -200,8 +221,11 @@ export function createFlashlightConeMaterial(): THREE.ShaderMaterial {
     uniforms: {
       uTime: { value: 0 },
       uRange: { value: 26 },
-      uColorNear: { value: new THREE.Color('#fff4d4') },
-      uColorFar: { value: new THREE.Color('#67e8f9') },
+      uAimDir: { value: new THREE.Vector2(1, 0) },
+      uHalfCone: { value: 0.42 },
+      uColorHot: { value: new THREE.Color('#fffdf2') },
+      uColorNear: { value: new THREE.Color('#ffefc4') },
+      uColorFar: { value: new THREE.Color('#7dd3fc') },
     },
     vertexShader: `
       varying vec2 vLocalPos;
@@ -213,19 +237,60 @@ export function createFlashlightConeMaterial(): THREE.ShaderMaterial {
     fragmentShader: `
       uniform float uTime;
       uniform float uRange;
+      uniform vec2 uAimDir;
+      uniform float uHalfCone;
+      uniform vec3 uColorHot;
       uniform vec3 uColorNear;
       uniform vec3 uColorFar;
       varying vec2 vLocalPos;
 
+      float hash(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+      }
+      float noise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
+          mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+          u.y
+        );
+      }
+
       void main() {
         float d = length(vLocalPos);
         float t = clamp(d / max(1.0, uRange), 0.0, 1.0);
-        float radial = pow(1.0 - t, 1.45);
-        float nearBoost = smoothstep(0.0, 0.12, t);
-        float dust = 0.90 + 0.10 * sin(vLocalPos.x * 1.4 + uTime * 1.8) * cos(vLocalPos.y * 1.5 - uTime * 1.3);
-        vec3 col = mix(uColorNear, uColorFar, smoothstep(0.12, 0.82, t));
-        float alpha = radial * nearBoost * 0.44 * dust;
-        gl_FragColor = vec4(col, alpha);
+        vec2 dir = d > 0.001 ? vLocalPos / d : normalize(uAimDir);
+        float cosAng = clamp(dot(dir, normalize(uAimDir)), -1.0, 1.0);
+        float ang = acos(cosAng);
+        float angNorm = clamp(ang / max(0.08, uHalfCone), 0.0, 1.25);
+
+        // Soft feathered beam profile: blinding narrow hotspot + smooth wide spill
+        float hotspot = exp(-angNorm * angNorm * 5.2);
+        float spill = smoothstep(1.04, 0.16, angNorm);
+        float edgeFeather = smoothstep(1.02, 0.72, angNorm);
+
+        // Physically-motivated inverse-square-like falloff + smooth far fade
+        float invSq = 1.0 / (0.28 + t * t * 3.6);
+        float farFade = pow(1.0 - t, 1.55);
+        float radial = clamp(invSq * 0.42, 0.0, 1.35) * farFade;
+
+        // Dazzling bright emitter lens glare right in front of the weapon
+        float lensGlare = exp(-d * 1.15) * smoothstep(1.05, 0.0, angNorm) * 0.85;
+
+        // Volumetric drifting mist & rain-shaft god-rays inside the beam
+        float shaftWave = 0.84 + 0.16 * sin(ang * 26.0 + uTime * 1.4) * cos(ang * 11.0 - uTime * 0.9);
+        float mist = 0.80 + 0.28 * noise(vLocalPos * 0.48 + vec2(uTime * 0.65, -uTime * 0.95));
+        float rainSpark = smoothstep(0.76, 0.98, noise(vLocalPos * 2.6 + vec2(uTime * 2.2, uTime * 4.4))) * 0.16 * (1.0 - t);
+
+        // Optical LED color gradient: blinding white core -> warm beam -> subtle cool cyan edge
+        vec3 baseCol = mix(uColorNear, uColorFar, smoothstep(0.18, 0.86, t) * 0.7 + smoothstep(0.45, 0.98, angNorm) * 0.35);
+        vec3 col = mix(baseCol, uColorHot, clamp(hotspot * 0.75 + lensGlare * 0.85, 0.0, 1.0));
+
+        float bodyAlpha = (hotspot * 0.56 + spill * 0.24) * radial * edgeFeather * shaftWave * mist;
+        float alpha = clamp(bodyAlpha + lensGlare * 0.62 + rainSpark * spill, 0.0, 0.88);
+        gl_FragColor = vec4(col * (1.0 + hotspot * 0.45 + lensGlare * 0.6), alpha);
       }
     `,
   });

@@ -29,6 +29,28 @@ export const PauseModal: React.FC<PauseModalProps> = ({
         </h2>
       </div>
 
+      <div className="rounded bg-slate-950/75 border border-slate-700/50 px-3 py-2.5 text-[11px] font-mono-num text-slate-300 flex flex-col gap-1">
+        <div className="text-[10px] tracking-widest uppercase text-sky-400 font-bold mb-0.5">
+          OVLÁDÁNÍ
+        </div>
+        <div className="flex justify-between">
+          <span className="text-slate-400">Pohyb + míření</span>
+          <span className="text-slate-100">WASD / Levá strana</span>
+        </div>
+        <div className="flex justify-between">
+          <span className="text-slate-400">Střelba</span>
+          <span className="text-slate-100">Klik / Pravá strana</span>
+        </div>
+        <div className="flex justify-between">
+          <span className="text-slate-400">Schopnost · Granát · Melee</span>
+          <span className="text-slate-100">Space · G · V</span>
+        </div>
+        <div className="flex justify-between">
+          <span className="text-slate-400">Lékárna · Přebít · Optika</span>
+          <span className="text-slate-100">Q · R · C / RMB</span>
+        </div>
+      </div>
+
       <div className="flex flex-col gap-2.5 mt-1">
         <button
           type="button"

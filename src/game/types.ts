@@ -4,7 +4,7 @@ export type WeaponKey = 'm4a1' | 'ak74' | 'shotgun' | 'smg' | 'dmr' | 'm249' | '
 
 export type ClassKey = 'assault' | 'medic' | 'tank' | 'sniper';
 
-export type MapKey = 'yard' | 'dov';
+export type MapKey = 'yard' | 'dov' | 'stodolni' | 'bazaly';
 
 export type TimeOfDay = 'night' | 'day';
 
@@ -122,6 +122,19 @@ export interface HitDirectionHud {
   alpha: number;
 }
 
+export interface HitmarkerHud {
+  alpha: number;
+  kind: 'hp' | 'armor' | 'crit' | 'kill';
+}
+
+export interface OffscreenMarkerHud {
+  id: string;
+  kind: 'downed' | 'supply' | 'zone';
+  angle: number; // screen radians (0 = up, +PI/2 = right)
+  distM: number;
+  label: string;
+}
+
 export interface StickVisualState {
   active: boolean;
   originX: number;
@@ -129,7 +142,6 @@ export interface StickVisualState {
   knobX: number;
   knobY: number;
   firing?: boolean;
-  pushUpRatio?: number;
 }
 
 export interface HudSnapshot {
@@ -156,6 +168,11 @@ export interface HudSnapshot {
   abilityTimer: number;
   abilityCd: number;
   abilityMaxCd: number;
+  meleeCd: number;
+  meleeMaxCd: number;
+  ambushReady: boolean;
+  stimTimer: number;
+  stealthTimer: number;
   classKey: ClassKey;
   mapKey: MapKey;
   timeOfDay: TimeOfDay;
@@ -168,12 +185,19 @@ export interface HudSnapshot {
   elapsedSec: number;
   squad: SquadMateHud[];
   killFeed: KillFeedItem[];
-  nearbyPickup: { label: string; kind: 'weapon' | 'scope'; key: string } | null;
+  nearbyPickup: {
+    label: string;
+    kind: 'weapon' | 'scope';
+    key: string;
+    detail?: string;
+    replaces?: string;
+  } | null;
   toast: string | null;
-  autoFire: boolean;
   muted: boolean;
   damageFlash: number;
   hitIndicators: HitDirectionHud[];
+  hitmarker: HitmarkerHud | null;
+  offscreenMarkers: OffscreenMarkerHud[];
   leftStick: StickVisualState;
   rightStick: StickVisualState;
   isTouchDevice: boolean;
@@ -212,10 +236,10 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     role: 'Univerzál do piči',
     sound: 'rifle',
     dmg: 18,
-    fireRate: 0.175,
-    speed: 48,
+    fireRate: 0.22,
+    speed: 40,
     mag: 30,
-    reload: 1.75,
+    reload: 1.9,
     spreadMove: 0.08,
     spreadStill: 0.03,
     pellets: 1,
@@ -233,10 +257,10 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     role: 'Nalámání na hovno',
     sound: 'rifle',
     dmg: 23,
-    fireRate: 0.215,
-    speed: 46,
+    fireRate: 0.27,
+    speed: 38,
     mag: 30,
-    reload: 1.95,
+    reload: 2.1,
     spreadMove: 0.105,
     spreadStill: 0.042,
     pellets: 1,
@@ -254,10 +278,10 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     role: 'Do piči zblízka',
     sound: 'shotgun',
     dmg: 12.5,
-    fireRate: 0.92,
-    speed: 40,
+    fireRate: 1.12,
+    speed: 34,
     mag: 8,
-    reload: 2.1,
+    reload: 2.25,
     spreadMove: 0.26,
     spreadStill: 0.19,
     pellets: 6,
@@ -275,10 +299,10 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     role: 'Tichý spray jak cyp',
     sound: 'smg',
     dmg: 13,
-    fireRate: 0.12,
-    speed: 44,
+    fireRate: 0.155,
+    speed: 37,
     mag: 36,
-    reload: 1.45,
+    reload: 1.6,
     spreadMove: 0.09,
     spreadStill: 0.04,
     pellets: 1,
@@ -297,10 +321,10 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     role: 'Přesná rána do hlavy',
     sound: 'dmr',
     dmg: 36,
-    fireRate: 0.48,
-    speed: 62,
+    fireRate: 0.60,
+    speed: 52,
     mag: 12,
-    reload: 1.95,
+    reload: 2.1,
     spreadMove: 0.06,
     spreadStill: 0.014,
     pellets: 1,
@@ -318,10 +342,10 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     role: 'Těžkej mlátič',
     sound: 'lmg',
     dmg: 18.5,
-    fireRate: 0.14,
-    speed: 48,
+    fireRate: 0.18,
+    speed: 40,
     mag: 60,
-    reload: 2.65,
+    reload: 2.85,
     spreadMove: 0.115,
     spreadStill: 0.052,
     pellets: 1,
@@ -339,10 +363,10 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     role: 'Raketa do kontejneru',
     sound: 'rpg',
     dmg: 98,
-    fireRate: 1.85,
-    speed: 25,
+    fireRate: 2.15,
+    speed: 21,
     mag: 1,
-    reload: 2.6,
+    reload: 2.8,
     spreadMove: 0.055,
     spreadStill: 0.015,
     pellets: 1,
@@ -362,10 +386,10 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     role: 'Záložní čůrák',
     sound: 'smg',
     dmg: 10.5,
-    fireRate: 0.15,
-    speed: 42,
+    fireRate: 0.19,
+    speed: 35,
     mag: 18,
-    reload: 1.25,
+    reload: 1.4,
     spreadMove: 0.105,
     spreadStill: 0.05,
     pellets: 1,
@@ -391,7 +415,7 @@ export const CLASSES: Record<ClassKey, ClassDef> = {
     desc: 'Fárá přímo do čela. Štít pohltí 55 % ran a zrychlí palbu o 20 % (4 s).',
     hp: 105,
     armor: 85,
-    speed: 6.2,
+    speed: 4.7,
     primary: 'm4a1',
     secondary: 'g18',
     medkits: 2,
@@ -411,7 +435,7 @@ export const CLASSES: Record<ClassKey, ClassDef> = {
     desc: 'Zvedá kamoše 1,8× rychlejc. Vlna dá +25 HP hned, léčí 8 HP/s v okruhu a zrychlí tě o 18 %.',
     hp: 100,
     armor: 75,
-    speed: 6.5,
+    speed: 5.0,
     primary: 'smg',
     secondary: 'g18',
     medkits: 3,
@@ -431,7 +455,7 @@ export const CLASSES: Record<ClassKey, ClassDef> = {
     desc: 'Na piku jak cyp: +32 % rychlost, +35 % kadence, 25 % lifesteal a odhoz okolí (4,5 s).',
     hp: 120,
     armor: 90,
-    speed: 5.9,
+    speed: 4.4,
     primary: 'shotgun',
     secondary: 'g18',
     medkits: 2,
@@ -451,7 +475,7 @@ export const CLASSES: Record<ClassKey, ClassDef> = {
     desc: 'Rychlý úskok + 4,5 s laserová přesnost: +25 % DMG a střely ignorují vestu.',
     hp: 95,
     armor: 75,
-    speed: 6.4,
+    speed: 4.85,
     primary: 'dmr',
     secondary: 'smg',
     medkits: 2,
@@ -492,6 +516,24 @@ export const MAPS: Record<MapKey, MapDef> = {
     badge: 'OSTRAVA · OSM',
     desc: 'Reálný půdorys DOV z dat OSM: Vysoká pec č. 1, Aula Gong, Trafostanice, potrubí a zničitelné kryty na dvoře.',
     accentColor: '#f97316',
+  },
+  stodolni: {
+    key: 'stodolni',
+    name: 'Stodolní',
+    subtitle: 'Ostrava · Noční ulice & dvorky',
+    location: '49.835°N, 18.285°E',
+    badge: 'OSTRAVA · CQB',
+    desc: 'Dlažební třída plná neonů, hospod (Desperado, Fabric, Bernie’s, Kebab), taxíků, zahrádek, tramvajové zastávky a průchodů do dvorků.',
+    accentColor: '#ec4899',
+  },
+  bazaly: {
+    key: 'bazaly',
+    name: 'Bazaly',
+    subtitle: 'Ostrava · Starý stadion Baníku',
+    location: '49.840°N, 18.299°E',
+    badge: 'OSTRAVA · ARÉNA',
+    desc: 'Legendární stadion: otevřený trávník s Kontrabandem na středovém kruhu, 4 stožáry osvětlení, střídačky, tribuny a tunely pro přepady.',
+    accentColor: '#3b82f6',
   },
 };
 

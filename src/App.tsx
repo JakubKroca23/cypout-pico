@@ -102,11 +102,13 @@ export default function App() {
       engineRef.current = engine;
 
       const params = new URLSearchParams(window.location.search);
-      const paramMap = params.get('map') === 'dov' ? 'dov' : 'yard';
+      const rawMap = params.get('map');
+      const paramMap: MapKey =
+        rawMap === 'dov' ? 'dov' : rawMap === 'stodolni' ? 'stodolni' : rawMap === 'bazaly' ? 'bazaly' : 'yard';
       const paramTime: TimeOfDay = params.get('time') === 'day' ? 'day' : 'night';
-      if (paramMap === 'dov') {
-        setSelectedMap('dov');
-        engine.setSelectedMap('dov');
+      if (paramMap !== 'yard') {
+        setSelectedMap(paramMap);
+        engine.setSelectedMap(paramMap);
       }
       if (paramTime === 'day') {
         setSelectedTimeOfDay('day');
@@ -167,7 +169,6 @@ export default function App() {
 
   const handleTogglePause = useCallback(() => engineRef.current?.togglePause(), []);
   const handleToggleMute = useCallback(() => engineRef.current?.toggleMute(), []);
-  const handleToggleAutoFire = useCallback(() => engineRef.current?.toggleAutoFire(), []);
   const handleReload = useCallback(() => engineRef.current?.triggerReload(), []);
   const handleMedkit = useCallback(() => engineRef.current?.triggerMedkit(), []);
   const handleGrenade = useCallback(() => engineRef.current?.triggerGrenade(), []);
@@ -185,7 +186,7 @@ export default function App() {
   const handleSwitchWeapon = useCallback((slot?: 0 | 1) => engineRef.current?.triggerSwitchWeapon(slot), []);
   const handlePickup = useCallback(() => engineRef.current?.triggerPickup(), []);
   const handleSelectScope = useCallback((lvl: ScopeLevel) => engineRef.current?.setScope(lvl), []);
-  const handleFirePulse = useCallback(() => engineRef.current?.triggerFirePulse(), []);
+  const handleMelee = useCallback(() => engineRef.current?.triggerMelee(), []);
   const handleReturnTitle = useCallback(() => engineRef.current?.returnToTitle(), []);
 
   const bootLoading = !hud;
@@ -217,7 +218,6 @@ export default function App() {
           onMinimapRef={handleMinimapRef}
           onTogglePause={handleTogglePause}
           onToggleMute={handleToggleMute}
-          onToggleAutoFire={handleToggleAutoFire}
           onReload={handleReload}
           onMedkit={handleMedkit}
           onGrenade={handleGrenade}
@@ -227,7 +227,7 @@ export default function App() {
           onSwitchWeapon={handleSwitchWeapon}
           onPickup={handlePickup}
           onSelectScope={handleSelectScope}
-          onFirePulse={handleFirePulse}
+          onMelee={handleMelee}
         />
       )}
 

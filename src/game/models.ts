@@ -25,6 +25,8 @@ export interface SoldierRig {
   uavRing: THREE.Mesh;
   torsoMat: THREE.MeshStandardMaterial;
   hpBarFill: THREE.Mesh;
+  armorBarFill: THREE.Mesh;
+  armorBarBg: THREE.Mesh;
   hpBarGroup: THREE.Group;
   /** Present when using Quaternius skinned characters */
   quaternius?: QuaterniusSoldierParts;
@@ -376,6 +378,8 @@ function attachSoldierFxAndWeapons(
   | 'downedRing'
   | 'uavRing'
   | 'hpBarFill'
+  | 'armorBarFill'
+  | 'armorBarBg'
   | 'hpBarGroup'
 > {
   const weaponKeys: WeaponKey[] = ['m4a1', 'ak74', 'shotgun', 'smg', 'dmr', 'm249', 'rpg', 'g18'];
@@ -470,17 +474,30 @@ function attachSoldierFxAndWeapons(
   root.add(uavRing);
 
   const hpBarGroup = new THREE.Group();
-  hpBarGroup.position.set(0, 2.05, 0);
+  hpBarGroup.position.set(0, 2.08, 0);
   const bgBar = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.26, 0.18),
-    new THREE.MeshBasicMaterial({ color: 0x0a0f16, transparent: true, opacity: 0.78, depthTest: false }),
+    new THREE.PlaneGeometry(1.26, 0.16),
+    new THREE.MeshBasicMaterial({ color: 0x0a0f16, transparent: true, opacity: 0.82, depthTest: false }),
   );
   const hpBarFill = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.18, 0.11),
-    new THREE.MeshBasicMaterial({ color: isAlly ? 0x38bdf8 : 0xef4444, depthTest: false }),
+    new THREE.PlaneGeometry(1.18, 0.10),
+    new THREE.MeshBasicMaterial({ color: isAlly ? 0x34d399 : 0xef4444, depthTest: false }),
   );
   hpBarFill.position.z = 0.01;
-  hpBarGroup.add(bgBar, hpBarFill);
+
+  // Thin sky-blue armor strip directly above HP bar so vest absorption is immediately readable
+  const armorBarBg = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.26, 0.09),
+    new THREE.MeshBasicMaterial({ color: 0x0a0f16, transparent: true, opacity: 0.78, depthTest: false }),
+  );
+  armorBarBg.position.set(0, 0.135, 0);
+  const armorBarFill = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.18, 0.055),
+    new THREE.MeshBasicMaterial({ color: 0x38bdf8, depthTest: false }),
+  );
+  armorBarFill.position.set(0, 0.135, 0.01);
+
+  hpBarGroup.add(bgBar, hpBarFill, armorBarBg, armorBarFill);
   hpBarGroup.visible = !isPlayer;
   root.add(hpBarGroup);
 
@@ -495,6 +512,8 @@ function attachSoldierFxAndWeapons(
     downedRing,
     uavRing,
     hpBarFill,
+    armorBarFill,
+    armorBarBg,
     hpBarGroup,
   };
 }

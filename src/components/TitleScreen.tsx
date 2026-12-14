@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CLASSES, MAPS, type ClassKey, type MapKey, type TimeOfDay } from '../game/types';
 import { DOV_MAP_DATA } from '../game/maps/dovBuilder';
+import { STODOLNI_MAP_DATA } from '../game/maps/stodolniBuilder';
+import { BAZALY_MAP_DATA } from '../game/maps/bazalyBuilder';
 import { EchoZoneLogo } from './Icons';
 
 interface TitleScreenProps {
@@ -16,7 +18,7 @@ interface TitleScreenProps {
 }
 
 const CLASS_ORDER: ClassKey[] = ['assault', 'medic', 'tank', 'sniper'];
-const MAP_ORDER: MapKey[] = ['yard', 'dov'];
+const MAP_ORDER: MapKey[] = ['yard', 'dov', 'stodolni', 'bazaly'];
 
 const Chevron: React.FC<{ dir: 'left' | 'right' }> = ({ dir }) => (
   <svg viewBox="0 0 24 24" className="w-10 h-10 sm:w-12 sm:h-12" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true">
@@ -116,6 +118,99 @@ const DovBlueprintPreview: React.FC = () => (
       TRAFO
     </text>
     <circle cx="0" cy="0" r="2.2" fill="#f97316" />
+  </svg>
+);
+
+const StodolniBlueprintPreview: React.FC = () => (
+  <svg viewBox="-64 -64 128 128" className="w-full h-full" aria-hidden="true">
+    <rect x="-64" y="-64" width="128" height="128" fill="#100914" />
+    {STODOLNI_MAP_DATA.roads.map((road, idx) => (
+      <polyline
+        key={idx}
+        fill="none"
+        points={road.points.map(([x, z]) => `${x},${z}`).join(' ')}
+        stroke={road.kind === 'stodolni' ? 'rgba(236,72,153,0.34)' : 'rgba(148,163,184,0.2)'}
+        strokeWidth={road.kind === 'stodolni' ? 11 : road.kind === 'avenue' ? 8 : 4.2}
+      />
+    ))}
+    <g stroke="#38bdf8" strokeWidth="0.7" strokeDasharray="3 2" opacity="0.7">
+      <line x1="-48.5" y1="-60" x2="-48.5" y2="60" />
+      <line x1="-45" y1="-60" x2="-45" y2="60" />
+    </g>
+    {STODOLNI_MAP_DATA.buildings.map((b) => (
+      <rect
+        key={b.id}
+        x={b.cx - b.w / 2}
+        y={b.cz - b.d / 2}
+        width={b.w}
+        height={b.d}
+        rx="0.8"
+        fill="rgba(30, 24, 40, 0.85)"
+        stroke={b.neonColor}
+        strokeWidth="1.05"
+      />
+    ))}
+    <rect x="-58" y="-58" width="116" height="116" fill="none" stroke="rgba(236,72,153,0.45)" strokeWidth="1.2" strokeDasharray="4 3" />
+    <text x="-35" y="-15.5" fill="#fdba74" fontSize="4.2" fontFamily="monospace" fontWeight="bold">
+      DESPERADO
+    </text>
+    <text x="21" y="-15.5" fill="#f472b6" fontSize="4.4" fontFamily="monospace" fontWeight="bold">
+      FABRIC
+    </text>
+    <text x="-35" y="19.5" fill="#6ee7b7" fontSize="4.2" fontFamily="monospace" fontWeight="bold">
+      BERNIE&apos;S
+    </text>
+    <text x="-4" y="19.5" fill="#fde047" fontSize="4.2" fontFamily="monospace" fontWeight="bold">
+      KEBAB
+    </text>
+    <text x="-53" y="2" fill="#f9a8d4" fontSize="4.4" fontFamily="monospace" fontWeight="bold">
+      STODOLNÍ
+    </text>
+  </svg>
+);
+
+const BazalyBlueprintPreview: React.FC = () => (
+  <svg viewBox="-64 -64 128 128" className="w-full h-full" aria-hidden="true">
+    <rect x="-64" y="-64" width="128" height="128" fill="#08111d" />
+    {/* Football pitch */}
+    <rect
+      x={BAZALY_MAP_DATA.pitch.minX}
+      y={BAZALY_MAP_DATA.pitch.minZ}
+      width={BAZALY_MAP_DATA.pitch.maxX - BAZALY_MAP_DATA.pitch.minX}
+      height={BAZALY_MAP_DATA.pitch.maxZ - BAZALY_MAP_DATA.pitch.minZ}
+      fill="rgba(22, 101, 52, 0.36)"
+      stroke="rgba(226, 232, 240, 0.55)"
+      strokeWidth="0.9"
+    />
+    <line x1="0" y1="-23" x2="0" y2="23" stroke="rgba(226,232,240,0.45)" strokeWidth="0.8" />
+    <circle cx="0" cy="0" r="7.8" fill="none" stroke="rgba(226,232,240,0.5)" strokeWidth="0.8" />
+    {/* Center Kontraband diamond */}
+    <rect x="-2.2" y="-2.2" width="4.4" height="4.4" transform="rotate(45)" fill="#fbbf24" />
+    {/* Stepped grandstands */}
+    {BAZALY_MAP_DATA.stands.map((st) => (
+      <rect
+        key={st.id}
+        x={st.cx - st.w / 2}
+        y={st.cz - st.d / 2}
+        width={st.w}
+        height={st.d}
+        rx="0.8"
+        fill="rgba(37, 99, 235, 0.35)"
+        stroke="#60a5fa"
+        strokeWidth="1.05"
+      />
+    ))}
+    {/* 4 Floodlight pylons */}
+    {BAZALY_MAP_DATA.towers.map(([tx, tz], i) => (
+      <circle key={i} cx={tx} cy={tz} r="2.1" fill="#fef08a" stroke="#1e293b" strokeWidth="0.6" />
+    ))}
+    <rect x="-58" y="-58" width="116" height="116" fill="none" stroke="rgba(59,130,246,0.45)" strokeWidth="1.2" strokeDasharray="4 3" />
+    <text x="-13" y="-39.5" fill="#e2e8f0" fontSize="4.2" fontFamily="monospace" fontWeight="bold">
+      HLAVNÍ TRIBUNA
+    </text>
+    <text x="-9" y="42.5" fill="#fde047" fontSize="4.4" fontFamily="monospace" fontWeight="bold">
+      KOTEL
+    </text>
   </svg>
 );
 
@@ -440,9 +535,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </div>
           </div>
 
-          {/* Two compact tactical map cards */}
+          {/* Four compact tactical map cards */}
           <div className="flex-1 min-h-0 flex items-center justify-center overflow-y-auto">
-            <div className="grid grid-cols-2 gap-2.5 sm:gap-4 max-w-[660px] w-full">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3 max-w-[1060px] w-full">
               {MAP_ORDER.map((mapKey) => {
                 const def = MAPS[mapKey];
                 const isSelected = selectedMap === mapKey;
@@ -463,8 +558,16 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                     }}
                   >
                     {/* Compact fixed-height blueprint preview */}
-                    <div className="relative w-full h-[76px] sm:h-[104px] md:h-[124px] overflow-hidden border-b border-slate-800/90 shrink-0">
-                      {mapKey === 'yard' ? <YardBlueprintPreview /> : <DovBlueprintPreview />}
+                    <div className="relative w-full h-[68px] sm:h-[96px] md:h-[116px] overflow-hidden border-b border-slate-800/90 shrink-0">
+                      {mapKey === 'yard' ? (
+                        <YardBlueprintPreview />
+                      ) : mapKey === 'dov' ? (
+                        <DovBlueprintPreview />
+                      ) : mapKey === 'stodolni' ? (
+                        <StodolniBlueprintPreview />
+                      ) : (
+                        <BazalyBlueprintPreview />
+                      )}
                       <span
                         className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded text-[9px] font-mono-num font-bold tracking-wider uppercase"
                         style={{
@@ -536,11 +639,19 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 background:
                   selectedMap === 'dov'
                     ? 'linear-gradient(135deg, #fb923c 0%, #f97316 55%, #ea580c 100%)'
-                    : 'linear-gradient(135deg, #38bdf8 0%, #0ea5e9 55%, #0284c7 100%)',
+                    : selectedMap === 'stodolni'
+                      ? 'linear-gradient(135deg, #f472b6 0%, #ec4899 55%, #db2777 100%)'
+                      : selectedMap === 'bazaly'
+                        ? 'linear-gradient(135deg, #60a5fa 0%, #3b82f6 55%, #2563eb 100%)'
+                        : 'linear-gradient(135deg, #38bdf8 0%, #0ea5e9 55%, #0284c7 100%)',
                 boxShadow:
                   selectedMap === 'dov'
                     ? '0 6px 20px rgba(249, 115, 22, 0.38), inset 0 1px 0 rgba(255,255,255,0.45)'
-                    : '0 6px 20px rgba(14, 165, 233, 0.38), inset 0 1px 0 rgba(255,255,255,0.45)',
+                    : selectedMap === 'stodolni'
+                      ? '0 6px 20px rgba(236, 72, 153, 0.38), inset 0 1px 0 rgba(255,255,255,0.45)'
+                      : selectedMap === 'bazaly'
+                        ? '0 6px 20px rgba(59, 130, 246, 0.42), inset 0 1px 0 rgba(255,255,255,0.45)'
+                        : '0 6px 20px rgba(14, 165, 233, 0.38), inset 0 1px 0 rgba(255,255,255,0.45)',
               }}
             >
               JDEM DO PIČI · {activeMapDef.name.toUpperCase()} ({selectedTimeOfDay === 'day' ? 'DEN' : 'NOC'})
