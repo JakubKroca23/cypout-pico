@@ -26,9 +26,10 @@ interface GameHUDProps {
   onGrenadeAimThrow: (screenX: number, screenY: number, power: number) => void;
   onAbility: () => void;
   onFireHold: (held: boolean) => void;
-  /** Finger drag on fire button — aim while shooting (px delta X). */
-  onFireLookDelta: (deltaPixelsX: number) => void;
-  onAdsHold: (held: boolean) => void;
+  /** Horizontal deflection on fire button while held (−1…1) — proportional yaw. */
+  onFireLookStick: (dx: number) => void;
+  /** Tap to toggle ADS (optic 2x+). */
+  onAdsToggle: () => void;
   onSwitchWeapon: (slot?: 0 | 1) => void;
   onPickup: () => void;
   onSelectScope: (level: ScopeLevel) => void;
@@ -54,8 +55,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onGrenadeAimThrow,
   onAbility,
   onFireHold,
-  onFireLookDelta,
-  onAdsHold,
+  onFireLookStick,
+  onAdsToggle,
   onSwitchWeapon,
   onPickup,
   onSelectScope,
@@ -64,8 +65,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const minimapCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [hpGhostPct, setHpGhostPct] = useState(100);
   const [fireHeld, setFireHeld] = useState(false);
-  const fireLastXRef = useRef(0);
-  const [adsHeld, setAdsHeld] = useState(false);
+  const fireOriginXRef = useRef(0);
+  const FIRE_LOOK_R = 96;
   const [grenadeDrag, setGrenadeDrag] = useState<{
     pointerId: number;
     originX: number;
@@ -134,22 +135,24 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     e.stopPropagation();
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
-    fireLastXRef.current = e.clientX;
+    fireOriginXRef.current = e.clientX;
     setFireHeld(true);
     onFireHold(true);
+    onFireLookStick(0);
   };
 
   const handleFirePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (!fireHeld) return;
     e.stopPropagation();
-    const dx = e.clientX - fireLastXRef.current;
-    fireLastXRef.current = e.clientX;
-    if (dx !== 0) onFireLookDelta(dx);
+    const raw = (e.clientX - fireOriginXRef.current) / FIRE_LOOK_R;
+    const dx = Math.max(-1, Math.min(1, raw));
+    onFireLookStick(dx);
   };
 
   const handleFirePointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
     e.stopPropagation();
     setFireHeld(false);
+    onFireLookStick(0);
     onFireHold(false);
     e.currentTarget.blur();
   };
@@ -161,15 +164,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     }
     e.stopPropagation();
     e.preventDefault();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    setAdsHeld(true);
-    onAdsHold(true);
-  };
-
-  const handleAdsPointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
-    e.stopPropagation();
-    setAdsHeld(false);
-    onAdsHold(false);
+    onAdsToggle();
     e.currentTarget.blur();
   };
 
@@ -180,10 +175,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
   useEffect(() => {
     return () => {
+      onFireLookStick(0);
       onFireHold(false);
-      onAdsHold(false);
     };
-  }, [onFireHold, onAdsHold]);
+  }, [onFireHold, onFireLookStick]);
 
   const hpPct = hud.maxHp > 0 ? Math.max(0, Math.min(100, (hud.hp / hud.maxHp) * 100)) : 0;
   const armorPct = hud.maxArmor > 0 ? Math.max(0, Math.min(100, (hud.armor / hud.maxArmor) * 100)) : 0;
@@ -837,8 +832,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           onPointerUp={handleFirePointerUp}
           onPointerCancel={handleFirePointerUp}
           disabled={hud.downed}
-          aria-label="Střílet — podrž a táhni do stran míříš"
-          title="Podrž = palba · táhni do stran = míření"
+          aria-label="Střílet — podrž a táhni do stran míříš proporcionálně"
+          title="Podrž = palba · táhni do stran = plynulé míření"
           className="pointer-events-auto tac-touch-btn ez-fire-btn rounded-full flex flex-col items-center justify-center text-orange-100 cursor-pointer touch-none disabled:opacity-40"
           style={{
             borderColor: fireHeld || hud.rightStick.firing ? '#fdba74' : 'rgba(249, 115, 22, 0.85)',
@@ -976,15 +971,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               type="button"
               tabIndex={-1}
               onPointerDown={handleAdsPointerDown}
-              onPointerUp={handleAdsPointerUp}
-              onPointerCancel={handleAdsPointerUp}
-              onPointerLeave={(e) => {
-                if (adsHeld) handleAdsPointerUp(e);
-              }}
               disabled={!hud.adsAvailable}
+              aria-pressed={hud.adsActive}
               aria-label={
                 hud.adsAvailable
-                  ? `ADS ${SCOPES[hud.activeScope].label} — podrž`
+                  ? `ADS ${SCOPES[hud.activeScope].label} — klepni pro přepnutí`
                   : 'ADS potřebuje optiku 2x+'
               }
               title={
@@ -994,25 +985,20 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               }
               className="pointer-events-auto tac-touch-btn ez-ads-btn rounded-full flex flex-col items-center justify-center cursor-pointer touch-none disabled:opacity-35"
               style={{
-                borderColor:
-                  adsHeld || hud.adsActive
-                    ? SCOPES[hud.activeScope].color
-                    : 'rgba(56, 189, 248, 0.55)',
-                color: adsHeld || hud.adsActive ? SCOPES[hud.activeScope].color : '#7dd3fc',
-                background:
-                  adsHeld || hud.adsActive
-                    ? `radial-gradient(circle at 35% 28%, ${SCOPES[hud.activeScope].color}55, rgba(8, 18, 28, 0.96))`
-                    : 'radial-gradient(circle at 35% 28%, rgba(30, 58, 78, 0.9), rgba(10, 15, 23, 0.96))',
-                boxShadow:
-                  adsHeld || hud.adsActive
-                    ? `0 0 22px ${SCOPES[hud.activeScope].color}88`
-                    : undefined,
-                transform: adsHeld ? 'scale(0.94)' : undefined,
+                borderColor: hud.adsActive
+                  ? SCOPES[hud.activeScope].color
+                  : 'rgba(56, 189, 248, 0.55)',
+                color: hud.adsActive ? SCOPES[hud.activeScope].color : '#7dd3fc',
+                background: hud.adsActive
+                  ? `radial-gradient(circle at 35% 28%, ${SCOPES[hud.activeScope].color}55, rgba(8, 18, 28, 0.96))`
+                  : 'radial-gradient(circle at 35% 28%, rgba(30, 58, 78, 0.9), rgba(10, 15, 23, 0.96))',
+                boxShadow: hud.adsActive ? `0 0 22px ${SCOPES[hud.activeScope].color}88` : undefined,
+                transform: hud.adsActive ? 'scale(0.96)' : undefined,
               }}
             >
               <AdsIcon className="w-[46%] h-[46%]" />
               <span className="font-display font-bold text-[9px] tracking-[0.12em] uppercase mt-0.5">
-                {adsHeld || hud.adsActive ? SCOPES[hud.activeScope].label : 'ADS'}
+                {hud.adsActive ? SCOPES[hud.activeScope].label : 'ADS'}
               </span>
             </button>
           </div>
