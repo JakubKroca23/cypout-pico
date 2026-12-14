@@ -206,11 +206,11 @@ export default function App() {
   );
   const handleAbility = useCallback(() => engineRef.current?.triggerAbility(), []);
   const handleFireHold = useCallback((held: boolean) => engineRef.current?.setHudFireHeld(held), []);
-  const handleFireLookDelta = useCallback(
-    (dx: number) => engineRef.current?.addHudFireLookDelta(dx),
+  const handleFireLookStick = useCallback(
+    (dx: number) => engineRef.current?.setHudFireLookStick(dx),
     [],
   );
-  const handleAdsHold = useCallback((held: boolean) => engineRef.current?.setHudAdsHeld(held), []);
+  const handleAdsToggle = useCallback(() => engineRef.current?.toggleHudAds(), []);
   const handleSwitchWeapon = useCallback((slot?: 0 | 1) => engineRef.current?.triggerSwitchWeapon(slot), []);
   const handlePickup = useCallback(() => engineRef.current?.triggerPickup(), []);
   const handleSelectScope = useCallback((lvl: ScopeLevel) => engineRef.current?.setScope(lvl), []);
@@ -263,8 +263,8 @@ export default function App() {
           onGrenadeAimThrow={handleGrenadeAimThrow}
           onAbility={handleAbility}
           onFireHold={handleFireHold}
-          onFireLookDelta={handleFireLookDelta}
-          onAdsHold={handleAdsHold}
+          onFireLookStick={handleFireLookStick}
+          onAdsToggle={handleAdsToggle}
           onSwitchWeapon={handleSwitchWeapon}
           onPickup={handlePickup}
           onSelectScope={handleSelectScope}
