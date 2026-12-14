@@ -19,7 +19,19 @@ export interface SvinovBuildingData {
   signColor?: string;
   signSide?: 'south' | 'north' | 'east' | 'west';
   glassFront?: boolean;
-  kind?: 'hall' | 'wing' | 'shelter' | 'tech' | 'underpass_wall' | 'bridge_pillar' | 'canopy' | 'highway_pillar';
+  kind?:
+    | 'hall'
+    | 'historic'
+    | 'glass_annex'
+    | 'wing'
+    | 'shelter'
+    | 'tech'
+    | 'underpass_wall'
+    | 'bridge_pillar'
+    | 'canopy'
+    | 'highway_pillar'
+    | 'stair_tower'
+    | 'dpo';
 }
 
 export type SvinovPropKind =
@@ -96,32 +108,23 @@ export interface SvinovDeckData {
   y: number;
 }
 
+/** Twin Opavská decks run east–west north of the hall (real Svinovské mosty). */
 export interface SvinovHighwayBridge {
-  cx: number;
-  z0: number;
-  z1: number;
+  cz: number;
+  x0: number;
+  x1: number;
   deckW: number;
   deckY: number;
   label: string;
 }
 
-const pillar = (
-  id: number,
-  name: string,
-  cx: number,
-  cz: number,
-): SvinovBuildingData => ({
-  id,
-  name,
-  cx,
-  cz,
-  w: 1.55,
-  d: 1.55,
-  height: 3.7,
-  facadeColor: '#475569',
-  roofColor: '#334155',
-  kind: 'bridge_pillar',
-});
+export interface SvinovUnderpass {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  name: string;
+}
 
 const hwyPillar = (
   id: number,
@@ -142,7 +145,11 @@ const hwyPillar = (
   kind: 'highway_pillar',
 });
 
-/** Ostrava-Svinov 280m — přednádraží dominantní, tah západně až k mostům. */
+/**
+ * Ostrava-Svinov 280m — layout aligned with reality:
+ * N: Svinovské mosty (E–W, tram+road) → Peterkova přednádraží →
+ * neo-baroque hall + Filandr glass annex → tracks/platforms S with 2 underpasses.
+ */
 export const SVINOV_MAP_DATA: {
   buildings: SvinovBuildingData[];
   roads: SvinovRoadData[];
@@ -150,300 +157,399 @@ export const SVINOV_MAP_DATA: {
   platforms: SvinovPlatformData[];
   trains: SvinovTrainData[];
   props: SvinovPropPlacement[];
+  /** Walkable ramps/deck onto Svinovské mosty (not the old removed footbridge). */
   bridgeDeck: SvinovDeckData;
   bridgeRamps: SvinovRampData[];
-  underpass: { minX: number; maxX: number; minZ: number; maxZ: number };
+  underpasses: SvinovUnderpass[];
+  /** @deprecated use underpasses[0] — kept for older ground-texture paths */
+  underpass: SvinovUnderpass;
   highwayBridges: SvinovHighwayBridge[];
+  fountain: { x: number; z: number; r: number };
 } = {
-  underpass: { minX: -5.2, maxX: 5.2, minZ: 48, maxZ: 118 },
-  bridgeDeck: { minX: -4.2, maxX: 4.2, minZ: 58, maxZ: 112, y: 3.55 },
+  // Stair/ramp strip from Peterkova up onto mosty (playable)
+  bridgeDeck: { minX: -8, maxX: 8, minZ: -128, maxZ: -108, y: 11 },
   bridgeRamps: [
-    { minX: -4.2, maxX: 4.2, minZ: 38, maxZ: 58, yStart: 0, yEnd: 3.55, axis: 'z' },
-    { minX: -4.2, maxX: 4.2, minZ: 112, maxZ: 126, yStart: 3.55, yEnd: 0, axis: 'z' },
+    { minX: -8, maxX: 8, minZ: -108, maxZ: -88, yStart: 11, yEnd: 0, axis: 'z' },
   ],
+  underpasses: [
+    { minX: -38, maxX: -30, minZ: -48, maxZ: 78, name: 'Severní podchod' },
+    { minX: 30, maxX: 38, minZ: -48, maxZ: 78, name: 'Jižní podchod' },
+  ],
+  underpass: { minX: -38, maxX: -30, minZ: -48, maxZ: 78, name: 'Severní podchod' },
+  // Twin E–W decks north of hall (Opavská / tram to Poruba)
   highwayBridges: [
-    { cx: -122, z0: -70, z1: 55, deckW: 14, deckY: 9.2, label: 'SVINOVSKÉ MOSTY · I' },
-    { cx: -106, z0: -70, z1: 55, deckW: 14, deckY: 9.2, label: 'SVINOVSKÉ MOSTY · II' },
+    { cz: -122, x0: -130, x1: 95, deckW: 15, deckY: 11, label: 'SVINOVSKÉ MOSTY · PORUBA' },
+    { cz: -106, x0: -130, x1: 95, deckW: 15, deckY: 11, label: 'SVINOVSKÉ MOSTY · CENTRUM' },
   ],
+  fountain: { x: 0, z: -36, r: 5.5 },
   roads: [
-    { kind: 'plaza', width: 42, points: [[-90, -40], [90, -40]] },
-    { kind: 'plaza', width: 36, points: [[-70, -10], [70, -10]] },
-    { kind: 'road', width: 12, points: [[-95, -78], [95, -78]] },
-    { kind: 'road', width: 11, points: [[-88, -110], [-88, 30]] },
-    { kind: 'road', width: 11, points: [[88, -110], [88, 30]] },
-    { kind: 'buslane', width: 10, points: [[-118, -30], [-118, 35]] },
-    { kind: 'road', width: 9, points: [[118, -25], [118, 30]] },
-    { kind: 'sidewalk', width: 10, points: [[0, -20], [0, 50]] },
-    { kind: 'highway', width: 16, points: [[-40, -5], [-95, -5]] },
-    { kind: 'highway', width: 14, points: [[-95, -5], [-130, -5]] },
-    { kind: 'highway', width: 14, points: [[-95, 18], [-130, 18]] },
+    // Peterkova forecourt
+    { kind: 'plaza', width: 38, points: [[-85, -72], [85, -72]] },
+    { kind: 'plaza', width: 28, points: [[-70, -42], [70, -42]] },
+    { kind: 'road', width: 11, points: [[-100, -88], [100, -88]] },
+    { kind: 'buslane', width: 9, points: [[-70, -88], [70, -88]] },
+    { kind: 'road', width: 10, points: [[-95, -125], [-95, -20]] },
+    { kind: 'road', width: 10, points: [[95, -125], [95, -20]] },
+    { kind: 'sidewalk', width: 8, points: [[-34, -55], [-34, 70]] },
+    { kind: 'sidewalk', width: 8, points: [[34, -55], [34, 70]] },
+    { kind: 'highway', width: 14, points: [[-130, -122], [95, -122]] },
+    { kind: 'highway', width: 14, points: [[-130, -106], [95, -106]] },
   ],
+  // East–west corridor tracks (Přerov–Bohumín) south of the hall
   tracks: [
-    { z: 78.5, x0: -95, x1: 95 },
-    { z: 81.5, x0: -95, x1: 95 },
-    { z: 92.0, x0: -95, x1: 95 },
-    { z: 95.0, x0: -95, x1: 95 },
-    { z: 105.5, x0: -95, x1: 95 },
-    { z: 108.5, x0: -95, x1: 95 },
+    { z: -8, x0: -120, x1: 120 },
+    { z: -5, x0: -120, x1: 120 },
+    { z: 12, x0: -120, x1: 120 },
+    { z: 15, x0: -120, x1: 120 },
+    { z: 32, x0: -120, x1: 120 },
+    { z: 35, x0: -120, x1: 120 },
+    { z: 52, x0: -120, x1: 120 },
+    { z: 55, x0: -120, x1: 120 },
+    { z: 70, x0: -120, x1: 120 },
+    { z: 73, x0: -120, x1: 120 },
   ],
+  // 4 full island platforms (gaps only at underpass mouths)
   platforms: [
-    { cx: -48, cz: 86.5, w: 55, d: 6.2, name: 'Nástupiště 1' },
-    { cx: 48, cz: 86.5, w: 55, d: 6.2, name: 'Nástupiště 1' },
-    { cx: -48, cz: 100.5, w: 55, d: 6.2, name: 'Nástupiště 2' },
-    { cx: 48, cz: 100.5, w: 55, d: 6.2, name: 'Nástupiště 2' },
+    { cx: 0, cz: 3.5, w: 200, d: 5.8, name: 'Nástupiště 1 (čekárna)' },
+    { cx: 0, cz: 23.5, w: 200, d: 5.8, name: 'Nástupiště 2' },
+    { cx: 0, cz: 43.5, w: 200, d: 5.8, name: 'Nástupiště 3' },
+    { cx: 0, cz: 61.5, w: 200, d: 5.8, name: 'Nástupiště 4' },
   ],
   trains: [
-    { cx: -48, cz: 80.0, w: 42, d: 3.4, h: 3.8, color: '#b91c1c', label: 'ČD' },
-    { cx: 48, cz: 93.5, w: 40, d: 3.4, h: 3.7, color: '#1d4ed8', label: 'ARRIVA' },
-    { cx: -45, cz: 107.0, w: 36, d: 3.3, h: 3.6, color: '#e2e8f0', label: 'LEO' },
+    { cx: -55, cz: -6.5, w: 48, d: 3.3, h: 3.7, color: '#b91c1c', label: 'ČD' },
+    { cx: 50, cz: 13.5, w: 44, d: 3.3, h: 3.6, color: '#1d4ed8', label: 'ARRIVA' },
+    { cx: -40, cz: 33.5, w: 40, d: 3.2, h: 3.5, color: '#f97316', label: 'RJ' },
+    { cx: 45, cz: 53.5, w: 38, d: 3.2, h: 3.5, color: '#e2e8f0', label: 'LEO' },
   ],
   buildings: [
+    // Neo-baroque historic hall (Peterkova) + Filandr glass annex toward tracks
     {
       id: 1,
-      name: 'Hala Ostrava-Svinov',
+      name: 'Historická výpravní budova',
       cx: 0,
-      cz: -118,
-      w: 82,
-      d: 26,
-      height: 14.5,
-      facadeColor: '#d6dde6',
-      roofColor: '#1e293b',
+      cz: -62,
+      w: 58,
+      d: 18,
+      height: 13.5,
+      facadeColor: '#c4b5a0',
+      roofColor: '#3f2f28',
       signText: 'OSTRAVA-SVINOV',
-      signColor: '#0f172a',
-      signSide: 'south',
-      glassFront: true,
-      kind: 'hall',
+      signColor: '#1c1917',
+      signSide: 'north',
+      kind: 'historic',
     },
     {
       id: 2,
-      name: 'Pokladny / Čekárna',
-      cx: -52,
-      cz: -118,
-      w: 18,
-      d: 22,
+      name: 'Prosklená přístavba (Filandr)',
+      cx: 0,
+      cz: -48,
+      w: 42,
+      d: 14,
       height: 9.5,
       facadeColor: '#94a3b8',
-      roofColor: '#334155',
-      signText: 'POKLADNY',
-      signColor: '#f97316',
+      roofColor: '#0f172a',
+      signText: 'ČD CENTRUM',
+      signColor: '#ea580c',
       signSide: 'south',
-      kind: 'wing',
+      glassFront: true,
+      kind: 'glass_annex',
     },
     {
       id: 3,
-      name: 'Obchody / Bufet',
-      cx: 52,
-      cz: -118,
-      w: 18,
-      d: 22,
-      height: 9.5,
-      facadeColor: '#64748b',
+      name: 'DPO / Info centrum',
+      cx: 58,
+      cz: -78,
+      w: 16,
+      d: 12,
+      height: 7.2,
+      facadeColor: '#475569',
       roofColor: '#1e293b',
-      signText: 'BUFET',
-      signColor: '#facc15',
-      signSide: 'south',
-      kind: 'wing',
+      signText: 'DPO INFO',
+      signColor: '#38bdf8',
+      signSide: 'west',
+      kind: 'dpo',
     },
+    // Glass bus shelters along Peterkova
     {
       id: 4,
-      name: 'Autobusový přístřešek A',
-      cx: -122,
-      cz: -8,
-      w: 8,
-      d: 18,
-      height: 4.6,
-      facadeColor: '#475569',
+      name: 'Bus Svinov nádraží Z1',
+      cx: -48,
+      cz: -88,
+      w: 14,
+      d: 4.5,
+      height: 3.8,
+      facadeColor: '#64748b',
       roofColor: '#0f172a',
-      signText: 'BUS',
+      signText: 'BUS 43',
       signColor: '#38bdf8',
-      signSide: 'east',
+      signSide: 'south',
       kind: 'shelter',
     },
     {
       id: 5,
-      name: 'Autobusový přístřešek B',
-      cx: -122,
-      cz: 18,
-      w: 8,
-      d: 16,
-      height: 4.6,
-      facadeColor: '#475569',
+      name: 'Bus Svinov nádraží Z2',
+      cx: -22,
+      cz: -88,
+      w: 14,
+      d: 4.5,
+      height: 3.8,
+      facadeColor: '#64748b',
       roofColor: '#0f172a',
+      signText: 'BUS 79',
+      signColor: '#38bdf8',
+      signSide: 'south',
       kind: 'shelter',
     },
     {
       id: 6,
-      name: 'Technická budova',
-      cx: 122,
-      cz: -85,
-      w: 12,
-      d: 14,
-      height: 7.5,
+      name: 'Bus Svinov nádraží V1',
+      cx: 22,
+      cz: -88,
+      w: 14,
+      d: 4.5,
+      height: 3.8,
+      facadeColor: '#64748b',
+      roofColor: '#0f172a',
+      signText: 'ODIS',
+      signColor: '#facc15',
+      signSide: 'south',
+      kind: 'shelter',
+    },
+    {
+      id: 7,
+      name: 'Bus Svinov nádraží V2',
+      cx: 48,
+      cz: -88,
+      w: 14,
+      d: 4.5,
+      height: 3.8,
+      facadeColor: '#64748b',
+      roofColor: '#0f172a',
+      kind: 'shelter',
+    },
+    {
+      id: 8,
+      name: 'Parkoviště KOMA',
+      cx: -95,
+      cz: -55,
+      w: 22,
+      d: 28,
+      height: 5.5,
       facadeColor: '#3f4a58',
       roofColor: '#111827',
       kind: 'tech',
     },
     {
-      id: 7,
-      name: 'Parkoviště rampa',
-      cx: 122,
-      cz: 8,
+      id: 9,
+      name: 'Stavědlo',
+      cx: 105,
+      cz: 40,
       w: 10,
       d: 12,
-      height: 6.2,
+      height: 8,
       facadeColor: '#4b5563',
       roofColor: '#1f2937',
       kind: 'tech',
     },
-    {
-      id: 8,
-      name: 'Přístřešek N1 Z',
-      cx: -48,
-      cz: 86.5,
-      w: 36,
-      d: 4.0,
-      height: 4.2,
-      facadeColor: '#64748b',
-      roofColor: '#0f172a',
-      kind: 'canopy',
-    },
-    {
-      id: 9,
-      name: 'Přístřešek N1 V',
-      cx: 48,
-      cz: 86.5,
-      w: 36,
-      d: 4.0,
-      height: 4.2,
-      facadeColor: '#64748b',
-      roofColor: '#0f172a',
-      kind: 'canopy',
-    },
+    // Platform canopies (continuous, gaps near underpasses handled visually)
     {
       id: 10,
-      name: 'Přístřešek N2 Z',
-      cx: -48,
-      cz: 100.5,
-      w: 36,
-      d: 4.0,
-      height: 4.2,
+      name: 'Přístřešek N1',
+      cx: 0,
+      cz: 3.5,
+      w: 160,
+      d: 3.6,
+      height: 4.4,
       facadeColor: '#64748b',
       roofColor: '#0f172a',
       kind: 'canopy',
     },
     {
       id: 11,
-      name: 'Přístřešek N2 V',
-      cx: 48,
-      cz: 100.5,
-      w: 36,
-      d: 4.0,
-      height: 4.2,
+      name: 'Přístřešek N2',
+      cx: 0,
+      cz: 23.5,
+      w: 160,
+      d: 3.6,
+      height: 4.4,
       facadeColor: '#64748b',
       roofColor: '#0f172a',
       kind: 'canopy',
     },
     {
       id: 12,
-      name: 'Podchod zeď Z',
-      cx: -7.8,
-      cz: 82,
-      w: 2.8,
-      d: 58,
-      height: 3.4,
+      name: 'Přístřešek N3',
+      cx: 0,
+      cz: 43.5,
+      w: 160,
+      d: 3.6,
+      height: 4.4,
+      facadeColor: '#64748b',
+      roofColor: '#0f172a',
+      kind: 'canopy',
+    },
+    {
+      id: 13,
+      name: 'Přístřešek N4',
+      cx: 0,
+      cz: 61.5,
+      w: 160,
+      d: 3.6,
+      height: 4.4,
+      facadeColor: '#64748b',
+      roofColor: '#0f172a',
+      kind: 'canopy',
+    },
+    // Underpass side walls (2 corridors)
+    {
+      id: 14,
+      name: 'Severní podchod Z',
+      cx: -40,
+      cz: 15,
+      w: 2.6,
+      d: 120,
+      height: 3.3,
       facadeColor: '#1e293b',
       roofColor: '#0f172a',
       kind: 'underpass_wall',
     },
     {
-      id: 13,
-      name: 'Podchod zeď V',
-      cx: 7.8,
-      cz: 82,
-      w: 2.8,
-      d: 58,
-      height: 3.4,
+      id: 15,
+      name: 'Severní podchod V',
+      cx: -28,
+      cz: 15,
+      w: 2.6,
+      d: 120,
+      height: 3.3,
       facadeColor: '#1e293b',
       roofColor: '#0f172a',
       kind: 'underpass_wall',
     },
-    pillar(14, 'Pilíř lávky Z1', -6.2, 68),
-    pillar(15, 'Pilíř lávky V1', 6.2, 68),
-    pillar(16, 'Pilíř lávky Z2', -6.2, 88),
-    pillar(17, 'Pilíř lávky V2', 6.2, 88),
-    pillar(18, 'Pilíř lávky Z3', -6.2, 105),
-    pillar(19, 'Pilíř lávky V3', 6.2, 105),
-    // Svinovské mosty pillars (colliders under twin decks)
-    hwyPillar(20, 'Most I pilíř A', -122, -50),
-    hwyPillar(21, 'Most I pilíř B', -122, -20),
-    hwyPillar(22, 'Most I pilíř C', -122, 10),
-    hwyPillar(23, 'Most I pilíř D', -122, 40),
-    hwyPillar(24, 'Most II pilíř A', -106, -50),
-    hwyPillar(25, 'Most II pilíř B', -106, -20),
-    hwyPillar(26, 'Most II pilíř C', -106, 10),
-    hwyPillar(27, 'Most II pilíř D', -106, 40),
+    {
+      id: 16,
+      name: 'Jižní podchod Z',
+      cx: 28,
+      cz: 15,
+      w: 2.6,
+      d: 120,
+      height: 3.3,
+      facadeColor: '#1e293b',
+      roofColor: '#0f172a',
+      kind: 'underpass_wall',
+    },
+    {
+      id: 17,
+      name: 'Jižní podchod V',
+      cx: 40,
+      cz: 15,
+      w: 2.6,
+      d: 120,
+      height: 3.3,
+      facadeColor: '#1e293b',
+      roofColor: '#0f172a',
+      kind: 'underpass_wall',
+    },
+    // Stair towers up to Svinovské mosty
+    {
+      id: 18,
+      name: 'Výtah / schody na mosty Z',
+      cx: -55,
+      cz: -98,
+      w: 6,
+      d: 8,
+      height: 12,
+      facadeColor: '#64748b',
+      roofColor: '#0f172a',
+      signText: 'MOSTY',
+      signColor: '#f8fafc',
+      signSide: 'south',
+      kind: 'stair_tower',
+    },
+    {
+      id: 19,
+      name: 'Výtah / schody na mosty V',
+      cx: 55,
+      cz: -98,
+      w: 6,
+      d: 8,
+      height: 12,
+      facadeColor: '#64748b',
+      roofColor: '#0f172a',
+      signText: 'TRAM',
+      signColor: '#38bdf8',
+      signSide: 'south',
+      kind: 'stair_tower',
+    },
+    // Highway pillars under E–W decks
+    hwyPillar(20, 'Most pilíř A1', -100, -122, 11),
+    hwyPillar(21, 'Most pilíř A2', -50, -122, 11),
+    hwyPillar(22, 'Most pilíř A3', 0, -122, 11),
+    hwyPillar(23, 'Most pilíř A4', 50, -122, 11),
+    hwyPillar(24, 'Most pilíř B1', -100, -106, 11),
+    hwyPillar(25, 'Most pilíř B2', -50, -106, 11),
+    hwyPillar(26, 'Most pilíř B3', 0, -106, 11),
+    hwyPillar(27, 'Most pilíř B4', 50, -106, 11),
   ],
   props: [
-    { kind: 'taxi', x: 112, z: -12, w: 4.6, d: 2.1, h: 1.55, blocksVision: true, destructible: true, explosive: true, hp: 240 },
-    { kind: 'taxi', x: 112, z: 0, w: 4.6, d: 2.1, h: 1.55, blocksVision: true, destructible: true, explosive: true, hp: 240 },
-    { kind: 'taxi', x: 112, z: 12, w: 4.6, d: 2.1, h: 1.55, blocksVision: true, destructible: true, explosive: true, hp: 240 },
-    { kind: 'taxi', x: 112, z: 24, w: 4.6, d: 2.1, h: 1.55, blocksVision: true, destructible: true, explosive: true, hp: 240 },
-    { kind: 'signpost', x: 104, z: -22, w: 0.5, d: 0.5, h: 2.6, blocksVision: false, destructible: true, hp: 80 },
-    { kind: 'bus', x: -110, z: -12, w: 3.4, d: 12.5, h: 3.2, color: '#dc2626', blocksVision: true, destructible: true, explosive: true, hp: 420 },
-    { kind: 'bus', x: -110, z: 10, w: 3.4, d: 12.5, h: 3.2, color: '#2563eb', blocksVision: true, destructible: true, explosive: true, hp: 420 },
-    { kind: 'bus', x: -110, z: 28, w: 3.4, d: 12.5, h: 3.2, color: '#16a34a', blocksVision: true, destructible: true, explosive: true, hp: 420 },
-    { kind: 'bench', x: -114, z: 0, w: 3.0, d: 0.7, h: 0.85, blocksVision: false, destructible: true, hp: 90 },
-    { kind: 'car', x: -40, z: -70, w: 4.6, d: 2.1, h: 1.5, color: '#334155', blocksVision: true, destructible: true, explosive: true, hp: 220 },
-    { kind: 'car', x: -28, z: -70, w: 4.6, d: 2.1, h: 1.5, color: '#1e3a5f', blocksVision: true, destructible: true, explosive: true, hp: 220 },
-    { kind: 'car', x: -16, z: -70, w: 4.6, d: 2.1, h: 1.5, color: '#3f3f46', blocksVision: true, destructible: true, explosive: true, hp: 220 },
-    { kind: 'car', x: 16, z: -70, w: 4.6, d: 2.1, h: 1.5, color: '#44403c', blocksVision: true, destructible: true, explosive: true, hp: 220 },
-    { kind: 'car', x: 28, z: -70, w: 4.6, d: 2.1, h: 1.5, color: '#27272a', blocksVision: true, destructible: true, explosive: true, hp: 220 },
-    { kind: 'car', x: 40, z: -70, w: 4.6, d: 2.1, h: 1.5, color: '#365314', blocksVision: true, destructible: true, explosive: true, hp: 220 },
-    { kind: 'car', x: 72, z: -45, w: 2.1, d: 4.6, h: 1.5, color: '#52525b', blocksVision: true, destructible: true, explosive: true, hp: 220 },
-    { kind: 'car', x: -72, z: -30, w: 2.1, d: 4.6, h: 1.5, color: '#292524', blocksVision: true, destructible: true, explosive: true, hp: 220 },
-    { kind: 'kiosk', x: -32, z: -35, w: 4.2, d: 2.8, h: 2.8, blocksVision: true, destructible: true, hp: 280 },
-    { kind: 'kiosk', x: 36, z: -22, w: 4.0, d: 2.7, h: 2.7, blocksVision: true, destructible: true, hp: 270 },
-    { kind: 'kiosk', x: -18, z: 8, w: 3.8, d: 2.6, h: 2.6, blocksVision: true, destructible: true, hp: 260 },
-    { kind: 'kiosk', x: 22, z: 18, w: 3.8, d: 2.6, h: 2.6, blocksVision: true, destructible: true, hp: 260 },
-    { kind: 'bench', x: -14, z: -48, w: 3.4, d: 0.7, h: 0.85, blocksVision: false, destructible: true, hp: 90 },
-    { kind: 'bench', x: 14, z: -48, w: 3.4, d: 0.7, h: 0.85, blocksVision: false, destructible: true, hp: 90 },
-    { kind: 'bench', x: -48, z: -18, w: 0.7, d: 3.2, h: 0.85, blocksVision: false, destructible: true, hp: 90 },
-    { kind: 'bench', x: 48, z: -8, w: 0.7, d: 3.2, h: 0.85, blocksVision: false, destructible: true, hp: 90 },
-    { kind: 'bench', x: -20, z: 28, w: 3.2, d: 0.7, h: 0.85, blocksVision: false, destructible: true, hp: 90 },
-    { kind: 'bench', x: 24, z: 36, w: 3.2, d: 0.7, h: 0.85, blocksVision: false, destructible: true, hp: 90 },
-    { kind: 'cart', x: -8, z: -28, w: 1.4, d: 0.9, h: 1.2, blocksVision: false, destructible: true, hp: 70 },
-    { kind: 'cart', x: 10, z: -16, w: 1.4, d: 0.9, h: 1.2, blocksVision: false, destructible: true, hp: 70 },
-    { kind: 'cart', x: -24, z: 0, w: 1.4, d: 0.9, h: 1.2, blocksVision: false, destructible: true, hp: 70 },
-    { kind: 'cart', x: 30, z: 6, w: 1.4, d: 0.9, h: 1.2, blocksVision: false, destructible: true, hp: 70 },
-    { kind: 'planter', x: -55, z: -42, w: 2.6, d: 1.5, h: 1.15, blocksVision: false, destructible: true, hp: 300 },
-    { kind: 'planter', x: 55, z: -42, w: 2.6, d: 1.5, h: 1.15, blocksVision: false, destructible: true, hp: 300 },
-    { kind: 'planter', x: -30, z: 22, w: 2.4, d: 1.4, h: 1.1, blocksVision: false, destructible: true, hp: 280 },
-    { kind: 'planter', x: 34, z: 28, w: 2.4, d: 1.4, h: 1.1, blocksVision: false, destructible: true, hp: 280 },
-    { kind: 'bollard', x: -10, z: -82, w: 0.45, d: 0.45, h: 1.05, blocksVision: false, destructible: true, hp: 110 },
-    { kind: 'bollard', x: -4, z: -82, w: 0.45, d: 0.45, h: 1.05, blocksVision: false, destructible: true, hp: 110 },
-    { kind: 'bollard', x: 4, z: -82, w: 0.45, d: 0.45, h: 1.05, blocksVision: false, destructible: true, hp: 110 },
-    { kind: 'bollard', x: 10, z: -82, w: 0.45, d: 0.45, h: 1.05, blocksVision: false, destructible: true, hp: 110 },
-    { kind: 'signpost', x: 0, z: -88, w: 0.7, d: 0.7, h: 3.6, blocksVision: false, destructible: true, hp: 100 },
-    { kind: 'dumpster', x: -78, z: -100, w: 3.4, d: 1.6, h: 1.45, blocksVision: true, destructible: true, hp: 170 },
-    { kind: 'dumpster', x: 78, z: -100, w: 3.4, d: 1.6, h: 1.45, blocksVision: true, destructible: true, hp: 170 },
-    { kind: 'car', x: -55, z: 12, w: 4.6, d: 2.1, h: 1.5, color: '#52525b', blocksVision: true, destructible: true, explosive: true, hp: 220 },
-    { kind: 'car', x: 58, z: 16, w: 4.6, d: 2.1, h: 1.5, color: '#292524', blocksVision: true, destructible: true, explosive: true, hp: 220 },
-    { kind: 'car', x: -70, z: -12, w: 4.6, d: 2.1, h: 1.5, color: '#1f2937', blocksVision: true, destructible: true, explosive: true, hp: 220 },
-    { kind: 'car', x: -70, z: 8, w: 4.6, d: 2.1, h: 1.5, color: '#374151', blocksVision: true, destructible: true, explosive: true, hp: 220 },
-    { kind: 'car', x: -85, z: 25, w: 2.1, d: 4.6, h: 1.5, color: '#111827', blocksVision: true, destructible: true, explosive: true, hp: 220 },
-    { kind: 'bench', x: -30, z: 86.5, w: 3.0, d: 0.65, h: 0.85, blocksVision: false, destructible: true, hp: 90 },
-    { kind: 'bench', x: 30, z: 86.5, w: 3.0, d: 0.65, h: 0.85, blocksVision: false, destructible: true, hp: 90 },
-    { kind: 'cart', x: -35, z: 100.5, w: 1.4, d: 0.9, h: 1.2, blocksVision: false, destructible: true, hp: 70 },
-    { kind: 'cart', x: 35, z: 100.5, w: 1.4, d: 0.9, h: 1.2, blocksVision: false, destructible: true, hp: 70 },
-    { kind: 'dumpster', x: -85, z: 92, w: 3.2, d: 1.5, h: 1.4, blocksVision: true, destructible: true, hp: 160 },
-    { kind: 'dumpster', x: 85, z: 92, w: 3.2, d: 1.5, h: 1.4, blocksVision: true, destructible: true, hp: 160 },
+    // Taxi on Peterkova east
+    { kind: 'taxi', x: 78, z: -70, w: 4.6, d: 2.1, h: 1.55, blocksVision: true, destructible: true, explosive: true, hp: 240 },
+    { kind: 'taxi', x: 78, z: -62, w: 4.6, d: 2.1, h: 1.55, blocksVision: true, destructible: true, explosive: true, hp: 240 },
+    { kind: 'taxi', x: 78, z: -54, w: 4.6, d: 2.1, h: 1.55, blocksVision: true, destructible: true, explosive: true, hp: 240 },
+    { kind: 'signpost', x: 70, z: -80, w: 0.55, d: 0.55, h: 2.8, blocksVision: false, destructible: true, hp: 80 },
+    // Buses at Peterkova stops
+    { kind: 'bus', x: -48, z: -95, w: 12.5, d: 3.3, h: 3.2, color: '#dc2626', blocksVision: true, destructible: true, explosive: true, hp: 420 },
+    { kind: 'bus', x: -22, z: -95, w: 12.5, d: 3.3, h: 3.2, color: '#2563eb', blocksVision: true, destructible: true, explosive: true, hp: 420 },
+    { kind: 'bus', x: 22, z: -95, w: 12.5, d: 3.3, h: 3.2, color: '#16a34a', blocksVision: true, destructible: true, explosive: true, hp: 420 },
+    { kind: 'bus', x: 48, z: -95, w: 12.5, d: 3.3, h: 3.2, color: '#ca8a04', blocksVision: true, destructible: true, explosive: true, hp: 420 },
+    // Drop-off / parking
+    { kind: 'car', x: -70, z: -55, w: 2.1, d: 4.6, h: 1.5, color: '#334155', blocksVision: true, destructible: true, explosive: true, hp: 220 },
+    { kind: 'car', x: -70, z: -45, w: 2.1, d: 4.6, h: 1.5, color: '#1e3a5f', blocksVision: true, destructible: true, explosive: true, hp: 220 },
+    { kind: 'car', x: 88, z: -48, w: 2.1, d: 4.6, h: 1.5, color: '#3f3f46', blocksVision: true, destructible: true, explosive: true, hp: 220 },
+    { kind: 'car', x: -40, z: -32, w: 4.6, d: 2.1, h: 1.5, color: '#44403c', blocksVision: true, destructible: true, explosive: true, hp: 220 },
+    { kind: 'car', x: 40, z: -32, w: 4.6, d: 2.1, h: 1.5, color: '#27272a', blocksVision: true, destructible: true, explosive: true, hp: 220 },
+    // Plaza — fountain ring + stalls (ex platform-1 vibe)
+    { kind: 'kiosk', x: -22, z: -28, w: 3.6, d: 2.5, h: 2.5, blocksVision: true, destructible: true, hp: 260 },
+    { kind: 'kiosk', x: 24, z: -26, w: 3.6, d: 2.5, h: 2.5, blocksVision: true, destructible: true, hp: 260 },
+    { kind: 'bench', x: -12, z: -38, w: 3.2, d: 0.7, h: 0.85, blocksVision: false, destructible: true, hp: 90 },
+    { kind: 'bench', x: 12, z: -38, w: 3.2, d: 0.7, h: 0.85, blocksVision: false, destructible: true, hp: 90 },
+    { kind: 'bench', x: -18, z: -18, w: 3.0, d: 0.7, h: 0.85, blocksVision: false, destructible: true, hp: 90 },
+    { kind: 'bench', x: 18, z: -18, w: 3.0, d: 0.7, h: 0.85, blocksVision: false, destructible: true, hp: 90 },
+    { kind: 'planter', x: -50, z: -40, w: 2.5, d: 1.4, h: 1.15, blocksVision: false, destructible: true, hp: 300 },
+    { kind: 'planter', x: 50, z: -40, w: 2.5, d: 1.4, h: 1.15, blocksVision: false, destructible: true, hp: 300 },
+    { kind: 'planter', x: -8, z: -36, w: 2.2, d: 1.3, h: 1.1, blocksVision: false, destructible: true, hp: 280 },
+    { kind: 'planter', x: 8, z: -36, w: 2.2, d: 1.3, h: 1.1, blocksVision: false, destructible: true, hp: 280 },
+    { kind: 'bollard', x: -14, z: -50, w: 0.45, d: 0.45, h: 1.05, blocksVision: false, destructible: true, hp: 110 },
+    { kind: 'bollard', x: -6, z: -50, w: 0.45, d: 0.45, h: 1.05, blocksVision: false, destructible: true, hp: 110 },
+    { kind: 'bollard', x: 6, z: -50, w: 0.45, d: 0.45, h: 1.05, blocksVision: false, destructible: true, hp: 110 },
+    { kind: 'bollard', x: 14, z: -50, w: 0.45, d: 0.45, h: 1.05, blocksVision: false, destructible: true, hp: 110 },
+    { kind: 'signpost', x: 0, z: -55, w: 0.7, d: 0.7, h: 3.4, blocksVision: false, destructible: true, hp: 100 },
+    { kind: 'cart', x: -6, z: -22, w: 1.4, d: 0.9, h: 1.2, blocksVision: false, destructible: true, hp: 70 },
+    { kind: 'cart', x: 10, z: -20, w: 1.4, d: 0.9, h: 1.2, blocksVision: false, destructible: true, hp: 70 },
+    { kind: 'dumpster', x: -85, z: -78, w: 3.2, d: 1.5, h: 1.4, blocksVision: true, destructible: true, hp: 170 },
+    { kind: 'dumpster', x: 85, z: -70, w: 3.2, d: 1.5, h: 1.4, blocksVision: true, destructible: true, hp: 170 },
+    // Platform furniture
+    { kind: 'bench', x: -70, z: 3.5, w: 3.0, d: 0.65, h: 0.85, blocksVision: false, destructible: true, hp: 90 },
+    { kind: 'bench', x: 70, z: 3.5, w: 3.0, d: 0.65, h: 0.85, blocksVision: false, destructible: true, hp: 90 },
+    { kind: 'bench', x: -60, z: 23.5, w: 3.0, d: 0.65, h: 0.85, blocksVision: false, destructible: true, hp: 90 },
+    { kind: 'bench', x: 60, z: 23.5, w: 3.0, d: 0.65, h: 0.85, blocksVision: false, destructible: true, hp: 90 },
+    { kind: 'cart', x: -50, z: 43.5, w: 1.4, d: 0.9, h: 1.2, blocksVision: false, destructible: true, hp: 70 },
+    { kind: 'cart', x: 50, z: 61.5, w: 1.4, d: 0.9, h: 1.2, blocksVision: false, destructible: true, hp: 70 },
+    { kind: 'kiosk', x: -75, z: 3.5, w: 3.4, d: 2.4, h: 2.4, blocksVision: true, destructible: true, hp: 240 },
+    { kind: 'planter', x: -15, z: 3.5, w: 2.2, d: 1.2, h: 1.05, blocksVision: false, destructible: true, hp: 260 },
+    { kind: 'planter', x: 15, z: 3.5, w: 2.2, d: 1.2, h: 1.05, blocksVision: false, destructible: true, hp: 260 },
   ],
 };
 
 const GROUND_SPAN = SVINOV_WORLD + 80;
 
-/** Sample walkable ground height for Svinov footbridge / ramps. */
+/** Sample walkable ground height — ramps onto Svinovské mosty + deck strips. */
 export function sampleSvinovGroundY(x: number, z: number): number {
+  for (const hb of SVINOV_MAP_DATA.highwayBridges) {
+    const half = hb.deckW * 0.5;
+    if (x >= hb.x0 && x <= hb.x1 && z >= hb.cz - half && z <= hb.cz + half) {
+      return hb.deckY;
+    }
+  }
   const deck = SVINOV_MAP_DATA.bridgeDeck;
   if (x >= deck.minX && x <= deck.maxX && z >= deck.minZ && z <= deck.maxZ) {
     return deck.y;
@@ -550,8 +656,8 @@ export function createSvinovGroundTexture(maxAnisotropy: number): THREE.CanvasTe
     ctx.fillRect(x, y, sz, sz);
   }
 
-  const plazaZ0 = toPx(-95);
-  const plazaZ1 = toPx(40);
+  const plazaZ0 = toPx(-100);
+  const plazaZ1 = toPx(-10);
   const plazaX0 = toPx(-100);
   const plazaX1 = toPx(100);
   ctx.fillStyle = '#2c3440';
@@ -667,18 +773,28 @@ export function createSvinovGroundTexture(maxAnisotropy: number): THREE.CanvasTe
     ctx.stroke();
   }
 
-  const up = SVINOV_MAP_DATA.underpass;
-  ctx.fillStyle = 'rgba(8, 12, 20, 0.55)';
-  ctx.fillRect(toPx(up.minX), toPx(up.minZ), (up.maxX - up.minX) * pxPerMeter, (up.maxZ - up.minZ) * pxPerMeter);
+  for (const up of SVINOV_MAP_DATA.underpasses) {
+    ctx.fillStyle = 'rgba(8, 12, 20, 0.55)';
+    ctx.fillRect(toPx(up.minX), toPx(up.minZ), (up.maxX - up.minX) * pxPerMeter, (up.maxZ - up.minZ) * pxPerMeter);
+  }
 
-  // Highway bridge shadows
+  // Fountain disc on přednádraží
+  {
+    const f = SVINOV_MAP_DATA.fountain;
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.28)';
+    ctx.beginPath();
+    ctx.arc(toPx(f.x), toPx(f.z), f.r * pxPerMeter, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Highway bridge shadows (E–W decks)
   ctx.fillStyle = 'rgba(15, 23, 42, 0.45)';
   for (const hb of SVINOV_MAP_DATA.highwayBridges) {
     ctx.fillRect(
-      toPx(hb.cx - hb.deckW * 0.5),
-      toPx(hb.z0),
+      toPx(hb.x0),
+      toPx(hb.cz - hb.deckW * 0.5),
+      (hb.x1 - hb.x0) * pxPerMeter,
       hb.deckW * pxPerMeter,
-      (hb.z1 - hb.z0) * pxPerMeter,
     );
   }
 
@@ -773,6 +889,13 @@ export function createSvinovArchitectureGroup(castShadow: boolean): THREE.Group 
       const slab = new THREE.Mesh(new THREE.BoxGeometry(b.w + 2.4, 0.28, b.d), darkConcrete);
       slab.position.set(b.cx < 0 ? 1.2 : -1.2, b.height + 0.1, 0);
       g.add(slab);
+    } else if (b.kind === 'stair_tower') {
+      const shaft = new THREE.Mesh(new THREE.BoxGeometry(b.w, b.height, b.d), steelMat);
+      shaft.position.y = b.height * 0.5;
+      shaft.castShadow = castShadow;
+      const glassLift = new THREE.Mesh(new THREE.BoxGeometry(b.w * 0.55, b.height * 0.7, 0.12), glassMat);
+      glassLift.position.set(0, b.height * 0.45, b.d * 0.5 + 0.05);
+      g.add(shaft, glassLift);
     } else if (b.kind === 'shelter') {
       const base = new THREE.Mesh(new THREE.BoxGeometry(b.w * 0.35, b.height * 0.7, b.d), facade);
       base.position.set(-b.w * 0.25, b.height * 0.35, 0);
@@ -801,7 +924,28 @@ export function createSvinovArchitectureGroup(castShadow: boolean): THREE.Group 
         g.add(stripe);
       }
 
-      if (b.kind === 'wing' || b.kind === 'hall') {
+      if (b.kind === 'historic') {
+        // Neo-baroque cream facade with arched window rows
+        const archMat = new THREE.MeshStandardMaterial({
+          color: 0x1e293b,
+          emissive: 0xfbbf24,
+          emissiveIntensity: 0.12,
+          roughness: 0.55,
+        });
+        for (let r = 0; r < 2; r++) {
+          for (let c = 0; c < 7; c++) {
+            const pane = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 2.4), archMat);
+            pane.position.set(-b.w * 0.38 + (c + 0.5) * ((b.w * 0.76) / 7), 3.2 + r * 3.6, -b.d * 0.5 - 0.08);
+            pane.rotation.y = Math.PI;
+            g.add(pane);
+          }
+        }
+        const cornice = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.8, 0.45, b.d + 0.8), roofCol);
+        cornice.position.y = b.height * 0.88;
+        g.add(cornice);
+      }
+
+      if (b.kind === 'wing' || b.kind === 'hall' || b.kind === 'glass_annex' || b.kind === 'dpo') {
         const winMat = new THREE.MeshStandardMaterial({
           color: 0x0ea5e9,
           emissive: 0x0284c7,
@@ -811,8 +955,8 @@ export function createSvinovArchitectureGroup(castShadow: boolean): THREE.Group 
           roughness: 0.15,
           metalness: 0.5,
         });
-        const cols = b.kind === 'hall' ? 10 : 3;
-        const rows = b.kind === 'hall' ? 3 : 2;
+        const cols = b.kind === 'glass_annex' ? 8 : b.kind === 'hall' ? 10 : 3;
+        const rows = b.kind === 'glass_annex' ? 2 : b.kind === 'hall' ? 3 : 2;
         for (let r = 0; r < rows; r++) {
           for (let c = 0; c < cols; c++) {
             const pane = new THREE.Mesh(new THREE.PlaneGeometry((b.w * 0.7) / cols, 1.5), winMat);
@@ -857,7 +1001,7 @@ export function createSvinovArchitectureGroup(castShadow: boolean): THREE.Group 
   // Departure board
   {
     const board = new THREE.Group();
-    board.position.set(-18, 0, -98);
+    board.position.set(-20, 0, -52);
     const frame = new THREE.Mesh(new THREE.BoxGeometry(6.2, 4.0, 0.4), steelMat);
     frame.position.y = 2.8;
     frame.castShadow = castShadow;
@@ -879,7 +1023,7 @@ export function createSvinovArchitectureGroup(castShadow: boolean): THREE.Group 
   // Station clock
   {
     const clock = new THREE.Group();
-    clock.position.set(0, 0, -55);
+    clock.position.set(18, 0, -42);
     const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.42, 6.4, 8), steelMat);
     mast.position.y = 3.2;
     mast.castShadow = castShadow;
@@ -906,14 +1050,14 @@ export function createSvinovArchitectureGroup(castShadow: boolean): THREE.Group 
 
   // Plaza lamp posts
   for (const [lx, lz] of [
-    [-40, -50],
-    [40, -50],
-    [-60, -15],
-    [60, -15],
-    [-25, 20],
-    [25, 25],
-    [-90, -5],
-    [-90, 20],
+    [-45, -75],
+    [45, -75],
+    [-60, -40],
+    [60, -40],
+    [-20, -30],
+    [20, -30],
+    [-80, -95],
+    [80, -95],
   ] as [number, number][]) {
     const lamp = new THREE.Group();
     lamp.position.set(lx, 0, lz);
@@ -995,7 +1139,7 @@ export function createSvinovArchitectureGroup(castShadow: boolean): THREE.Group 
     root.add(train);
   }
 
-  // Pedestrian footbridge
+  // Ramp/walk from Peterkova up onto Svinovské mosty
   {
     const deck = SVINOV_MAP_DATA.bridgeDeck;
     const dw = deck.maxX - deck.minX;
@@ -1003,16 +1147,12 @@ export function createSvinovArchitectureGroup(castShadow: boolean): THREE.Group 
     const deckMesh = new THREE.Mesh(new THREE.BoxGeometry(dw, 0.28, dd), concreteMat);
     deckMesh.position.set((deck.minX + deck.maxX) * 0.5, deck.y, (deck.minZ + deck.maxZ) * 0.5);
     deckMesh.castShadow = castShadow;
-    deckMesh.receiveShadow = true;
     root.add(deckMesh);
     for (const side of [-1, 1]) {
       const rail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.15, dd), steelMat);
       rail.position.set(side < 0 ? deck.minX : deck.maxX, deck.y + 0.7, (deck.minZ + deck.maxZ) * 0.5);
       root.add(rail);
     }
-    const bridgeRoof = new THREE.Mesh(new THREE.BoxGeometry(dw + 0.8, 0.16, dd + 0.4), roofMat);
-    bridgeRoof.position.set(0, deck.y + 2.6, (deck.minZ + deck.maxZ) * 0.5);
-    root.add(bridgeRoof);
     for (const ramp of SVINOV_MAP_DATA.bridgeRamps) {
       const rw = ramp.maxX - ramp.minX;
       const rd = ramp.maxZ - ramp.minZ;
@@ -1026,82 +1166,124 @@ export function createSvinovArchitectureGroup(castShadow: boolean): THREE.Group 
     }
   }
 
-  // Underpass ceiling + cyan strips
+  // Twin underpass ceilings + cyan strips
   {
-    const up = SVINOV_MAP_DATA.underpass;
-    const ceil = new THREE.Mesh(
-      new THREE.BoxGeometry(up.maxX - up.minX, 0.25, up.maxZ - up.minZ),
-      darkConcrete,
-    );
-    ceil.position.set(0, 3.15, (up.minZ + up.maxZ) * 0.5);
-    root.add(ceil);
     const neon = new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
       emissive: 0x38bdf8,
       emissiveIntensity: 1.1,
     });
-    for (let z = up.minZ + 6; z < up.maxZ; z += 12) {
-      const strip = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.07, 0.22), neon);
-      strip.position.set(0, 3.0, z);
-      root.add(strip);
+    for (const up of SVINOV_MAP_DATA.underpasses) {
+      const cx = (up.minX + up.maxX) * 0.5;
+      const cw = up.maxX - up.minX;
+      const ceil = new THREE.Mesh(
+        new THREE.BoxGeometry(cw, 0.25, up.maxZ - up.minZ),
+        darkConcrete,
+      );
+      ceil.position.set(cx, 3.15, (up.minZ + up.maxZ) * 0.5);
+      root.add(ceil);
+      for (let z = up.minZ + 6; z < up.maxZ; z += 14) {
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(cw * 0.85, 0.07, 0.22), neon);
+        strip.position.set(cx, 3.0, z);
+        root.add(strip);
+      }
     }
   }
 
-  // === SVINOVSKÉ MOSTY (twin highway decks) ===
+  // Fountain + abstract "Levitace" sculpture on přednádraží
+  {
+    const f = SVINOV_MAP_DATA.fountain;
+    const basin = new THREE.Mesh(
+      new THREE.CylinderGeometry(f.r, f.r * 1.05, 0.45, 24),
+      new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.35, roughness: 0.4 }),
+    );
+    basin.position.set(f.x, 0.22, f.z);
+    const water = new THREE.Mesh(
+      new THREE.CylinderGeometry(f.r * 0.85, f.r * 0.85, 0.12, 24),
+      new THREE.MeshStandardMaterial({
+        color: 0x38bdf8,
+        emissive: 0x0ea5e9,
+        emissiveIntensity: 0.35,
+        transparent: true,
+        opacity: 0.65,
+        roughness: 0.15,
+      }),
+    );
+    water.position.set(f.x, 0.42, f.z);
+    const sculpture = new THREE.Mesh(
+      new THREE.TorusKnotGeometry(1.35, 0.28, 64, 8),
+      new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.85, roughness: 0.28 }),
+    );
+    sculpture.position.set(f.x + 9, 1.6, f.z - 2);
+    sculpture.castShadow = castShadow;
+    root.add(basin, water, sculpture);
+  }
+
+  // === SVINOVSKÉ MOSTY — twin E–W decks with tram rails (nad přednádražím) ===
   for (const hb of SVINOV_MAP_DATA.highwayBridges) {
-    const span = hb.z1 - hb.z0;
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(hb.deckW, 0.55, span), concreteMat);
-    deck.position.set(hb.cx, hb.deckY, (hb.z0 + hb.z1) * 0.5);
+    const span = hb.x1 - hb.x0;
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(span, 0.55, hb.deckW), concreteMat);
+    deck.position.set((hb.x0 + hb.x1) * 0.5, hb.deckY, hb.cz);
     deck.castShadow = castShadow;
     deck.receiveShadow = true;
     root.add(deck);
 
-    // Road surface stripe
     const asphalt = new THREE.Mesh(
-      new THREE.BoxGeometry(hb.deckW - 1.2, 0.08, span - 2),
+      new THREE.BoxGeometry(span - 2, 0.08, hb.deckW - 1.4),
       new THREE.MeshStandardMaterial({ color: 0x1a1f28, roughness: 0.55, metalness: 0.2 }),
     );
-    asphalt.position.set(hb.cx, hb.deckY + 0.32, (hb.z0 + hb.z1) * 0.5);
+    asphalt.position.set((hb.x0 + hb.x1) * 0.5, hb.deckY + 0.32, hb.cz);
     root.add(asphalt);
 
+    // Tram twin rails on inner half of deck
+    for (const oz of [-2.2, -1.4, 1.4, 2.2]) {
+      const tramRail = new THREE.Mesh(new THREE.BoxGeometry(span - 4, 0.06, 0.12), railMat);
+      tramRail.position.set((hb.x0 + hb.x1) * 0.5, hb.deckY + 0.4, hb.cz + oz);
+      root.add(tramRail);
+    }
+
     const yellow = new THREE.Mesh(
-      new THREE.BoxGeometry(0.25, 0.05, span - 4),
+      new THREE.BoxGeometry(span - 6, 0.05, 0.28),
       new THREE.MeshBasicMaterial({ color: 0xfacc15 }),
     );
-    yellow.position.set(hb.cx, hb.deckY + 0.38, (hb.z0 + hb.z1) * 0.5);
+    yellow.position.set((hb.x0 + hb.x1) * 0.5, hb.deckY + 0.38, hb.cz);
     root.add(yellow);
 
-    // Side barriers
     for (const side of [-1, 1]) {
-      const barrier = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1.35, span), steelMat);
-      barrier.position.set(hb.cx + side * (hb.deckW * 0.48), hb.deckY + 0.9, (hb.z0 + hb.z1) * 0.5);
+      const barrier = new THREE.Mesh(new THREE.BoxGeometry(span, 1.35, 0.35), steelMat);
+      barrier.position.set((hb.x0 + hb.x1) * 0.5, hb.deckY + 0.9, hb.cz + side * (hb.deckW * 0.48));
       root.add(barrier);
     }
 
-    // Street lamps on deck
-    for (let z = hb.z0 + 12; z < hb.z1; z += 22) {
+    for (let x = hb.x0 + 14; x < hb.x1; x += 24) {
       for (const side of [-1, 1]) {
         const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 3.2, 5), steelMat);
-        pole.position.set(hb.cx + side * (hb.deckW * 0.35), hb.deckY + 1.9, z);
+        pole.position.set(x, hb.deckY + 1.9, hb.cz + side * (hb.deckW * 0.35));
         const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 8), lampMat);
-        bulb.position.set(hb.cx + side * (hb.deckW * 0.35), hb.deckY + 3.5, z);
+        bulb.position.set(x, hb.deckY + 3.5, hb.cz + side * (hb.deckW * 0.35));
         root.add(pole, bulb);
       }
     }
 
-    // Bridge nameplate
+    // Tram stop canopy mid-span
+    const stop = new THREE.Mesh(
+      new THREE.BoxGeometry(18, 0.2, hb.deckW * 0.55),
+      roofMat,
+    );
+    stop.position.set(0, hb.deckY + 3.2, hb.cz);
+    root.add(stop);
+
     const plateTex = createStationSignTexture(hb.label, '#f8fafc', '#0f172a');
     const plate = new THREE.Mesh(
-      new THREE.PlaneGeometry(16, 1.4),
+      new THREE.PlaneGeometry(18, 1.4),
       new THREE.MeshStandardMaterial({
         map: plateTex,
         emissive: 0xffffff,
         emissiveMap: plateTex,
-        emissiveIntensity: 0.5,
+        emissiveIntensity: 0.55,
       }),
     );
-    plate.position.set(hb.cx, hb.deckY - 1.2, hb.z0 + 8);
-    plate.rotation.y = Math.PI / 2;
+    plate.position.set(-40, hb.deckY - 1.1, hb.cz + hb.deckW * 0.52);
     root.add(plate);
   }
 

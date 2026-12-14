@@ -583,7 +583,7 @@ export const MAPS: Record<MapKey, MapDef> = {
     subtitle: 'Ostrava · 280×280 m · až po mosty',
     location: '49.823°N, 18.210°E',
     badge: 'OSTRAVA · ČD',
-    desc: 'Velké Ostrava-Svinov: hala a přednádraží, taxi/bus, podchod i lávka, koleje vzadu a silniční tah až k Svinovským mostům.',
+    desc: 'Reálnější Ostrava-Svinov: Peterkova, neobarokní hala + skleněná přístavba, fontána, 2 podchody, 4 nástupiště a Svinovské mosty s tramvají na severu.',
     accentColor: '#ea580c',
   },
 };

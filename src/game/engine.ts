@@ -728,11 +728,11 @@ export class TacticalGameEngine {
       this.mapPreviewPitch = 0.62;
       this.mapPreviewDist = 72;
     } else if (this.selectedMap === 'svinov') {
-      this.mapPreviewYaw = 0.62;
-      this.mapPreviewPitch = 0.52;
-      this.mapPreviewDist = 118;
-      this.mapPreviewTargetX = -20;
-      this.mapPreviewTargetZ = -10;
+      this.mapPreviewYaw = 0.55;
+      this.mapPreviewPitch = 0.48;
+      this.mapPreviewDist = 125;
+      this.mapPreviewTargetX = 0;
+      this.mapPreviewTargetZ = -40;
     } else {
       this.mapPreviewYaw = 0.75;
       this.mapPreviewPitch = 0.66;
@@ -1459,10 +1459,21 @@ export class TacticalGameEngine {
         this.groundMat.needsUpdate = true;
       }
     } else if (mapKey === 'svinov') {
+      // Rebuild when layout revision bumps (Peterkova / mosty realism pass)
+      const SVINOV_ARCH_REV = 3;
+      if ((this as { svinovArchRev?: number }).svinovArchRev !== SVINOV_ARCH_REV) {
+        if (this.svinovStaticGroup) {
+          this.arenaPivot.remove(this.svinovStaticGroup);
+          this.disposeObject3D(this.svinovStaticGroup);
+          this.svinovStaticGroup = null;
+        }
+        this.svinovGroundTexture?.dispose();
+        this.svinovGroundTexture = null;
+        (this as { svinovArchRev?: number }).svinovArchRev = SVINOV_ARCH_REV;
+      }
       if (!this.svinovGroundTexture) {
         this.svinovGroundTexture = createSvinovGroundTexture(this.renderer.capabilities.getMaxAnisotropy());
       }
-      // Always rebuild Svinov architecture when missing (280m + bridges layout)
       if (!this.svinovStaticGroup) {
         this.svinovStaticGroup = createSvinovArchitectureGroup(!this.isSoftwareGl);
         this.arenaPivot.add(this.svinovStaticGroup);
@@ -2171,18 +2182,16 @@ export class TacticalGameEngine {
         this.obstacleMeshes.set(obs.id, bundle);
       }
 
-      // Fuel / gas bottles near bus terminal, parking & highway approach
+      // Fuel bottles near Peterkova bus stops, parking & under mosty
       const gasSpots: [number, number][] = [
-        [-100, -8],
-        [-100, 16],
-        [100, -8],
-        [100, 14],
-        [-48, -78],
-        [48, -78],
-        [-28, 12],
-        [28, 20],
-        [-80, -5],
-        [-80, 18],
+        [-55, -92],
+        [55, -92],
+        [-85, -55],
+        [90, -48],
+        [-25, -30],
+        [25, -28],
+        [-70, 20],
+        [70, 40],
       ];
       for (const [gx, gz] of gasSpots) {
         if (canPlace(gx, gz, 1.15, 1.15, 0.8)) {
@@ -2196,14 +2205,14 @@ export class TacticalGameEngine {
         }
       }
 
-      // Signature supply drop on the station clock plaza
+      // Signature supply at fountain on přednádraží
       const plazaSupply = createLootMesh('supply');
-      plazaSupply.group.position.set(0, 0, -40);
+      plazaSupply.group.position.set(0, 0, -36);
       this.worldGroup.add(plazaSupply.group);
       this.loots.push({
         id: ++this.lootSeq,
         x: 0,
-        z: -40,
+        z: -36,
         type: 'supply',
         phase: 0,
         collected: false,
@@ -5627,10 +5636,10 @@ export class TacticalGameEngine {
         ctx.fillStyle = 'rgba(148, 163, 184, 0.4)';
         ctx.strokeStyle = '#facc15';
         ctx.lineWidth = 1.2;
-        const bx = (hb.cx - hb.deckW * 0.5 - originX) * sc;
-        const bz = (hb.z0 - originZ) * sc;
-        ctx.fillRect(bx, bz, hb.deckW * sc, (hb.z1 - hb.z0) * sc);
-        ctx.strokeRect(bx, bz, hb.deckW * sc, (hb.z1 - hb.z0) * sc);
+        const bx = (hb.x0 - originX) * sc;
+        const bz = (hb.cz - hb.deckW * 0.5 - originZ) * sc;
+        ctx.fillRect(bx, bz, (hb.x1 - hb.x0) * sc, hb.deckW * sc);
+        ctx.strokeRect(bx, bz, (hb.x1 - hb.x0) * sc, hb.deckW * sc);
       }
       for (const b of SVINOV_MAP_DATA.buildings) {
         if (b.kind === 'canopy' || b.kind === 'bridge_pillar') continue;
