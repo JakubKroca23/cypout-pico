@@ -9,7 +9,6 @@ import {
   ShieldIcon,
   SoundOffIcon,
   SoundOnIcon,
-  SquadAvatar,
   WeaponSilhouette,
 } from './Icons';
 
@@ -296,10 +295,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
           <div className="flex items-baseline gap-1">
             <span className="text-[9px] sm:text-[11px] font-display tracking-wider text-slate-400">
-              TÝMY:
-            </span>
-            <span className="font-mono-num font-bold text-[11px] sm:text-sm text-slate-50">
-              {hud.teamsCount}
+              SOLO
             </span>
           </div>
 
@@ -443,42 +439,14 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
 
         <div className="flex flex-col gap-1 w-[150px] sm:w-[220px]">
-          {hud.squad.map((mate) => {
-            const matePct = mate.maxHp > 0 ? Math.max(0, Math.min(100, (mate.hp / mate.maxHp) * 100)) : 0;
-            return (
-              <div
-                key={mate.id}
-                className="flex items-center gap-1.5 px-1.5 py-1 rounded-sm tac-hud-surface"
-                style={{ opacity: mate.alive ? 1 : 0.48 }}
-              >
-                <SquadAvatar
-                  alive={mate.alive}
-                  downed={mate.downed}
-                  className="w-4 h-4 sm:w-6 sm:h-6 shrink-0"
-                />
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between text-[9px] sm:text-[10px] leading-none mb-0.5 sm:mb-1">
-                    <span className="font-mono-num font-semibold text-slate-200 truncate">{mate.name}</span>
-                    {mate.downed && mate.alive && (
-                      <span className="text-red-400 font-bold">
-                        {mate.reviveProgress > 0 ? `${Math.round(mate.reviveProgress * 100)}%` : 'KO'}
-                      </span>
-                    )}
-                    {!mate.alive && <span className="text-slate-500">KIA</span>}
-                  </div>
-                  <div className="h-1 bg-slate-800 rounded-xs overflow-hidden">
-                    <div
-                      className="h-full transition-all duration-150"
-                      style={{
-                        width: `${mate.alive ? (mate.downed ? Math.max(8, mate.bleedHp) : matePct) : 0}%`,
-                        background: mate.downed ? '#ef4444' : '#e2e8f0',
-                      }}
-                    />
-                  </div>
-                </div>
-              </div>
-            );
-          })}
+          <div className="flex items-center gap-1.5 px-1.5 py-1 rounded-sm tac-hud-surface">
+            <span className="text-[9px] sm:text-[10px] font-mono-num font-semibold text-slate-300">
+              SELF-REZ:{' '}
+              <span className={hud.selfRezAvailable ? 'text-emerald-300' : 'text-slate-500'}>
+                {hud.selfRezAvailable ? '1×' : '0'}
+              </span>
+            </span>
+          </div>
         </div>
 
         {hud.killFeed.slice(0, 3).map((item) => (
@@ -578,7 +546,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           style={{ borderColor: 'rgba(239, 68, 68, 0.65)' }}
         >
           <span className="font-display font-bold text-xs tracking-[0.14em] text-red-400 uppercase text-center">
-            {hud.reviveProgress > 0 ? 'KAMOŠI TĚ TÁHNOU Z PIČI...' : 'LEŽÍŠ JAKO CYP — PLAZ SE KE KAMOŠŮM'}
+            {hud.reviveProgress > 0
+              ? 'SELF-REZ… VSTÁVEJ CYPU'
+              : hud.selfRezAvailable
+                ? 'LEŽÍŠ JAKO CYP — MEZERNÍK = SELF-REZ'
+                : 'LEŽÍŠ JAKO CYP — SELF-REZ UŽ NENÍ'}
           </span>
           <div className="w-full h-1.5 bg-slate-800 rounded-sm overflow-hidden">
             <div
@@ -658,21 +630,42 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       )}
 
-      {/* Subtle right-side touch firing pulse where finger taps/holds to shoot */}
-      {hud.isTouchDevice && hud.rightStick.active && (
-        <div className="fixed inset-0 pointer-events-none z-30" aria-hidden="true">
-          <div
-            className="absolute w-16 h-16 -ml-8 -mt-8 rounded-full animate-pulse"
-            style={{
-              left: hud.rightStick.knobX || hud.rightStick.originX,
-              top: hud.rightStick.knobY || hud.rightStick.originY,
-              border: '2px solid rgba(251, 146, 60, 0.85)',
-              background: 'radial-gradient(circle, rgba(249, 115, 22, 0.28), rgba(249, 115, 22, 0.04))',
-              boxShadow: '0 0 18px rgba(249, 115, 22, 0.6)',
-            }}
-          />
-        </div>
-      )}
+      {/* Fixed upper-right fire zone: finger in this band = shoot; lower right = aim only */}
+      {hud.isTouchDevice && hud.phase === 'playing' && (() => {
+        const firing = !!hud.rightStick.firing;
+        const active = !!hud.rightStick.active;
+        const depth = Math.max(0, Math.min(1, hud.rightStick.pushUpRatio ?? 0));
+        return (
+          <div className="fixed inset-0 pointer-events-none z-30" aria-hidden="true">
+            <div
+              className="absolute top-0 right-0 w-1/2 transition-colors duration-100"
+              style={{
+                height: '30%',
+                background: firing
+                  ? `linear-gradient(180deg, rgba(249,115,22,${0.22 + depth * 0.18}) 0%, rgba(251,146,60,0.08) 70%, transparent 100%)`
+                  : active
+                    ? 'linear-gradient(180deg, rgba(56,189,248,0.12) 0%, rgba(56,189,248,0.04) 65%, transparent 100%)'
+                    : 'linear-gradient(180deg, rgba(148,163,184,0.07) 0%, transparent 85%)',
+                borderBottom: firing
+                  ? '1.5px solid rgba(253, 224, 71, 0.7)'
+                  : '1px dashed rgba(148, 186, 224, 0.35)',
+                boxShadow: firing ? 'inset 0 0 28px rgba(249, 115, 22, 0.25)' : 'none',
+              }}
+            />
+            <div
+              className="absolute right-[12%] top-[max(10px,env(safe-area-inset-top,0px))] px-2 py-0.5 rounded-full font-mono-num text-[9px] font-bold tracking-wider uppercase"
+              style={{
+                background: firing ? 'rgba(234, 88, 12, 0.92)' : 'rgba(11, 17, 25, 0.72)',
+                border: `1px solid ${firing ? '#fde047' : 'rgba(148, 186, 224, 0.4)'}`,
+                color: firing ? '#fffbeb' : '#bae6fd',
+                boxShadow: firing ? '0 0 14px rgba(249, 115, 22, 0.85)' : 'none',
+              }}
+            >
+              {firing ? 'PALBA' : 'STŘELBA'}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Grenade hold-and-drag directional aim overlay */}
       {grenadeDrag && (() => {

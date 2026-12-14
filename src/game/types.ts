@@ -142,6 +142,8 @@ export interface StickVisualState {
   knobX: number;
   knobY: number;
   firing?: boolean;
+  /** 0..1 how deep the finger is inside the upper-right fire zone. */
+  pushUpRatio?: number;
 }
 
 export interface HudSnapshot {
@@ -158,6 +160,7 @@ export interface HudSnapshot {
   downed: boolean;
   bleedHp: number;
   reviveProgress: number;
+  selfRezAvailable: boolean;
   reloading: boolean;
   reloadProgress: number;
   slots: [WeaponSlotState, WeaponSlotState];
@@ -433,7 +436,7 @@ export const CLASSES: Record<ClassKey, ClassDef> = {
     roleTag: 'Šichta · M4A1',
     wpnLabel: 'Holé ruce',
     abilityName: 'Šichta',
-    desc: 'Fárá přímo do čela. Štít pohltí 55 % ran a zrychlí palbu o 20 % (4 s).',
+    desc: '3 s silný štít: −55 % damage.',
     hp: 105,
     armor: 85,
     speed: 4.7,
@@ -443,17 +446,17 @@ export const CLASSES: Record<ClassKey, ClassDef> = {
     grenades: 2,
     reviveMult: 1.0,
     abilityCd: 13,
-    abilityDur: 4.0,
+    abilityDur: 3.0,
     aiPolicy: 'flanker',
     accentColor: '#facc15',
   },
   medic: {
     key: 'medic',
     name: 'Nervózní socka',
-    roleTag: 'Podpora · MP5-SD',
+    roleTag: 'Pracák · MP5-SD',
     wpnLabel: 'Holé ruce',
-    abilityName: 'Podpora',
-    desc: 'Zvedá kamoše 1,8× rychlejc. Vlna dá +25 HP hned, léčí 8 HP/s v okruhu a zrychlí tě o 18 %.',
+    abilityName: 'Pracák',
+    desc: 'Okamžitě +35 HP sobě.',
     hp: 100,
     armor: 75,
     speed: 5.0,
@@ -461,19 +464,19 @@ export const CLASSES: Record<ClassKey, ClassDef> = {
     secondary: 'g18',
     medkits: 3,
     grenades: 1,
-    reviveMult: 1.8,
-    abilityCd: 13,
-    abilityDur: 4.5,
+    reviveMult: 1.0,
+    abilityCd: 12,
+    abilityDur: 0.35,
     aiPolicy: 'medic',
     accentColor: '#34d399',
   },
   tank: {
     key: 'tank',
     name: 'Přívozský Čáryfuk',
-    roleTag: 'Piko · M870',
+    roleTag: 'Dojezd · M870',
     wpnLabel: 'Holé ruce',
-    abilityName: 'Nával Pika',
-    desc: 'Na piku jak cyp: +32 % rychlost, +35 % kadence, 25 % lifesteal a odhoz okolí (4,5 s).',
+    abilityName: 'Dojezd',
+    desc: '4 s +35 % rychlost běhu.',
     hp: 120,
     armor: 90,
     speed: 4.4,
@@ -482,18 +485,18 @@ export const CLASSES: Record<ClassKey, ClassDef> = {
     medkits: 2,
     grenades: 3,
     reviveMult: 1.0,
-    abilityCd: 15,
-    abilityDur: 4.5,
+    abilityCd: 14,
+    abilityDur: 4.0,
     aiPolicy: 'suppressor',
     accentColor: '#22d3ee',
   },
   sniper: {
     key: 'sniper',
     name: 'Chachar',
-    roleTag: 'Průraz · MK14',
+    roleTag: 'Kotel · MK14',
     wpnLabel: 'Holé ruce',
-    abilityName: 'Klička & Průraz',
-    desc: 'Rychlý úskok + 4,5 s laserová přesnost: +25 % DMG a střely ignorují vestu.',
+    abilityName: 'Kotel',
+    desc: '4 s střely ignorují vestu.',
     hp: 95,
     armor: 75,
     speed: 4.85,
@@ -501,9 +504,9 @@ export const CLASSES: Record<ClassKey, ClassDef> = {
     secondary: 'smg',
     medkits: 2,
     grenades: 2,
-    reviveMult: 1.15,
+    reviveMult: 1.0,
     abilityCd: 13,
-    abilityDur: 4.5,
+    abilityDur: 4.0,
     aiPolicy: 'kiter',
     accentColor: '#3b82f6',
   },

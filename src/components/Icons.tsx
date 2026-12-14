@@ -6,7 +6,7 @@ export const EchoZoneLogo: React.FC<{ className?: string }> = ({
   className = 'w-full max-w-[480px] h-auto',
 }) => (
   <svg
-    viewBox="0 0 560 148"
+    viewBox="0 0 560 128"
     fill="none"
     xmlns="http://www.w3.org/2000/svg"
     className={className}
@@ -288,33 +288,14 @@ export const EchoZoneLogo: React.FC<{ className?: string }> = ({
       <circle cx="424" cy="24" r="1.5" fill="#f87171" opacity="0.7" />
     </g>
 
-    {/* === TACTICAL SUBTITLE BAR === */}
-    <g>
-      <path d="M68 112 H102" stroke="#38bdf8" strokeWidth="1.4" opacity="0.75" />
-      <rect x="106" y="109" width="4" height="6" fill="#f97316" />
-      <text
-        x="116"
-        y="116"
-        fill="#cbd5e1"
-        fontFamily="'JetBrains Mono', monospace"
-        fontWeight="700"
-        fontSize="10.5"
-        letterSpacing="2.6"
-        opacity="0.9"
-      >
-        OSTRAVA STORM OPS // SECTOR 04
-      </text>
-      <path d="M352 112 H376" stroke="#f97316" strokeWidth="1.2" opacity="0.65" />
-    </g>
-
     {/* Rising forge sparks */}
     <g>
       <circle cx="96" cy="104" r="1.4" fill="#fb923c" opacity="0.85" />
-      <circle cx="144" cy="128" r="1.1" fill="#f97316" opacity="0.7" />
+      <circle cx="144" cy="118" r="1.1" fill="#f97316" opacity="0.7" />
       <circle cx="212" cy="102" r="1.3" fill="#fde047" opacity="0.75" />
-      <circle cx="268" cy="130" r="1.0" fill="#fb923c" opacity="0.65" />
+      <circle cx="268" cy="120" r="1.0" fill="#fb923c" opacity="0.65" />
       <circle cx="318" cy="104" r="1.2" fill="#38bdf8" opacity="0.7" />
-      <circle cx="338" cy="126" r="0.9" fill="#f97316" opacity="0.6" />
+      <circle cx="338" cy="116" r="0.9" fill="#f97316" opacity="0.6" />
     </g>
   </svg>
 );

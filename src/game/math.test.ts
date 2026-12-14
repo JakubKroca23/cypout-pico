@@ -110,11 +110,11 @@ test('calculateDamageImpact absorbs 60% into armor and applies class shield miti
   assert.ok(Math.abs(tankFortify.hpAfter - 74) < 1e-6);
 });
 
-test('evaluateMatchOutcome detects victory when only player squad remains', () => {
+test('evaluateMatchOutcome detects solo BR victory when only player remains', () => {
   const win = evaluateMatchOutcome([
     { teamId: 0, alive: true, isPlayer: true },
-    { teamId: 0, alive: true, isPlayer: false },
     { teamId: 1, alive: false, isPlayer: false },
+    { teamId: 2, alive: false, isPlayer: false },
   ]);
   assert.deepEqual(win, { finished: true, victory: true, place: 1 });
 

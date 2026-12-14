@@ -150,7 +150,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
       </div>
 
       <div className="flex items-center justify-between text-xs font-mono-num text-slate-400 px-1">
-        <span>OŽIVENÍ: <strong className="text-slate-200">{result.revives}</strong></span>
+        <span>SELF-REZ: <strong className="text-slate-200">{result.revives}</strong></span>
         <span>ROZBITEJCH KRYTŮ: <strong className="text-slate-200">{result.destroyed}</strong></span>
         <span>REKORD: <strong className="text-amber-300">{records.bestKills}</strong></span>
       </div>

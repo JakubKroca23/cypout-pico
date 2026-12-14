@@ -228,7 +228,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               <EchoZoneLogo className="w-[315px] sm:w-[470px] h-auto shrink-0" />
             </div>
 
-            <div className="absolute top-[37%] sm:top-[41%] left-4 sm:left-8 max-w-[380px] sm:max-w-[420px] pointer-events-auto">
+            <div className="absolute top-[28%] sm:top-[32%] left-4 sm:left-8 max-w-[380px] sm:max-w-[420px] pointer-events-auto">
               <div className="text-[11px] sm:text-xs font-mono-num tracking-[0.18em] text-slate-400 uppercase">
                 1/2 · Vyber si cypa
               </div>
