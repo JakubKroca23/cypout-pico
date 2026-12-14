@@ -1345,8 +1345,8 @@ export function createQuaterniusSoldierParts(
   if (!tpl) return null;
 
   const bodyPivot = new THREE.Group();
-  // Quaternius faces +Z; game facing is +X.
-  bodyPivot.rotation.y = -Math.PI / 2;
+  // Quaternius faces +Z; game facing is +X (Three Y+: +Z → +X needs +90°).
+  bodyPivot.rotation.y = Math.PI / 2;
 
   const modelRoot = cloneSkinned(tpl.scene);
   modelRoot.traverse((obj) => {
