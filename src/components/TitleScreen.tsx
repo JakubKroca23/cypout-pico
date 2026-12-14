@@ -1,18 +1,27 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { CLASSES, MAPS, type ClassKey, type MapKey, type TimeOfDay } from '../game/types';
+import {
+  CLASSES,
+  MAPS,
+  type ClassKey,
+  type MapKey,
+  type MatchMode,
+  type TimeOfDay,
+} from '../game/types';
 import { EchoZoneLogo } from './Icons';
 
 interface TitleScreenProps {
   selectedClass: ClassKey;
   selectedMap: MapKey;
   selectedTimeOfDay: TimeOfDay;
+  matchMode: MatchMode;
   isTouchDevice: boolean;
   onSelectClass: (cls: ClassKey) => void;
   onSelectMap: (map: MapKey) => void;
   onSelectTimeOfDay: (time: TimeOfDay) => void;
+  onSelectMatchMode: (mode: MatchMode) => void;
   onStart: () => void;
   onOrbitOperator: (deltaYaw: number) => void;
-  onTitleStepChange: (step: 'class' | 'map') => void;
+  onTitleStepChange: (step: 'mode' | 'class' | 'map') => void;
   onOrbitMap: (deltaYaw: number, deltaPitch: number) => void;
   onZoomMap: (scaleFactor: number) => void;
   onPanMap: (screenDx: number, screenDy: number) => void;
@@ -36,10 +45,12 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   selectedClass,
   selectedMap,
   selectedTimeOfDay,
+  matchMode,
   isTouchDevice,
   onSelectClass,
   onSelectMap,
   onSelectTimeOfDay,
+  onSelectMatchMode,
   onStart,
   onOrbitOperator,
   onTitleStepChange,
@@ -48,14 +59,38 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onPanMap,
   onResetMapCamera,
 }) => {
-  const [step, setStep] = useState<'class' | 'map'>('class');
+  const [step, setStep] = useState<'mode' | 'class' | 'map'>('mode');
+  const [modeHighlight, setModeHighlight] = useState<MatchMode>(matchMode);
   const dragRef = useRef<{ pointerId: number; lastX: number } | null>(null);
   const mapPointersRef = useRef<Map<number, { x: number; y: number; button: number }>>(new Map());
   const pinchDistRef = useRef<number | null>(null);
+  const mapRef = useRef(selectedMap);
+  mapRef.current = selectedMap;
 
   useEffect(() => {
     onTitleStepChange(step);
   }, [step, onTitleStepChange]);
+
+  // Splash: auto-flip Svinov ↔ DOV every 10s
+  useEffect(() => {
+    if (step !== 'mode') return;
+    if (mapRef.current !== 'svinov' && mapRef.current !== 'dov') {
+      onSelectMap('dov');
+    }
+    const id = window.setInterval(() => {
+      onSelectMap(mapRef.current === 'svinov' ? 'dov' : 'svinov');
+    }, 10000);
+    return () => window.clearInterval(id);
+  }, [step, onSelectMap]);
+
+  const pickMode = useCallback(
+    (mode: MatchMode) => {
+      onSelectMatchMode(mode);
+      setModeHighlight(mode);
+      setStep('class');
+    },
+    [onSelectMatchMode],
+  );
 
   const cycleClass = useCallback(
     (dir: -1 | 1) => {
@@ -77,10 +112,32 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (step === 'mode') {
+        if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
+          e.preventDefault();
+          setModeHighlight('solo');
+          return;
+        }
+        if (e.code === 'ArrowRight' || e.code === 'KeyD') {
+          e.preventDefault();
+          setModeHighlight('squad');
+          return;
+        }
+        if (e.code === 'Enter' || e.code === 'Space') {
+          e.preventDefault();
+          pickMode(modeHighlight);
+        }
+        return;
+      }
       if (step === 'class') {
         if (e.code === 'Enter' || e.code === 'Space') {
           e.preventDefault();
           setStep('map');
+          return;
+        }
+        if (e.code === 'Escape' || e.code === 'Backspace') {
+          e.preventDefault();
+          setStep('mode');
           return;
         }
         if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
@@ -121,7 +178,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [step, cycleClass, cycleMap, onSelectTimeOfDay, selectedTimeOfDay, onStart]);
+  }, [step, cycleClass, cycleMap, onSelectTimeOfDay, selectedTimeOfDay, onStart, pickMode, modeHighlight]);
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
@@ -206,8 +263,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         className="absolute inset-0 sm:hidden pointer-events-none"
         style={{
           background:
-            step === 'map'
-              ? 'linear-gradient(180deg, rgba(6,10,16,0.72) 0%, transparent 20%, transparent 68%, rgba(6,10,16,0.82) 100%)'
+            step === 'map' || step === 'mode'
+              ? 'linear-gradient(180deg, rgba(6,10,16,0.55) 0%, transparent 22%, transparent 62%, rgba(6,10,16,0.88) 100%)'
               : 'linear-gradient(180deg, rgba(6,10,16,0.55) 0%, rgba(6,10,16,0.18) 38%, rgba(6,10,16,0.28) 72%, rgba(6,10,16,0.82) 100%)',
         }}
       />
@@ -215,13 +272,62 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         className="absolute inset-0 hidden sm:block pointer-events-none"
         style={{
           background:
-            step === 'map'
-              ? 'linear-gradient(180deg, rgba(6,10,16,0.72) 0%, transparent 18%, transparent 72%, rgba(6,10,16,0.82) 100%)'
+            step === 'map' || step === 'mode'
+              ? 'linear-gradient(180deg, rgba(6,10,16,0.5) 0%, transparent 20%, transparent 68%, rgba(6,10,16,0.86) 100%)'
               : 'linear-gradient(100deg, rgba(6,10,16,0.92) 0%, rgba(7,12,20,0.58) 34%, rgba(7,12,20,0.08) 58%, transparent 100%)',
         }}
       />
 
-      {step === 'class' ? (
+      {step === 'mode' ? (
+        <div className="relative h-full flex flex-col items-center justify-between pointer-events-none">
+          <div className="pt-2 sm:pt-4 pointer-events-auto">
+            <EchoZoneLogo className="w-[280px] sm:w-[420px] h-auto shrink-0 mx-auto" />
+          </div>
+
+          <div className="flex flex-col items-center gap-3 sm:gap-4 pb-[max(28px,env(safe-area-inset-bottom,0px))] pointer-events-auto w-full max-w-[520px] px-4">
+            <div className="text-[11px] sm:text-xs font-mono-num tracking-[0.2em] text-slate-300/90 uppercase drop-shadow">
+              {selectedMap === 'svinov' ? 'Svinov nádraží' : 'DOV · Vítkovice'} · průlet
+            </div>
+            <div className="flex flex-col sm:flex-row gap-3 sm:gap-4 w-full justify-center">
+              <button
+                type="button"
+                data-mode="solo"
+                aria-pressed={modeHighlight === 'solo'}
+                onClick={() => pickMode('solo')}
+                className="flex-1 min-h-[56px] sm:min-h-[64px] px-6 py-3.5 rounded-md font-display font-bold text-base sm:text-lg tracking-[0.16em] uppercase text-slate-950 transition-transform active:scale-[0.98] cursor-pointer"
+                style={{
+                  background: 'linear-gradient(135deg, #38bdf8 0%, #0ea5e9 55%, #0284c7 100%)',
+                  boxShadow:
+                    modeHighlight === 'solo'
+                      ? '0 0 0 2px rgba(255,255,255,0.55), 0 10px 28px rgba(14, 165, 233, 0.45)'
+                      : '0 8px 26px rgba(14, 165, 233, 0.35), inset 0 1px 0 rgba(255,255,255,0.45)',
+                }}
+              >
+                SOLO
+              </button>
+              <button
+                type="button"
+                data-mode="squad"
+                aria-pressed={modeHighlight === 'squad'}
+                onClick={() => pickMode('squad')}
+                className="flex-1 min-h-[56px] sm:min-h-[64px] px-6 py-3.5 rounded-md font-display font-bold text-base sm:text-lg tracking-[0.16em] uppercase text-slate-950 transition-transform active:scale-[0.98] cursor-pointer"
+                style={{
+                  background: 'linear-gradient(135deg, #fb923c 0%, #f97316 55%, #ea580c 100%)',
+                  boxShadow:
+                    modeHighlight === 'squad'
+                      ? '0 0 0 2px rgba(255,255,255,0.55), 0 10px 28px rgba(249, 115, 22, 0.45)'
+                      : '0 8px 26px rgba(249, 115, 22, 0.35), inset 0 1px 0 rgba(255,255,255,0.45)',
+                }}
+              >
+                SQUAD
+              </button>
+            </div>
+            <div className="text-[10px] sm:text-[11px] font-mono-num text-slate-400/90 text-center">
+              {isTouchDevice ? 'Solo = sám · Squad = +2 AI kámoši' : '← → výběr · Enter potvrdit · Solo / Squad'}
+            </div>
+          </div>
+        </div>
+      ) : step === 'class' ? (
         <>
           <div className="relative h-full flex flex-col justify-between">
             <div className="w-full max-w-[560px] pointer-events-auto">
@@ -230,7 +336,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
             <div className="absolute top-[28%] sm:top-[32%] left-4 sm:left-8 max-w-[380px] sm:max-w-[420px] pointer-events-auto">
               <div className="text-[11px] sm:text-xs font-mono-num tracking-[0.18em] text-slate-400 uppercase">
-                1/2 · Vyber si cypa
+                2/3 · {matchMode === 'squad' ? 'Squad' : 'Solo'} · Vyber si cypa
               </div>
               <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1">
                 <span className="font-display font-bold text-3xl sm:text-4xl tracking-wide" style={{ color: activeDef.accentColor }}>
@@ -272,8 +378,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
             <div className="text-[11px] sm:text-xs text-slate-400/90 tracking-wide pointer-events-auto max-w-[340px]">
               {isTouchDevice
-                ? 'Táhni a toč cypem · Šipky mění kamoše'
-                : 'Táhni myší · ← → kamoš · Enter vybrat mapu'}
+                ? 'Táhni a toč cypem · Šipky mění kamoše · Zpět = režim'
+                : 'Táhni myší · ← → kamoš · Enter mapa · Esc režim'}
             </div>
           </div>
 
@@ -366,7 +472,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           <div className="relative z-10 shrink-0 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
             <div className="pointer-events-auto">
               <div className="text-[10px] sm:text-xs font-mono-num tracking-[0.16em] text-slate-300 uppercase leading-none drop-shadow">
-                2/2 · Vyber si flek a dobu
+                3/3 · Vyber si flek a dobu
               </div>
               <h2 className="font-display font-bold text-lg sm:text-2xl tracking-wide text-slate-50 leading-tight drop-shadow">
                 KAM TO ROZJEDEM?

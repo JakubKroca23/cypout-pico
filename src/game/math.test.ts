@@ -127,6 +127,15 @@ test('evaluateMatchOutcome detects solo BR victory when only player remains', ()
   assert.deepEqual(loss, { finished: true, victory: false, place: 3 });
 });
 
+test('evaluateMatchOutcome squad win when player + ally remain alone', () => {
+  const win = evaluateMatchOutcome([
+    { teamId: 0, alive: true, isPlayer: true },
+    { teamId: 0, alive: true, isPlayer: false },
+    { teamId: 1, alive: false, isPlayer: false },
+  ]);
+  assert.deepEqual(win, { finished: true, victory: true, place: 1 });
+});
+
 test('normalizeAngle wraps angles cleanly into [-PI, PI]', () => {
   assert.ok(Math.abs(normalizeAngle(Math.PI * 3) - Math.PI) < 1e-6 || Math.abs(normalizeAngle(Math.PI * 3) + Math.PI) < 1e-6);
   assert.ok(Math.abs(normalizeAngle(-Math.PI * 2)) < 1e-6);

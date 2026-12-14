@@ -7,7 +7,15 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { TacticalGameEngine } from './game/engine';
 import { loadRecords } from './game/records';
 import { loadQuaterniusAssets } from './game/quaterniusAssets';
-import type { ClassKey, HudSnapshot, MapKey, SavedRecords, ScopeLevel, TimeOfDay } from './game/types';
+import type {
+  ClassKey,
+  HudSnapshot,
+  MapKey,
+  MatchMode,
+  SavedRecords,
+  ScopeLevel,
+  TimeOfDay,
+} from './game/types';
 import { TitleScreen } from './components/TitleScreen';
 import { GameHUD } from './components/GameHUD';
 import { LoadingScreen } from './components/LoadingScreen';
@@ -42,6 +50,7 @@ export default function App() {
   const [selectedClass, setSelectedClass] = useState<ClassKey>('assault');
   const [selectedMap, setSelectedMap] = useState<MapKey>('dov');
   const [selectedTimeOfDay, setSelectedTimeOfDay] = useState<TimeOfDay>('night');
+  const [matchMode, setMatchMode] = useState<MatchMode>('solo');
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [records, setRecords] = useState<SavedRecords>(() => loadRecords());
   /** Covers match rebuild gap so TitleScreen does not freeze without feedback */
@@ -161,7 +170,7 @@ export default function App() {
       requestAnimationFrame(() => {
         if (matchLoadGenRef.current !== gen) return;
         try {
-          engine.startMatch(selectedClass, selectedMap, selectedTimeOfDay);
+          engine.startMatch(selectedClass, selectedMap, selectedTimeOfDay, matchMode);
         } finally {
           if (matchLoadGenRef.current === gen) {
             setMatchLoading(false);
@@ -169,7 +178,12 @@ export default function App() {
         }
       });
     });
-  }, [selectedClass, selectedMap, selectedTimeOfDay, matchLoading]);
+  }, [selectedClass, selectedMap, selectedTimeOfDay, matchMode, matchLoading]);
+
+  const handleSelectMatchMode = useCallback((mode: MatchMode) => {
+    setMatchMode(mode);
+    engineRef.current?.setMatchMode(mode);
+  }, []);
 
   const handleMinimapRef = useCallback((canvas: HTMLCanvasElement | null) => {
     engineRef.current?.setMinimapCanvas(canvas);
@@ -197,7 +211,10 @@ export default function App() {
   const handlePickup = useCallback(() => engineRef.current?.triggerPickup(), []);
   const handleSelectScope = useCallback((lvl: ScopeLevel) => engineRef.current?.setScope(lvl), []);
   const handleMelee = useCallback(() => engineRef.current?.triggerMelee(), []);
-  const handleReturnTitle = useCallback(() => engineRef.current?.returnToTitle(), []);
+  const handleReturnTitle = useCallback(() => {
+    engineRef.current?.returnToTitle();
+    setSelectedMap('dov');
+  }, []);
 
   const bootLoading = !hud;
   const showLoading = bootLoading || matchLoading;
@@ -213,10 +230,12 @@ export default function App() {
           selectedClass={selectedClass}
           selectedMap={selectedMap}
           selectedTimeOfDay={selectedTimeOfDay}
+          matchMode={matchMode}
           isTouchDevice={hud.isTouchDevice}
           onSelectClass={handleSelectClass}
           onSelectMap={handleSelectMap}
           onSelectTimeOfDay={handleSelectTimeOfDay}
+          onSelectMatchMode={handleSelectMatchMode}
           onStart={handleStart}
           onOrbitOperator={(delta) => engineRef.current?.orbitTitleOperator(delta)}
           onTitleStepChange={(step) => engineRef.current?.setTitleStep(step)}

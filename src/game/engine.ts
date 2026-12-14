@@ -21,6 +21,7 @@ import {
   type OffscreenMarkerHud,
   type RectObstacle,
   type ScopeLevel,
+  type MatchMode,
   type SquadMateHud,
   type StickVisualState,
   type TimeOfDay,
@@ -373,7 +374,8 @@ export class TacticalGameEngine {
   private bazalyGroundTexture: THREE.CanvasTexture | null = null;
   private svinovGroundTexture: THREE.CanvasTexture | null = null;
   private selectedMap: MapKey = 'dov';
-  private titleStep: 'class' | 'map' = 'class';
+  private matchMode: MatchMode = 'solo';
+  private titleStep: 'mode' | 'class' | 'map' = 'mode';
   private builtLobbyMap: MapKey | null = null;
   private mapPreviewYaw = 0.65;
   private mapPreviewPitch = 0.66;
@@ -638,8 +640,9 @@ export class TacticalGameEngine {
 
     this.arenaPivot.add(this.worldGroup, this.decalGroup, this.fxGroup);
 
-    // Generate initial live DOV arena for the slow high-altitude lobby flyover
+    // Generate initial live DOV arena for the mode-splash flyover
     this.buildArenaAndSquads('assault', 'dov');
+    this.resetMapPreviewCamera();
 
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
@@ -686,7 +689,10 @@ export class TacticalGameEngine {
     if (this.phase === 'title') {
       this.audio.init();
       this.audio.playSwitch();
-      if (this.titleStep === 'map' && this.builtLobbyMap !== mapKey) {
+      if (
+        (this.titleStep === 'map' || this.titleStep === 'mode') &&
+        this.builtLobbyMap !== mapKey
+      ) {
         this.buildArenaAndSquads(this.selectedClass, mapKey);
         this.resetMapPreviewCamera();
       }
@@ -694,11 +700,15 @@ export class TacticalGameEngine {
     }
   }
 
-  public setTitleStep(step: 'class' | 'map'): void {
+  public setMatchMode(mode: MatchMode): void {
+    this.matchMode = mode;
+  }
+
+  public setTitleStep(step: 'mode' | 'class' | 'map'): void {
     if (this.titleStep === step) return;
     this.titleStep = step;
     if (this.phase === 'title') {
-      if (step === 'map') {
+      if (step === 'map' || step === 'mode') {
         if (this.builtLobbyMap !== this.selectedMap) {
           this.buildArenaAndSquads(this.selectedClass, this.selectedMap);
         }
@@ -988,10 +998,16 @@ export class TacticalGameEngine {
     }
   }
 
-  public startMatch(classKey?: ClassKey, mapKey?: MapKey, timeOfDay?: TimeOfDay): void {
+  public startMatch(
+    classKey?: ClassKey,
+    mapKey?: MapKey,
+    timeOfDay?: TimeOfDay,
+    matchMode?: MatchMode,
+  ): void {
     if (classKey) this.selectedClass = classKey;
     if (mapKey) this.selectedMap = mapKey;
     if (timeOfDay) this.selectedTimeOfDay = timeOfDay;
+    if (matchMode) this.matchMode = matchMode;
     this.audio.setCharacter(this.selectedClass);
     this.audio.init();
     this.audio.preloadAllClassQuips();
@@ -1041,7 +1057,9 @@ export class TacticalGameEngine {
       this.camFocusZ = this.player.z + Math.sin(this.camYaw) * 3.6;
       this.camZoom = portraitPad;
     }
-    this.showToast(`${MAPS[this.selectedMap].name.toUpperCase()} · ${CLASSES[this.selectedClass].name.toUpperCase()}`);
+    this.showToast(
+      `${this.matchMode === 'squad' ? 'SQUAD' : 'SOLO'} · ${MAPS[this.selectedMap].name.toUpperCase()} · ${CLASSES[this.selectedClass].name.toUpperCase()}`,
+    );
     this.audio.playMatchStart();
     this.audio.playQuip('start', true);
     this.emitHud();
@@ -1070,7 +1088,7 @@ export class TacticalGameEngine {
 
   public returnToTitle(): void {
     this.phase = 'title';
-    this.titleStep = 'class';
+    this.titleStep = 'mode';
     document.body.dataset.state = 'title';
     this.keys.clear();
     this.mouse.down = false;
@@ -1082,7 +1100,9 @@ export class TacticalGameEngine {
     this.audio.setCharacter(this.selectedClass);
     this.audio.setLobby(true);
     this.audio.playQuip('lobby', true, this.selectedClass);
+    this.selectedMap = 'dov';
     this.buildArenaAndSquads(this.selectedClass, 'dov');
+    this.resetMapPreviewCamera();
     this.emitHud();
   }
 
@@ -2544,9 +2564,23 @@ export class TacticalGameEngine {
       }
     };
 
-    // Player + 17 solo bots around the outer ring (18 total, last standing wins)
+    // Player (+ optional AI squadmates on team 0) + enemy bots around the ring
     spawnUnit(0, playerClass, playerSpawnX, playerSpawnZ, true, 'YOU');
-    const botCount = 17;
+    if (this.matchMode === 'squad') {
+      for (let i = 0; i < 2; i++) {
+        const a = spawnBaseAngle + (i === 0 ? 0.55 : -0.55);
+        const cKey = clsKeys[(clsKeys.indexOf(playerClass) + 1 + i) % clsKeys.length];
+        spawnUnit(
+          0,
+          cKey,
+          playerSpawnX + Math.cos(a) * 4.2,
+          playerSpawnZ + Math.sin(a) * 4.2,
+          false,
+          CALLSIGNS[callIdx++ % CALLSIGNS.length],
+        );
+      }
+    }
+    const botCount = this.matchMode === 'squad' ? 15 : 17;
     for (let i = 0; i < botCount; i++) {
       const teamId = i + 1;
       const ang = spawnBaseAngle + ((i + 1) / (botCount + 1)) * Math.PI * 2 + (Math.random() - 0.5) * 0.18;
@@ -5338,7 +5372,7 @@ export class TacticalGameEngine {
     const aspect = Math.max(0.45, (rect.width || 1) / Math.max(1, rect.height || 1));
     const portraitPad = aspect < 1 ? clamp(1.32 / aspect, 1.0, 1.48) : 1.0;
 
-    if (this.phase === 'title' && this.titleStep === 'map') {
+    if (this.phase === 'title' && (this.titleStep === 'map' || this.titleStep === 'mode')) {
       if (this.mapPreviewAutoSpin) {
         this.mapPreviewYaw += dt * 0.09;
       }
@@ -5819,6 +5853,22 @@ export class TacticalGameEngine {
     const activeW = p ? WEAPONS[p.slots[p.activeSlot].weaponKey] : WEAPONS.m4a1;
 
     const squad: SquadMateHud[] = [];
+    if (p) {
+      for (const m of this.soldiers) {
+        if (m === p || m.teamId !== 0) continue;
+        squad.push({
+          id: m.id,
+          name: m.name,
+          classKey: m.classKey,
+          hp: m.hp,
+          maxHp: m.maxHp,
+          bleedHp: m.bleedHp,
+          alive: m.alive,
+          downed: m.downed,
+          reviveProgress: m.reviveProgress,
+        });
+      }
+    }
 
     let nearbyPickup: HudSnapshot['nearbyPickup'] = null;
     if (this.nearbyPickup && this.nearbyPickup.type === 'weapon' && this.nearbyPickup.weaponKey) {
