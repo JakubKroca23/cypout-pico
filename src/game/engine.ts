@@ -5,6 +5,7 @@ import {
   CLASSES,
   HALF_WORLD,
   LOOT_WEAPONS,
+  MAPS,
   SCOPES,
   WEAPONS,
   WORLD_SIZE,
@@ -14,9 +15,11 @@ import {
   type HudSnapshot,
   type KillFeedItem,
   type LootType,
+  type MapKey,
   type RectObstacle,
   type ScopeLevel,
   type StickVisualState,
+  type TimeOfDay,
   type WeaponKey,
   type WeaponSlotState,
 } from './types';
@@ -43,7 +46,7 @@ import {
   updateFollowCameraYaw,
   yawRotateXZ,
 } from './math';
-import { TacticalAudio, triggerHaptic } from './audio';
+import { TacticalAudio, triggerHaptic, type QuipKind } from './audio';
 import { createProceduralTextures, type ProceduralTextureSet } from './textures';
 import {
   applyWetAsphaltShader,
@@ -57,6 +60,7 @@ import {
   createBarrierMesh,
   createContainerMesh,
   createCrateMesh,
+  createIndustrialYardDetails,
   createLootMesh,
   createPerimeterCompound,
   createSoldierModel,
@@ -64,6 +68,7 @@ import {
   type ObstacleMeshBundle,
   type SoldierRig,
 } from './models';
+import { DOV_MAP_DATA, createDovArchitectureGroup, createDovGroundTexture } from './maps/dovBuilder';
 import { safeDisposeQuaterniusObject, updateQuaterniusLocomotion } from './quaterniusAssets';
 import { saveMatchRecord } from './records';
 
@@ -120,6 +125,9 @@ interface SoldierEntity {
   grenades: number;
   abilityTimer: number;
   abilityCd: number;
+  stimTimer: number;
+  stealthTimer: number;
+  stillTimer: number;
   muzzleTimer: number;
   recoil: number;
   hitFlash: number;
@@ -154,6 +162,7 @@ interface BulletEntity {
   dmg: number;
   knock: number;
   structDmgMult: number;
+  pierceArmor: boolean;
   isRocket: boolean;
   blastRadius: number;
   teamId: number;
@@ -296,9 +305,11 @@ export class TacticalGameEngine {
   private isSoftwareGl: boolean;
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
+  private titleEnvTex: THREE.Texture | null = null;
   private titleStage = new THREE.Scene();
   private titleAnchor = new THREE.Group();
   private titleRig: SoldierRig | null = null;
+  private titleAccentLight: THREE.PointLight | null = null;
   /** Face camera, then a bit left (character sits on the right). */
   private static readonly TITLE_FACE_YAW = 0.32;
   private titleYaw = 0;
@@ -309,6 +320,13 @@ export class TacticalGameEngine {
   private worldGroup = new THREE.Group();
   private decalGroup = new THREE.Group();
   private fxGroup = new THREE.Group();
+  private yardStaticGroup = new THREE.Group();
+  private dovStaticGroup: THREE.Group | null = null;
+  private groundMat!: THREE.MeshStandardMaterial;
+  private dovGroundTexture: THREE.CanvasTexture | null = null;
+  private selectedMap: MapKey = 'yard';
+  private selectedTimeOfDay: TimeOfDay = 'night';
+  private tmpSkyColor = new THREE.Color();
 
   private wetGroundUniforms!: WetGroundUniforms;
   private stormWallMesh!: THREE.Mesh;
@@ -326,6 +344,9 @@ export class TacticalGameEngine {
   private aimArcLine!: THREE.Line;
   private aimTickLine!: THREE.LineSegments;
   private laserLine!: THREE.Line;
+  private grenadeAimRing!: THREE.Mesh;
+  private grenadeAimLine!: THREE.Line;
+  private grenadeAimState = { active: false, screenX: 0, screenY: 1, power: 0 };
   private readonly NEAR_VISION_RADIUS = 6.8;
 
   // Pooled GPU InstancedMeshes (zero-GC render loop!)
@@ -374,6 +395,8 @@ export class TacticalGameEngine {
   private isTouchDevice = false;
   private elapsedTime = 0;
   private matchStartTime = 0;
+  private nextSupplyDropSec = 32;
+  private lootSeq = 10000;
   private hitstopTimer = 0;
   private trauma = 0;
   private damageFlash = 0;
@@ -442,6 +465,7 @@ export class TacticalGameEngine {
     dy: 0,
     mag: 0,
     firing: false,
+    pushUpRatio: 0,
     /** Last touch sample for proportional look-delta (still finger = no turn). */
     lastX: 0,
     lastY: 0,
@@ -478,9 +502,9 @@ export class TacticalGameEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
     const rect = this.mountEl.getBoundingClientRect();
     const w = Math.max(1, rect.width || window.innerWidth);
@@ -496,10 +520,11 @@ export class TacticalGameEngine {
     this.scene.background = new THREE.Color(0x020509);
     this.scene.fog = new THREE.FogExp2(0x020509, 0.019);
 
-    // Studio PMREM reflection environment on hardware GPUs (skip on software WebGL for instant startup)
+    // Studio PMREM reflection environment for title showcase (disabled in dark gameplay so arena stays pitch-black outside player light)
     if (!this.isSoftwareGl) {
       const pmrem = new THREE.PMREMGenerator(this.renderer);
-      this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      this.titleEnvTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      this.scene.environment = this.titleEnvTex;
       pmrem.dispose();
     }
 
@@ -518,8 +543,8 @@ export class TacticalGameEngine {
 
     this.arenaPivot.add(this.worldGroup, this.decalGroup, this.fxGroup);
 
-    // Generate initial live arena for the title screen camera flyover
-    this.buildArenaAndSquads('assault');
+    // Generate initial live DOV arena for the slow high-altitude lobby flyover
+    this.buildArenaAndSquads('assault', 'dov');
 
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
@@ -550,12 +575,33 @@ export class TacticalGameEngine {
 
   public setSelectedClass(cls: ClassKey): void {
     this.selectedClass = cls;
+    this.audio.setCharacter(cls);
     if (this.phase === 'title') {
       this.audio.init();
       this.audio.setLobby(true);
       this.audio.playSwitch();
-      this.audio.playQuip('lobby');
+      this.audio.playQuip('lobby', true, cls);
       this.rebuildTitleOperator(cls);
+    }
+  }
+
+  public setSelectedMap(mapKey: MapKey): void {
+    if (this.selectedMap === mapKey) return;
+    this.selectedMap = mapKey;
+    if (this.phase === 'title') {
+      this.audio.init();
+      this.audio.playSwitch();
+      this.emitHud();
+    }
+  }
+
+  public setTimeOfDay(timeOfDay: TimeOfDay): void {
+    if (this.selectedTimeOfDay === timeOfDay) return;
+    this.selectedTimeOfDay = timeOfDay;
+    if (this.phase === 'title') {
+      this.audio.init();
+      this.audio.playSwitch();
+      this.emitHud();
     }
   }
 
@@ -574,9 +620,9 @@ export class TacticalGameEngine {
     // Parent to camera so the operator stays locked in screen space (camera must be in this scene).
     this.titleStage.add(this.camera);
     this.camera.add(this.titleAnchor);
-    this.titleAnchor.position.set(1.55, -0.78, -3.45);
+    this.titleAnchor.position.set(1.55, -0.58, -3.85);
     this.titleAnchor.rotation.set(0, TacticalGameEngine.TITLE_FACE_YAW, 0);
-    this.titleAnchor.scale.setScalar(1.05);
+    this.titleAnchor.scale.setScalar(0.96);
     this.titleYaw = 0;
 
     const hemi = new THREE.HemisphereLight(0xffffff, 0x334455, 1.35);
@@ -588,13 +634,17 @@ export class TacticalGameEngine {
     rim.position.set(0.5, 2.0, -3.0);
     this.titleStage.add(hemi, key, fill, rim);
 
-    const closeKey = new THREE.PointLight(0xfff3e0, 18, 12, 1.2);
-    closeKey.position.set(0.55, 2.0, 1.6);
-    const closeFill = new THREE.PointLight(0x9ad4ff, 9, 10, 1.3);
-    closeFill.position.set(-1.1, 1.35, 1.0);
-    const closeRim = new THREE.PointLight(0xffaa77, 6, 9, 1.4);
-    closeRim.position.set(0.2, 1.6, -1.4);
-    this.titleAnchor.add(closeKey, closeFill, closeRim);
+    const closeKey = new THREE.PointLight(0xfff3e0, 20, 12, 1.15);
+    closeKey.position.set(0.65, 2.15, 1.75);
+    const closeFill = new THREE.PointLight(0x9ad4ff, 10, 10, 1.25);
+    closeFill.position.set(-1.25, 1.45, 1.1);
+    const closeLowFill = new THREE.PointLight(0xcbe4ff, 10, 8, 1.25);
+    closeLowFill.position.set(0.35, 0.45, 1.7);
+    const closeRim = new THREE.PointLight(0x38bdf8, 12, 9, 1.3);
+    closeRim.position.set(-0.35, 1.7, -1.35);
+    this.titleAccentLight = closeRim;
+    this.titleAnchor.add(closeKey, closeFill, closeLowFill, closeRim);
+
     this.rebuildTitleOperator(this.selectedClass);
   }
 
@@ -606,6 +656,7 @@ export class TacticalGameEngine {
     }
 
     const def = CLASSES[cls];
+    if (this.titleAccentLight) this.titleAccentLight.color.set(def.accentColor);
     const rig = createSoldierModel(0, cls, true, this.textures, false);
     rig.hpBarGroup.visible = false;
     rig.shieldDome.visible = false;
@@ -632,13 +683,20 @@ export class TacticalGameEngine {
     }
     this.titleAnchor.visible = true;
     // Screen-space framing (titleAnchor is parented to the camera).
-    this.titleAnchor.position.set(1.55, -0.78, -3.45);
+    this.titleAnchor.position.set(1.55, -0.58, -3.85);
     this.titleAnchor.rotation.set(0, TacticalGameEngine.TITLE_FACE_YAW + this.titleYaw, 0);
-    this.titleAnchor.scale.setScalar(this.titleRig.quaternius ? 1.05 : 1.12);
+    this.titleAnchor.scale.setScalar(this.titleRig.quaternius ? 0.96 : 1.04);
     this.titleRig.root.position.set(0, 0, 0);
     this.titleRig.root.rotation.set(0, 0, 0);
     this.titleRig.bodyPivot.rotation.y = this.titleRig.quaternius ? -Math.PI / 2 : 0;
-    this.titleRig.bodyPivot.position.y = Math.sin(this.elapsedTime * 1.55) * 0.03;
+    const isPiko = this.selectedClass === 'tank';
+    const twitchX = isPiko ? Math.sin(this.elapsedTime * 27) * 0.012 : 0;
+    const twitchZ = isPiko ? Math.cos(this.elapsedTime * 33) * 0.012 : 0;
+    this.titleRig.bodyPivot.position.set(
+      twitchX,
+      Math.sin(this.elapsedTime * (isPiko ? 4.2 : 1.55)) * (isPiko ? 0.045 : 0.03),
+      twitchZ,
+    );
     if (this.titleRig.quaternius) {
       updateQuaterniusLocomotion(this.titleRig.quaternius, 0, dt);
     }
@@ -656,9 +714,13 @@ export class TacticalGameEngine {
     }
   }
 
-  public startMatch(classKey?: ClassKey): void {
+  public startMatch(classKey?: ClassKey, mapKey?: MapKey, timeOfDay?: TimeOfDay): void {
     if (classKey) this.selectedClass = classKey;
+    if (mapKey) this.selectedMap = mapKey;
+    if (timeOfDay) this.selectedTimeOfDay = timeOfDay;
+    this.audio.setCharacter(this.selectedClass);
     this.audio.init();
+    this.audio.preloadAllClassQuips();
     this.audio.setLobby(false);
     this.audio.pauseAmbience(false);
     this.keys.clear();
@@ -691,7 +753,7 @@ export class TacticalGameEngine {
       this.camFocusZ = this.player.z + Math.sin(this.camYaw) * 3.6;
       this.camZoom = portraitPad;
     }
-    this.showToast(`JDEŠ DO PIČI JAKO ${CLASSES[this.selectedClass].name.toUpperCase()}`);
+    this.showToast(`${MAPS[this.selectedMap].name.toUpperCase()} · ${CLASSES[this.selectedClass].name.toUpperCase()}`);
     this.audio.playMatchStart();
     this.audio.playQuip('start', true);
     this.emitHud();
@@ -728,9 +790,10 @@ export class TacticalGameEngine {
     this.pendingEnd = null;
     this.audio.setInStorm(false);
     this.audio.pauseAmbience(false);
+    this.audio.setCharacter(this.selectedClass);
     this.audio.setLobby(true);
-    this.audio.playQuip('lobby');
-    this.buildArenaAndSquads(this.selectedClass);
+    this.audio.playQuip('lobby', true, this.selectedClass);
+    this.buildArenaAndSquads(this.selectedClass, 'dov');
     this.emitHud();
   }
 
@@ -756,10 +819,52 @@ export class TacticalGameEngine {
     this.useMedkit(this.player);
   }
 
+  private screenDirToWorldXZ(screenX: number, screenY: number): { x: number; z: number } {
+    const p = this.player;
+    if (!p) return { x: 1, z: 0 };
+    if (this.isTouchDevice) {
+      return moveInputToWorldXZ(screenX, screenY, p.angle);
+    }
+    this.camera.getWorldDirection(_camForward);
+    _camForward.y = 0;
+    if (_camForward.lengthSq() < 1e-6) _camForward.set(0, 0, -1);
+    _camForward.normalize();
+    _camRight.set(-_camForward.z, 0, _camForward.x);
+    return {
+      x: _camRight.x * screenX + _camForward.x * screenY,
+      z: _camRight.z * screenX + _camForward.z * screenY,
+    };
+  }
+
+  public setGrenadeAimPreview(active: boolean, screenX = 0, screenY = 1, power = 0): void {
+    this.grenadeAimState.active = active && this.phase === 'playing' && !!this.player && this.player.grenades > 0;
+    this.grenadeAimState.screenX = screenX;
+    this.grenadeAimState.screenY = screenY;
+    this.grenadeAimState.power = clamp(power, 0, 1);
+  }
+
   public triggerGrenade(): void {
     if (this.phase !== 'playing' || !this.player) return;
+    this.grenadeAimState.active = false;
     const p = this.player;
     this.throwGrenade(p, p.x + Math.cos(p.angle) * 14.5, p.z + Math.sin(p.angle) * 14.5);
+  }
+
+  public triggerGrenadeInScreenDir(screenX: number, screenY: number, power: number): void {
+    this.grenadeAimState.active = false;
+    if (this.phase !== 'playing' || !this.player) return;
+    const p = this.player;
+    const len = Math.hypot(screenX, screenY);
+    if (len < 0.05) {
+      this.throwGrenade(p, p.x + Math.cos(p.angle) * 14.5, p.z + Math.sin(p.angle) * 14.5);
+      return;
+    }
+    const worldDir = this.screenDirToWorldXZ(screenX / len, screenY / len);
+    const wLen = Math.hypot(worldDir.x, worldDir.z) || 1;
+    const dist = 4.5 + clamp(power, 0, 1) * 14.0;
+    const tx = p.x + (worldDir.x / wLen) * dist;
+    const tz = p.z + (worldDir.z / wLen) * dist;
+    this.throwGrenade(p, tx, tz);
   }
 
   public triggerAbility(): void {
@@ -801,6 +906,7 @@ export class TacticalGameEngine {
     this.boundCleanup.forEach((fn) => fn());
     this.audio.setMuted(true);
     if (this.titleRig) this.disposeObject3D(this.titleRig.root);
+    this.dovGroundTexture?.dispose();
     this.textures.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.mountEl) {
@@ -825,7 +931,7 @@ export class TacticalGameEngine {
     this.keyLight.shadow.mapSize.height = 1024;
     this.keyLight.shadow.camera.near = 6;
     this.keyLight.shadow.camera.far = 92;
-    const d = 28;
+    const d = 22;
     this.keyLight.shadow.camera.left = -d;
     this.keyLight.shadow.camera.right = d;
     this.keyLight.shadow.camera.top = d;
@@ -870,6 +976,7 @@ export class TacticalGameEngine {
       roughness: 0.92,
       metalness: 0.14,
     });
+    this.groundMat = groundMat;
     this.wetGroundUniforms = applyWetAsphaltShader(groundMat);
 
     // Extended outdoor asphalt yard (200m x 200m) so edges dissolve naturally into fog
@@ -880,6 +987,35 @@ export class TacticalGameEngine {
 
     const compound = createPerimeterCompound(WORLD_SIZE, this.textures);
     this.arenaPivot.add(compound);
+
+    const yardDetails = createIndustrialYardDetails(WORLD_SIZE);
+    this.yardStaticGroup.add(yardDetails);
+    this.arenaPivot.add(this.yardStaticGroup);
+  }
+
+  private applyMapStaticEnvironment(mapKey: MapKey): void {
+    if (mapKey === 'dov') {
+      if (!this.dovGroundTexture) {
+        this.dovGroundTexture = createDovGroundTexture(this.renderer.capabilities.getMaxAnisotropy());
+      }
+      if (!this.dovStaticGroup) {
+        this.dovStaticGroup = createDovArchitectureGroup(!this.isSoftwareGl);
+        this.arenaPivot.add(this.dovStaticGroup);
+      }
+      this.yardStaticGroup.visible = false;
+      this.dovStaticGroup.visible = true;
+      if (this.groundMat.map !== this.dovGroundTexture) {
+        this.groundMat.map = this.dovGroundTexture;
+        this.groundMat.needsUpdate = true;
+      }
+    } else {
+      this.yardStaticGroup.visible = true;
+      if (this.dovStaticGroup) this.dovStaticGroup.visible = false;
+      if (this.groundMat.map !== this.textures.asphaltMap) {
+        this.groundMat.map = this.textures.asphaltMap;
+        this.groundMat.needsUpdate = true;
+      }
+    }
   }
 
   private setupStormVisuals(): void {
@@ -967,6 +1103,36 @@ export class TacticalGameEngine {
     );
     this.laserLine.frustumCulled = false;
     this.arenaPivot.add(this.laserLine);
+
+    // Live grenade drag-to-aim ground target ring & arc preview
+    this.grenadeAimRing = new THREE.Mesh(
+      new THREE.RingGeometry(1.1, 1.45, 32),
+      new THREE.MeshBasicMaterial({
+        color: 0xf59e0b,
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    this.grenadeAimRing.rotation.x = -Math.PI / 2;
+    this.grenadeAimRing.visible = false;
+    this.arenaPivot.add(this.grenadeAimRing);
+
+    const gArcGeo = new THREE.BufferGeometry();
+    gArcGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(17 * 3), 3));
+    this.grenadeAimLine = new THREE.Line(
+      gArcGeo,
+      new THREE.LineBasicMaterial({
+        color: 0xfbbf24,
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+      }),
+    );
+    this.grenadeAimLine.frustumCulled = false;
+    this.grenadeAimLine.visible = false;
+    this.arenaPivot.add(this.grenadeAimLine);
   }
 
   private setupPooledEffects(): void {
@@ -1064,6 +1230,7 @@ export class TacticalGameEngine {
         dmg: 0,
         knock: 0,
         structDmgMult: 1,
+        pierceArmor: false,
         isRocket: false,
         blastRadius: 0,
         teamId: 0,
@@ -1196,8 +1363,10 @@ export class TacticalGameEngine {
     }
   }
 
-  private buildArenaAndSquads(playerClass: ClassKey): void {
+  private buildArenaAndSquads(playerClass: ClassKey, mapOverride?: MapKey): void {
+    const activeMap = mapOverride ?? this.selectedMap;
     this.clearDynamicWorld();
+    this.applyMapStaticEnvironment(activeMap);
 
     this.zone = {
       x: 0,
@@ -1208,7 +1377,7 @@ export class TacticalGameEngine {
       targetZ: (Math.random() - 0.5) * 20,
       targetR: HALF_WORLD * 0.72,
       phase: 1,
-      timer: 36,
+      timer: 22,
       shrinking: false,
       dps: 4.5,
     };
@@ -1236,14 +1405,23 @@ export class TacticalGameEngine {
       w: number,
       d: number,
       h: number,
-      opts: { blocksVision: boolean; destructible: boolean; hp: number; explosive?: boolean; styleIndex?: number },
+      opts: {
+        blocksVision: boolean;
+        destructible: boolean;
+        hp: number;
+        explosive?: boolean;
+        reinforced?: boolean;
+        bulletDmgMult?: number;
+        blastDmgMult?: number;
+        styleIndex?: number;
+      },
     ) => {
       const obs = makeRectObstacle(obsId++, type, x, z, w, d, h, {
         ...opts,
         serial: `NVLU ${200000 + obsId * 137}`,
       });
       this.obstacles.push(obs);
-      const castShadow = !this.isSoftwareGl;
+      const castShadow = !this.isSoftwareGl && (type === 'container' || type === 'barrier');
       const bundle =
         type === 'container'
           ? createContainerMesh(obs, this.textures, castShadow)
@@ -1252,78 +1430,195 @@ export class TacticalGameEngine {
             : type === 'crate'
               ? createCrateMesh(obs, this.textures, castShadow)
               : createBarrelMesh(obs, castShadow);
+      if (opts.reinforced) {
+        // Subtle darker armored finish so players can tell heavy cover at a glance
+        bundle.primaryMat.color.multiplyScalar(type === 'container' ? 0.72 : 0.8);
+        bundle.primaryMat.metalness = Math.min(0.85, bundle.primaryMat.metalness + 0.25);
+      }
       this.obstacleMeshes.set(obs.id, bundle);
       this.worldGroup.add(bundle.group);
     };
 
-    // Heroic central container yard composition (echoing the reference mockup with wide tactical lanes!)
-    addObs('container', -11.5, -8.5, 9.6, 3.6, 2.9, { blocksVision: true, destructible: true, hp: 340, styleIndex: 0 });
-    addObs('container', 11.5, -6.5, 3.6, 9.6, 2.9, { blocksVision: true, destructible: true, hp: 340, styleIndex: 1 });
-    addObs('container', -12.0, 9.5, 9.2, 3.6, 2.9, { blocksVision: true, destructible: true, hp: 340, styleIndex: 1 });
-    addObs('container', 9.5, 11.0, 9.6, 3.6, 2.9, { blocksVision: true, destructible: true, hp: 340, styleIndex: 0 });
-    addObs('barrier', -2.5, -6.0, 4.6, 1.0, 1.15, { blocksVision: false, destructible: true, hp: 155 });
-    addObs('barrier', 5.2, 2.6, 1.0, 4.6, 1.15, { blocksVision: false, destructible: true, hp: 155 });
-    addObs('crate', -5.4, 2.8, 1.9, 1.9, 1.45, { blocksVision: true, destructible: true, hp: 55 });
-    addObs('barrel', -4.2, -2.6, 1.15, 1.15, 1.35, { blocksVision: false, destructible: true, hp: 38, explosive: true });
-    addObs('barrel', 6.8, -1.8, 1.15, 1.15, 1.35, { blocksVision: false, destructible: true, hp: 38, explosive: true });
+    const containerOpts = (reinforced: boolean, styleIndex: number) => ({
+      blocksVision: true,
+      destructible: true,
+      reinforced,
+      hp: reinforced ? 1450 : 760,
+      bulletDmgMult: reinforced ? 0.32 : 0.55,
+      blastDmgMult: reinforced ? 0.72 : 0.9,
+      styleIndex,
+    });
 
-    // Scatter outer industrial containers (leaving guaranteed >= 3.2m wide tactical corridors!)
-    let placed = 0;
-    for (let tries = 0; tries < 550 && placed < 24; tries++) {
-      const horiz = Math.random() > 0.5;
-      const w = horiz ? 8.6 + Math.random() * 2.2 : 3.5;
-      const d = horiz ? 3.5 : 8.6 + Math.random() * 2.2;
-      const x = (Math.random() - 0.5) * (WORLD_SIZE - 18);
-      const z = (Math.random() - 0.5) * (WORLD_SIZE - 18);
-      if (canPlace(x, z, w, d, 4.4)) {
-        addObs('container', x, z, w, d, 2.9, {
-          blocksVision: true,
-          destructible: true,
-          hp: 340,
-          styleIndex: placed % 3,
-        });
-        placed++;
+    const barrierOpts = (reinforced: boolean) => ({
+      blocksVision: false,
+      destructible: true,
+      reinforced,
+      hp: reinforced ? 440 : 280,
+      bulletDmgMult: reinforced ? 0.55 : 0.75,
+      blastDmgMult: reinforced ? 0.85 : 1.0,
+    });
+
+    if (activeMap === 'dov') {
+      // Register real OpenStreetMap Dolní oblast Vítkovice buildings as indestructible cover
+      for (const b of DOV_MAP_DATA.buildings) {
+        for (const [bx, bz, bw, bd] of b.colliders) {
+          const obs = makeRectObstacle(obsId++, 'building', bx, bz, bw, bd, b.height, {
+            blocksVision: true,
+            destructible: false,
+            hp: 999999,
+            serial: b.name,
+          });
+          this.obstacles.push(obs);
+        }
       }
-    }
 
-    // Scatter destructible concrete barriers
-    placed = 0;
-    for (let tries = 0; tries < 400 && placed < 26; tries++) {
-      const horiz = Math.random() > 0.5;
-      const w = horiz ? 4.4 : 1.0;
-      const d = horiz ? 1.0 : 4.4;
-      const x = (Math.random() - 0.5) * (WORLD_SIZE - 14);
-      const z = (Math.random() - 0.5) * (WORLD_SIZE - 14);
-      if (canPlace(x, z, w, d, 2.4)) {
-        addObs('barrier', x, z, w, d, 1.15, { blocksVision: false, destructible: true, hp: 155 });
-        placed++;
+      // Tactical destructible cover in the central courtyard & lanes between VP1, Trafostanice and Gong
+      let placed = 0;
+      for (let tries = 0; tries < 420 && placed < 12; tries++) {
+        const horiz = Math.random() > 0.5;
+        const w = horiz ? 8.2 + Math.random() * 1.8 : 3.4;
+        const d = horiz ? 3.4 : 8.2 + Math.random() * 1.8;
+        const x = (Math.random() - 0.5) * (WORLD_SIZE - 16);
+        const z = (Math.random() - 0.5) * (WORLD_SIZE - 16);
+        if (Math.hypot(x, z) < 7.5) continue; // Keep central spawn lane open
+        if (canPlace(x, z, w, d, 3.8)) {
+          addObs('container', x, z, w, d, 2.9, containerOpts(placed % 3 === 0, placed % 3));
+          placed++;
+        }
       }
-    }
 
-    // Scatter destructible wooden crates & explosive barrels
-    placed = 0;
-    for (let tries = 0; tries < 360 && placed < 24; tries++) {
-      const x = (Math.random() - 0.5) * (WORLD_SIZE - 14);
-      const z = (Math.random() - 0.5) * (WORLD_SIZE - 14);
-      if (canPlace(x, z, 1.85, 1.85, 1.8)) {
-        addObs('crate', x, z, 1.85, 1.85, 1.4, { blocksVision: true, destructible: true, hp: 55 });
-        placed++;
+      placed = 0;
+      for (let tries = 0; tries < 400 && placed < 24; tries++) {
+        const horiz = Math.random() > 0.5;
+        const w = horiz ? 4.4 : 1.0;
+        const d = horiz ? 1.0 : 4.4;
+        const x = (Math.random() - 0.5) * (WORLD_SIZE - 14);
+        const z = (Math.random() - 0.5) * (WORLD_SIZE - 14);
+        if (canPlace(x, z, w, d, 2.2)) {
+          addObs('barrier', x, z, w, d, 1.15, barrierOpts(placed % 2 === 0));
+          placed++;
+        }
       }
-    }
 
-    placed = 0;
-    for (let tries = 0; tries < 300 && placed < 24; tries++) {
-      const x = (Math.random() - 0.5) * (WORLD_SIZE - 14);
-      const z = (Math.random() - 0.5) * (WORLD_SIZE - 14);
-      if (canPlace(x, z, 1.15, 1.15, 1.4)) {
-        const explosive = Math.random() < 0.62;
-        addObs('barrel', x, z, 1.15, 1.15, 1.35, {
-          blocksVision: false,
-          destructible: true,
-          hp: explosive ? 38 : 75,
-          explosive,
-        });
-        placed++;
+      placed = 0;
+      for (let tries = 0; tries < 360 && placed < 22; tries++) {
+        const x = (Math.random() - 0.5) * (WORLD_SIZE - 14);
+        const z = (Math.random() - 0.5) * (WORLD_SIZE - 14);
+        if (canPlace(x, z, 1.85, 1.85, 1.7)) {
+          addObs('crate', x, z, 1.85, 1.85, 1.4, {
+            blocksVision: true,
+            destructible: true,
+            hp: 75,
+            blastDmgMult: 1.25,
+          });
+          placed++;
+        }
+      }
+
+      placed = 0;
+      for (let tries = 0; tries < 300 && placed < 22; tries++) {
+        const x = (Math.random() - 0.5) * (WORLD_SIZE - 14);
+        const z = (Math.random() - 0.5) * (WORLD_SIZE - 14);
+        if (canPlace(x, z, 1.15, 1.15, 1.4)) {
+          const explosive = Math.random() < 0.62;
+          addObs('barrel', x, z, 1.15, 1.15, 1.35, {
+            blocksVision: false,
+            destructible: true,
+            hp: explosive ? 42 : 95,
+            explosive,
+            blastDmgMult: explosive ? 1.4 : 1.0,
+          });
+          placed++;
+        }
+      }
+    } else {
+      // Heroic central container yard composition (2 reinforced anchors + 2 standard containers)
+      addObs('container', -11.5, -8.5, 9.6, 3.6, 2.9, containerOpts(true, 0));
+      addObs('container', 11.5, -6.5, 3.6, 9.6, 2.9, containerOpts(false, 1));
+      addObs('container', -12.0, 9.5, 9.2, 3.6, 2.9, containerOpts(false, 1));
+      addObs('container', 9.5, 11.0, 9.6, 3.6, 2.9, containerOpts(true, 0));
+      addObs('barrier', -2.5, -6.0, 4.6, 1.0, 1.15, barrierOpts(true));
+      addObs('barrier', 5.2, 2.6, 1.0, 4.6, 1.15, barrierOpts(true));
+      addObs('crate', -5.4, 2.8, 1.9, 1.9, 1.45, {
+        blocksVision: true,
+        destructible: true,
+        hp: 75,
+        blastDmgMult: 1.25,
+      });
+      addObs('barrel', -4.2, -2.6, 1.15, 1.15, 1.35, {
+        blocksVision: false,
+        destructible: true,
+        hp: 42,
+        explosive: true,
+        blastDmgMult: 1.4,
+      });
+      addObs('barrel', 6.8, -1.8, 1.15, 1.15, 1.35, {
+        blocksVision: false,
+        destructible: true,
+        hp: 42,
+        explosive: true,
+        blastDmgMult: 1.4,
+      });
+
+      // Scatter outer industrial containers (every 3rd is heavy reinforced steel!)
+      let placed = 0;
+      for (let tries = 0; tries < 550 && placed < 24; tries++) {
+        const horiz = Math.random() > 0.5;
+        const w = horiz ? 8.6 + Math.random() * 2.2 : 3.5;
+        const d = horiz ? 3.5 : 8.6 + Math.random() * 2.2;
+        const x = (Math.random() - 0.5) * (WORLD_SIZE - 18);
+        const z = (Math.random() - 0.5) * (WORLD_SIZE - 18);
+        if (canPlace(x, z, w, d, 4.4)) {
+          addObs('container', x, z, w, d, 2.9, containerOpts(placed % 3 === 0, placed % 3));
+          placed++;
+        }
+      }
+
+      // Scatter destructible concrete barriers (half reinforced, half standard)
+      placed = 0;
+      for (let tries = 0; tries < 400 && placed < 26; tries++) {
+        const horiz = Math.random() > 0.5;
+        const w = horiz ? 4.4 : 1.0;
+        const d = horiz ? 1.0 : 4.4;
+        const x = (Math.random() - 0.5) * (WORLD_SIZE - 14);
+        const z = (Math.random() - 0.5) * (WORLD_SIZE - 14);
+        if (canPlace(x, z, w, d, 2.4)) {
+          addObs('barrier', x, z, w, d, 1.15, barrierOpts(placed % 2 === 0));
+          placed++;
+        }
+      }
+
+      // Scatter destructible wooden crates & explosive barrels
+      placed = 0;
+      for (let tries = 0; tries < 360 && placed < 24; tries++) {
+        const x = (Math.random() - 0.5) * (WORLD_SIZE - 14);
+        const z = (Math.random() - 0.5) * (WORLD_SIZE - 14);
+        if (canPlace(x, z, 1.85, 1.85, 1.8)) {
+          addObs('crate', x, z, 1.85, 1.85, 1.4, {
+            blocksVision: true,
+            destructible: true,
+            hp: 75,
+            blastDmgMult: 1.25,
+          });
+          placed++;
+        }
+      }
+
+      placed = 0;
+      for (let tries = 0; tries < 300 && placed < 24; tries++) {
+        const x = (Math.random() - 0.5) * (WORLD_SIZE - 14);
+        const z = (Math.random() - 0.5) * (WORLD_SIZE - 14);
+        if (canPlace(x, z, 1.15, 1.15, 1.4)) {
+          const explosive = Math.random() < 0.62;
+          addObs('barrel', x, z, 1.15, 1.15, 1.35, {
+            blocksVision: false,
+            destructible: true,
+            hp: explosive ? 42 : 95,
+            explosive,
+            blastDmgMult: explosive ? 1.4 : 1.0,
+          });
+          placed++;
+        }
       }
     }
 
@@ -1368,47 +1663,62 @@ export class TacticalGameEngine {
       return false;
     };
 
-    // Player drop lane — useful kit within a short walk, not a random pile.
-    const starterKit: [number, number, LootType, WeaponKey?, ScopeLevel?][] = [
-      [-5.2, 5.4, 'medkit'],
-      [-1.0, 7.0, 'armor'],
-      [-4.0, 2.2, 'ammo'],
-      [-7.0, 4.0, 'weapon', 'smg'],
-      [1.2, 5.5, 'grenade'],
-    ];
-    for (const [lx, lz, lt, wk, sc] of starterKit) {
-      trySpawnNear(lx, lz, 2.8, lt, wk, sc);
+    // Randomize player drop sector around outer ring so every match feels fresh & squads don't instantly pile up
+    const spawnBaseAngle = Math.random() * Math.PI * 2;
+    const playerSpawnRad = 36 + Math.random() * 8;
+    const playerSpawnX = Math.cos(spawnBaseAngle) * playerSpawnRad;
+    const playerSpawnZ = Math.sin(spawnBaseAngle) * playerSpawnRad;
+
+    // Randomized starter kit near player's drop sector (different loot & weapon every match!)
+    const starterPool: LootType[] = ['medkit', 'armor', 'ammo', 'weapon', 'grenade', 'stim', 'overcharge', 'silencer'];
+    const shuffledStarter = starterPool.slice().sort(() => Math.random() - 0.5).slice(0, 6);
+    for (let si = 0; si < shuffledStarter.length; si++) {
+      const a = (si / shuffledStarter.length) * Math.PI * 2 + Math.random() * 0.6;
+      const dist = 3.5 + Math.random() * 5.5;
+      const lt = shuffledStarter[si];
+      const wk = lt === 'weapon' ? LOOT_WEAPONS[Math.floor(Math.random() * LOOT_WEAPONS.length)] : undefined;
+      trySpawnNear(playerSpawnX + Math.cos(a) * dist, playerSpawnZ + Math.sin(a) * dist, 3.0, lt, wk);
     }
 
-    // Park loot against cover (crates / containers) so scavenging has a readable pattern.
+    // 2 randomized contested golden Kontraband supply crates near mid-map hotspots
+    for (let ci = 0; ci < 2; ci++) {
+      const ca = Math.random() * Math.PI * 2;
+      const cr = 10 + Math.random() * 14;
+      trySpawnNear(Math.cos(ca) * cr, Math.sin(ca) * cr, 5, 'supply');
+    }
+    this.nextSupplyDropSec = 32;
+
+    // Park randomized tactical loot against cover (crates / containers) every match
     const coverAnchors = this.obstacles
       .filter((o) => o.type === 'crate' || o.type === 'container')
       .slice()
       .sort(() => Math.random() - 0.5);
-    const coverLootCycle: LootType[] = ['ammo', 'medkit', 'armor', 'grenade', 'weapon', 'ammo', 'scope'];
+    const coverLootTable: LootType[] = [
+      'ammo', 'medkit', 'stim', 'armor', 'grenade', 'weapon', 'scope', 'overcharge', 'silencer', 'ammo', 'armor',
+    ];
     let coverLootI = 0;
     for (const obs of coverAnchors) {
-      if (coverLootI >= 18) break;
-      const side = coverLootI % 4;
+      if (coverLootI >= 24) break;
+      const side = Math.floor(Math.random() * 4);
       const ox = side === 0 ? obs.w * 0.55 + 1.2 : side === 1 ? -(obs.w * 0.55 + 1.2) : (Math.random() - 0.5) * obs.w;
       const oz = side === 2 ? obs.d * 0.55 + 1.2 : side === 3 ? -(obs.d * 0.55 + 1.2) : (Math.random() - 0.5) * obs.d;
-      const t = coverLootCycle[coverLootI % coverLootCycle.length];
+      const t = coverLootTable[Math.floor(Math.random() * coverLootTable.length)];
       const placed = trySpawnNear(
         obs.x + ox,
         obs.z + oz,
-        1.8,
+        2.0,
         t,
-        t === 'weapon' ? LOOT_WEAPONS[coverLootI % LOOT_WEAPONS.length] : undefined,
-        t === 'scope' ? (coverLootI % 3 === 0 ? 4 : 2) : undefined,
+        t === 'weapon' ? LOOT_WEAPONS[Math.floor(Math.random() * LOOT_WEAPONS.length)] : undefined,
+        t === 'scope' ? (Math.random() < 0.35 ? 4 : 2) : undefined,
       );
       if (placed) coverLootI++;
     }
 
-    // Mid/far rings — fewer, higher-value drops so the map isn't loot spam.
+    // Mid/far rings — randomized high-value drops, batteries, silencers & energy cans.
     const ringLoot: { r: number; count: number; table: LootType[] }[] = [
-      { r: 18, count: 6, table: ['ammo', 'medkit', 'weapon', 'armor'] },
-      { r: 32, count: 7, table: ['weapon', 'scope', 'ammo', 'grenade', 'armor'] },
-      { r: 48, count: 5, table: ['weapon', 'scope', 'medkit', 'ammo'] },
+      { r: 16, count: 8, table: ['ammo', 'medkit', 'stim', 'weapon', 'armor', 'overcharge', 'silencer'] },
+      { r: 32, count: 10, table: ['weapon', 'scope', 'stim', 'ammo', 'grenade', 'armor', 'overcharge', 'silencer'] },
+      { r: 46, count: 8, table: ['weapon', 'scope', 'medkit', 'stim', 'ammo', 'armor', 'silencer'] },
     ];
     for (const ring of ringLoot) {
       for (let i = 0; i < ring.count; i++) {
@@ -1486,6 +1796,9 @@ export class TacticalGameEngine {
         grenades: cls.grenades,
         abilityTimer: 0,
         abilityCd: 0,
+        stimTimer: 0,
+        stealthTimer: 0,
+        stillTimer: 0,
         muzzleTimer: 0,
         recoil: 0,
         hitFlash: 0,
@@ -1516,23 +1829,34 @@ export class TacticalGameEngine {
       }
     };
 
-    spawnUnit(0, playerClass, -2.2, 4.2, true, 'YOU');
+    // 6 teams × 3 players evenly spaced around outer perimeter so squads scavenge & storm drives endgames
+    const totalTeams = 6;
+    const squadOffsets: [number, number][] = [
+      [-2.6, 0],
+      [2.6, 0.8],
+      [0, 2.8],
+    ];
 
-    // 5 bot teams × 2 = 10 bots around the yard (they also fight each other).
-    const botTeams = 5;
-    const botsPerTeam = 2;
-    for (let teamId = 1; teamId <= botTeams; teamId++) {
-      const ang = ((teamId - 1) / botTeams) * Math.PI * 2 - 0.35;
-      const rad = 46 + (teamId % 2) * 8;
+    // Team 0 (Player + 2 AI squadmates = 3)
+    spawnUnit(0, playerClass, playerSpawnX, playerSpawnZ, true, 'YOU');
+    const allyClasses = clsKeys.filter((c) => c !== playerClass);
+    spawnUnit(0, allyClasses[0], playerSpawnX - 3.0, playerSpawnZ + 2.0, false, CALLSIGNS[callIdx++ % CALLSIGNS.length]);
+    spawnUnit(0, allyClasses[1], playerSpawnX + 3.0, playerSpawnZ + 2.2, false, CALLSIGNS[callIdx++ % CALLSIGNS.length]);
+
+    // Teams 1..5 (5 bot squads × 3 = 15 bots) evenly spaced in the other 5 outer sectors
+    for (let teamId = 1; teamId < totalTeams; teamId++) {
+      const ang = spawnBaseAngle + (teamId / totalTeams) * Math.PI * 2 + (Math.random() - 0.5) * 0.22;
+      const rad = 42 + (teamId % 2) * 8;
       const ax = Math.cos(ang) * rad;
       const az = Math.sin(ang) * rad;
-      for (let m = 0; m < botsPerTeam; m++) {
+      for (let m = 0; m < 3; m++) {
         const cKey = clsKeys[(teamId + m) % clsKeys.length];
+        const [ox, oz] = squadOffsets[m];
         spawnUnit(
           teamId,
           cKey,
-          ax + (m === 0 ? -2.4 : 2.4),
-          az + (m === 0 ? 0 : 2.2),
+          ax + ox,
+          az + oz,
           false,
           CALLSIGNS[callIdx++ % CALLSIGNS.length],
         );
@@ -1541,9 +1865,9 @@ export class TacticalGameEngine {
   }
 
   private findFreeSpotNear(cx: number, cz: number, radius: number): { x: number; z: number } {
-    for (let i = 0; i < 64; i++) {
+    for (let i = 0; i < 84; i++) {
       const ang = Math.random() * Math.PI * 2;
-      const r = i === 0 ? 0 : Math.random() * radius;
+      const r = i === 0 ? 0 : i < 40 ? Math.random() * radius : radius + Math.random() * 20;
       const x = clamp(cx + Math.cos(ang) * r, -HALF_WORLD + 4, HALF_WORLD - 4);
       const z = clamp(cz + Math.sin(ang) * r, -HALF_WORLD + 4, HALF_WORLD - 4);
       let blocked = false;
@@ -1669,18 +1993,19 @@ export class TacticalGameEngine {
   private isEnemyVisibleToPlayer(enemy: SoldierEntity): boolean {
     const p = this.player;
     if (!p || this.phase !== 'playing') return true;
-    // After player death, freeze FOW — forcing every culled enemy mesh visible hitches the GPU
+    // Day mode: no fog of war, enemies are always visible
+    if (this.selectedTimeOfDay === 'day') return true;
+    // After player death, freeze visibility — forcing every culled enemy mesh visible hitches the GPU
     if (!p.alive) return enemy.rig.root.visible;
-    const uavActive = p.classKey === 'sniper' && p.abilityTimer > 0;
-    if (uavActive) return true;
-    if (enemy.revealTimer > 0 && dist2D(p.x, p.z, enemy.x, enemy.z) < 34) {
+    if (enemy.revealTimer > 0 && dist2D(p.x, p.z, enemy.x, enemy.z) < 22) {
       return true;
     }
 
     const wDef = WEAPONS[p.slots[p.activeSlot].weaponKey];
-    const visRange = Math.max(18, wDef.range) * SCOPES[p.activeScope].visionMult;
+    const visRange = Math.max(13, wDef.range) * SCOPES[p.activeScope].visionMult;
     const halfCone = wDef.coneAngle * 0.58;
 
+    // Tactical night fog-of-war: visible inside close personal light or directional flashlight cone
     if (
       isPointVisibleInDarkness({
         ox: p.x,
@@ -1698,11 +2023,11 @@ export class TacticalGameEngine {
       return true;
     }
 
-    // Living nearby squadmates also share close awareness sight
+    // Living squadmates share close awareness sight
     for (const ally of this.soldiers) {
       if (ally === p || ally.teamId !== 0 || !ally.alive || ally.downed) continue;
       if (
-        dist2D(ally.x, ally.z, enemy.x, enemy.z) <= 6.2 &&
+        dist2D(ally.x, ally.z, enemy.x, enemy.z) <= 7.5 &&
         hasLineOfSightXZ(ally.x, ally.z, enemy.x, enemy.z, this.obstacles, true)
       ) {
         return true;
@@ -1801,13 +2126,28 @@ export class TacticalGameEngine {
     }
 
     slot.ammo--;
-    s.fireCooldown = w.fireRate;
+    const fireRateMult =
+      s.classKey === 'tank' && s.abilityTimer > 0
+        ? 1.35
+        : s.classKey === 'assault' && s.abilityTimer > 0
+          ? 1.2
+          : 1.0;
+    s.fireCooldown = w.fireRate / fireRateMult;
     s.muzzleTimer = 0.068;
     s.recoil = Math.min(0.45, w.recoil);
 
     const mx = s.x + Math.cos(s.angle) * 1.25;
     const mz = s.z + Math.sin(s.angle) * 1.25;
-    const critMult = s.classKey === 'sniper' && s.abilityTimer > 0 ? 1.35 : 1.0;
+    const sniperFocused = s.classKey === 'sniper' && s.abilityTimer > 0;
+    const isAmbush = s.isPlayer && (s.stillTimer >= 0.8 || s.stealthTimer > 0);
+    const ambushMult = isAmbush ? (s.stealthTimer > 0 ? 1.22 : 1.3) : 1.0;
+    if (s.stillTimer >= 0.8) {
+      s.stillTimer = 0;
+      if (s.isPlayer) this.showToast('PŘEPAD ZE TMY (+30 % DMG)!');
+    }
+    const critMult = (sniperFocused ? 1.25 : 1.0) * ambushMult;
+    const spreadAbilityMult = sniperFocused ? 0.55 : 1.0;
+    const speedMult = sniperFocused ? 1.35 : 1.0;
 
     const aiMiss =
       !s.isPlayer && s.teamId !== 0
@@ -1816,7 +2156,7 @@ export class TacticalGameEngine {
     for (let p = 0; p < w.pellets; p++) {
       const b = this.bullets.find((item) => !item.active);
       if (!b) break;
-      const spread = (Math.random() - 0.5) * s.currentSpread * aiMiss;
+      const spread = (Math.random() - 0.5) * s.currentSpread * spreadAbilityMult * aiMiss;
       const ang = s.angle + spread;
       b.active = true;
       b.x = mx;
@@ -1824,19 +2164,20 @@ export class TacticalGameEngine {
       b.z = mz;
       b.prevX = mx;
       b.prevZ = mz;
-      b.vx = Math.cos(ang) * w.speed;
-      b.vz = Math.sin(ang) * w.speed;
+      b.vx = Math.cos(ang) * w.speed * speedMult;
+      b.vz = Math.sin(ang) * w.speed * speedMult;
       b.angle = ang;
       b.dmg = w.dmg * critMult;
       b.knock = w.knock;
-      b.structDmgMult = w.structDmgMult ?? 1.0;
+      b.structDmgMult = (w.structDmgMult ?? 1.0) * (sniperFocused ? 2.0 : 1.0);
+      b.pierceArmor = sniperFocused;
       b.isRocket = !!w.isExplosive;
       b.blastRadius = w.blastRadius ?? 0;
       b.teamId = s.teamId;
       b.ownerId = s.id;
       b.weaponName = w.name;
-      b.life = w.range / w.speed;
-      b.colorHex = w.color;
+      b.life = w.range / (w.speed * speedMult);
+      b.colorHex = sniperFocused ? '#60a5fa' : w.color;
     }
 
     // Muzzle flash sparks & spinning brass shell
@@ -1900,6 +2241,26 @@ export class TacticalGameEngine {
     }
   }
 
+  private emitSoldierQuip(s: SoldierEntity, kind: QuipKind, force = false): void {
+    if (this.phase !== 'playing') return;
+    if (s.isPlayer) {
+      this.audio.playQuip(kind, force, s.classKey);
+      return;
+    }
+    const refX = this.player ? this.player.x : this.camFocusX;
+    const refZ = this.player ? this.player.z : this.camFocusZ;
+    const dx = s.x - refX;
+    const dz = s.z - refZ;
+    const dist = Math.hypot(dx, dz);
+    const isAlly = s.teamId === 0;
+    const maxDist = isAlly ? 48 : 34;
+    if (dist > maxDist) return;
+    // Stereo pan relative to camera yaw (screen-up is camYaw, right is camYaw + PI/2)
+    const relAng = normalizeAngle(Math.atan2(dz, dx) - this.camYaw);
+    const pan = clamp(Math.sin(relAng), -0.85, 0.85);
+    this.audio.playWorldQuip(s.classKey, kind, dist, pan, isAlly, force);
+  }
+
   private startReload(s: SoldierEntity): void {
     if (!s.alive || s.downed || s.reloading) return;
     const slot = s.slots[s.activeSlot];
@@ -1910,6 +2271,9 @@ export class TacticalGameEngine {
     if (s.isPlayer) {
       this.audio.playReload();
       this.showToast('PŘEBÍJÍM TO DO PIČI...');
+    }
+    if (Math.random() < (s.isPlayer ? 0.45 : 0.25)) {
+      this.emitSoldierQuip(s, 'reload');
     }
   }
 
@@ -1940,6 +2304,7 @@ export class TacticalGameEngine {
       this.showToast('+58 HP, ŽIJEŠ TY CYPU');
       this.emitHud();
     }
+    this.emitSoldierQuip(s, 'heal');
   }
 
   private throwGrenade(s: SoldierEntity, tx: number, tz: number): void {
@@ -1995,6 +2360,7 @@ export class TacticalGameEngine {
       this.showToast('GRANÁT LETÍ DO PIČI!');
       this.emitHud();
     }
+    this.emitSoldierQuip(s, 'grenade');
   }
 
   private activateAbility(s: SoldierEntity): void {
@@ -2007,49 +2373,73 @@ export class TacticalGameEngine {
       this.audio.playAbility();
       triggerHaptic([15, 25, 15]);
     }
+    this.emitSoldierQuip(s, 'ability');
 
     if (s.classKey === 'medic') {
       this.spawnShockRing(s.x, s.z, 9.5, '#34d399');
       for (const ally of this.soldiers) {
         if (ally.alive && !ally.downed && ally.teamId === s.teamId && dist2D(s.x, s.z, ally.x, ally.z) < 9.5) {
-          ally.hp = Math.min(ally.maxHp, ally.hp + 38);
+          ally.hp = Math.min(ally.maxHp, ally.hp + 25);
           for (let i = 0; i < 8; i++) {
             const a = Math.random() * Math.PI * 2;
             this.spawnParticle(ally.x, 0.8, ally.z, Math.cos(a) * 2.5, 3, Math.sin(a) * 2.5, 0.45, 1.0, '#4ade80', -1);
           }
         }
       }
-      if (s.isPlayer) this.showToast('LÉČIM VÁS KAMOŠI, NECHCIPITE!');
+      if (s.isPlayer) this.showToast('PODPORA — LÉČIVÁ AURA + RYCHLOST!');
     } else if (s.classKey === 'tank') {
-      s.armor = Math.min(s.maxArmor, s.armor + 45);
-      this.spawnShockRing(s.x, s.z, 9.0, '#38bdf8');
+      // Perníkář: Nával Pika — electric cyan shockwave + berserker speed/firerate/lifesteal overdrive!
+      this.spawnShockRing(s.x, s.z, 6.5, '#22d3ee');
+      for (let i = 0; i < 16; i++) {
+        const a = Math.random() * Math.PI * 2;
+        this.spawnParticle(s.x, 1.0, s.z, Math.cos(a) * 5.5, 2.6, Math.sin(a) * 5.5, 0.45, 1.1, '#22d3ee', 2);
+      }
       for (const e of this.soldiers) {
         if (!e.alive || e.teamId === s.teamId) continue;
         const d = dist2D(s.x, s.z, e.x, e.z);
-        if (d < 9.0 && d > 0.1) {
+        if (d < 6.5 && d > 0.1) {
           const a = Math.atan2(e.z - s.z, e.x - s.x);
-          e.knockVx += Math.cos(a) * 22;
-          e.knockVz += Math.sin(a) * 22;
-          this.damageSoldier(e, 28, s, 'TLAKOVÁ VLNA DO PIČI', s.x, s.z);
+          e.knockVx += Math.cos(a) * 16;
+          e.knockVz += Math.sin(a) * 16;
+          this.damageSoldier(e, 18, s, 'NÁVAL PIKA', s.x, s.z);
         }
       }
       if (s.isPlayer) {
-        this.trauma = Math.min(1, this.trauma + 0.55);
-        this.showToast('TLAKOVÁ VLNA — TÁHNETE DO PIČI!');
+        this.trauma = Math.min(1, this.trauma + 0.42);
+        this.showToast('NÁVAL PIKA — RYCHLOST, KADENCE A LIFESTEAL!');
       }
     } else if (s.classKey === 'sniper') {
-      this.spawnShockRing(s.x, s.z, 26, '#f43f5e');
-      if (s.isPlayer) this.showToast('VIDIM VÁS VŠECHNY CYPY (5.5s)');
+      // Chachar: Klička & Průraz — instant tactical dash + armor-piercing precision focus (NO wallhack!)
+      const moveLen = Math.hypot(s.vx, s.vz);
+      const dashAng = moveLen > 0.8 ? Math.atan2(s.vz, s.vx) : s.angle;
+      s.knockVx += Math.cos(dashAng) * 18;
+      s.knockVz += Math.sin(dashAng) * 18;
+      this.spawnShockRing(s.x, s.z, 5.2, '#3b82f6');
+      for (let i = 0; i < 12; i++) {
+        const a = Math.random() * Math.PI * 2;
+        this.spawnParticle(s.x, 0.9, s.z, Math.cos(a) * 4, 2.2, Math.sin(a) * 4, 0.38, 0.9, '#60a5fa', 1);
+      }
+      if (s.isPlayer) this.showToast('KLIČKA & PRŮRAZ — STŘELY IGNORUJÍ VESTU (4.5s)');
     } else if (s.isPlayer) {
-      this.spawnShockRing(s.x, s.z, 4.5, '#38bdf8');
-      this.showToast('ŠTÍT NAROZENÝ — STŘÍLEJTE DO HÁJE!');
+      this.spawnShockRing(s.x, s.z, 4.5, '#facc15');
+      this.showToast('ŠICHTA — ŠTÍT 55 % + RYCHLEJŠÍ PALBA!');
     }
     if (s.isPlayer) this.emitHud();
   }
 
-  private damageObstacle(obs: RectObstacle, dmg: number, hitX: number, hitZ: number, owner: SoldierEntity | null): void {
+  private damageObstacle(
+    obs: RectObstacle,
+    dmg: number,
+    hitX: number,
+    hitZ: number,
+    owner: SoldierEntity | null,
+    isExplosion = false,
+  ): void {
     if (!obs.destructible || obs.destroyed || dmg <= 0) return;
-    obs.hp -= dmg;
+    const resistMult = isExplosion ? (obs.blastDmgMult ?? 1.0) : (obs.bulletDmgMult ?? 1.0);
+    const effectiveDmg = dmg * resistMult;
+    if (effectiveDmg <= 0) return;
+    obs.hp -= effectiveDmg;
 
     const chipColor =
       obs.type === 'crate'
@@ -2065,7 +2455,7 @@ export class TacticalGameEngine {
       this.spawnParticle(hitX, 0.9, hitZ, Math.cos(a) * sp, 2 + Math.random() * 3.5, Math.sin(a) * sp, 0.25, 0.9, chipColor, 12);
     }
 
-    // Visual cracked damage stage on barriers & containers
+    // Visual cracked damage stages on barriers & containers
     if (obs.hp > 0 && obs.hp < obs.maxHp * 0.55) {
       const bundle = this.obstacleMeshes.get(obs.id);
       if (bundle) {
@@ -2073,7 +2463,7 @@ export class TacticalGameEngine {
           bundle.primaryMat.map = this.textures.concreteDamagedMap;
           bundle.primaryMat.needsUpdate = true;
         } else if (obs.type === 'container') {
-          bundle.primaryMat.color.setHex(0xb8a69e);
+          bundle.primaryMat.color.setHex(obs.hp < obs.maxHp * 0.25 ? 0x6b5c55 : 0x9f8f88);
         }
       }
     }
@@ -2233,7 +2623,7 @@ export class TacticalGameEngine {
       const d = dist2D(x, z, nx, nz);
       if (d < radius * 1.05) {
         const falloff = 1 - (d / (radius * 1.05)) * 0.5;
-        this.damageObstacle(obs, maxDmg * 1.85 * falloff, nx, nz, owner);
+        this.damageObstacle(obs, maxDmg * 1.15 * falloff, nx, nz, owner, true);
       }
     }
   }
@@ -2245,17 +2635,22 @@ export class TacticalGameEngine {
     weaponName: string,
     srcX: number | null,
     srcZ: number | null,
+    pierceArmor = false,
   ): void {
     if (!target.alive) return;
     const isStormOrFire = weaponName === 'BOUŘE' || weaponName === 'OHEŇ' || weaponName === 'BOUŘE DO PIČI' || weaponName === 'OHEŇ KURVA';
     const shieldActive =
       (target.classKey === 'assault' || target.classKey === 'tank') && target.abilityTimer > 0;
+    const shieldReduction = target.classKey === 'assault' ? 0.55 : target.classKey === 'tank' ? 0.25 : 0;
 
     target.hitFlash = 0.1;
 
     // Soft early-match incoming damage so the opening isn't a meat grinder.
     if (target.isPlayer && attacker && attacker.teamId !== 0 && !isStormOrFire) {
       amount *= 0.48 + 0.52 * this.earlyPressure();
+    } else if (!target.isPlayer && attacker && !attacker.isPlayer && !isStormOrFire) {
+      // Pace bot-vs-bot firefights so enemy squads survive into real storm-zone endgames
+      amount *= 0.55;
     }
 
     if (target.isPlayer && srcX !== null && srcZ !== null && !isStormOrFire) {
@@ -2284,6 +2679,12 @@ export class TacticalGameEngine {
       target.ai.alertTimer = 4.5;
     }
 
+    if (amount >= 16 && !isStormOrFire && !target.downed && target.hp > amount) {
+      if (Math.random() < (target.isPlayer ? 0.35 : 0.28)) {
+        this.emitSoldierQuip(target, 'hurt');
+      }
+    }
+
     if (target.downed) {
       target.bleedHp -= amount * 1.1;
       if (target.bleedHp <= 0) {
@@ -2297,10 +2698,24 @@ export class TacticalGameEngine {
       armor: target.armor,
       incomingDamage: amount,
       shieldActive,
-      ignoreArmor: isStormOrFire,
+      shieldReduction,
+      ignoreArmor: isStormOrFire || pierceArmor,
     });
     target.hp = res.hpAfter;
     target.armor = res.armorAfter;
+
+    // Perníkář Nával Pika: 25% lifesteal on damage dealt to enemies
+    if (
+      attacker &&
+      attacker.alive &&
+      !attacker.downed &&
+      attacker.classKey === 'tank' &&
+      attacker.abilityTimer > 0 &&
+      target.teamId !== attacker.teamId &&
+      res.appliedDamage > 0
+    ) {
+      attacker.hp = Math.min(attacker.maxHp, attacker.hp + res.appliedDamage * 0.25);
+    }
 
     if (attacker && attacker.isPlayer && target.teamId !== 0) {
       this.audio.playHitmarker(res.downedOrEliminated);
@@ -2328,6 +2743,9 @@ export class TacticalGameEngine {
           });
         } else if (target.teamId === 0) {
           this.hudDirty = true;
+          this.emitSoldierQuip(target, 'downed', true);
+        } else {
+          this.emitSoldierQuip(target, 'downed');
         }
         if (target.teamId === 0) {
           this.showToast(target.isPlayer ? 'LEŽÍŠ V PIČI! ČEKEJ NA KAMOŠE' : `${target.name} LEŽÍ JAKO CYP — OŽIV HO!`);
@@ -2352,6 +2770,8 @@ export class TacticalGameEngine {
       this.hitstopTimer = 0;
       this.hudDirty = true;
       this.audio.playQuip('death', true);
+    } else if (Math.random() < 0.5) {
+      this.emitSoldierQuip(target, 'death');
     }
 
     // Lightweight pooled particles only — decals + loot meshes are deferred off this frame
@@ -2362,10 +2782,12 @@ export class TacticalGameEngine {
       this.spawnParticle(target.x, 0.9, target.z, Math.cos(a) * sp, 2 + Math.random() * 4, Math.sin(a) * sp, 0.42, 1.0, '#ef4444', 12);
     }
 
-    // Queue loot burst — createLootMesh allocates ShaderMaterials and hitches if sync on death
+    // Queue richer death loot burst (ammo + medkit/armor + chance of stim/grenade)
+    const bonusDrop: LootType = Math.random() < 0.5 ? 'stim' : Math.random() < 0.5 ? 'armor' : 'grenade';
     const dropSpecs: [number, number, LootType][] = [
-      [-0.8, 0.6, 'ammo'],
-      [0.8, -0.5, 'medkit'],
+      [-0.85, 0.6, 'ammo'],
+      [0.85, -0.5, 'medkit'],
+      [0.0, 0.95, bonusDrop],
     ];
     for (const [dx, dz, t] of dropSpecs) {
       this.pendingDeathDrops.push({
@@ -2387,12 +2809,29 @@ export class TacticalGameEngine {
     if (this.killFeed.length > 4) this.killFeed.pop();
     this.hudDirty = true;
 
+    // Kill Siphon: rewards aggressive play with instant HP, Armor & ability CD refund!
+    if (attacker && attacker.alive && !attacker.downed && target.teamId !== attacker.teamId) {
+      attacker.hp = Math.min(attacker.maxHp, attacker.hp + 18);
+      attacker.armor = Math.min(attacker.maxArmor, attacker.armor + 15);
+      attacker.abilityCd = Math.max(0, attacker.abilityCd - 3.5);
+    }
+
     if (attacker && attacker.isPlayer && target.teamId !== 0) {
       this.kills++;
       this.hitstopTimer = Math.max(this.hitstopTimer, 0.05);
       this.trauma = Math.min(1, this.trauma + 0.35);
+      for (let i = 0; i < 10; i++) {
+        const a = Math.random() * Math.PI * 2;
+        this.spawnParticle(attacker.x, 1.0, attacker.z, Math.cos(a) * 3.5, 2.8, Math.sin(a) * 3.5, 0.4, 0.9, '#facc15', -1);
+      }
       this.audio.playQuip('kill');
-      this.showToast(this.kills >= 3 ? `MASAKR PIČO (${this.kills})!` : `${target.name} DOSTAL DO PIČI`);
+      this.showToast(
+        this.kills >= 3
+          ? `MASAKR PIČO (${this.kills})! +HP +VESTA`
+          : `${target.name} DOSTAL DO PIČI (+18 HP)`,
+      );
+    } else if (attacker && !attacker.isPlayer && target.teamId !== attacker.teamId && Math.random() < 0.55) {
+      this.emitSoldierQuip(attacker, 'kill');
     }
 
     // Wipe remaining downed members if last standing member of squad fell (state only — no mesh/loot work)
@@ -2547,15 +2986,18 @@ export class TacticalGameEngine {
       }
     }
 
-    // Find closest enemy in sight (shorter leash early so the drop stays playable)
+    // Find closest enemy in sight (tight Bullet Echo tactical engagement range — no off-screen sniping)
     const pressure = this.earlyPressure();
     let enemy: SoldierEntity | null = null;
-    const baseSight = cls.aiPolicy === 'kiter' ? 32 : 25;
-    let bestD = baseSight * (0.52 + 0.48 * pressure);
+    const baseSight = cls.aiPolicy === 'kiter' ? 19.5 : 15.5;
+    let bestD = baseSight * (0.68 + 0.32 * pressure);
     for (const other of this.soldiers) {
       if (!other.alive || other.teamId === s.teamId) continue;
       const d = dist2D(s.x, s.z, other.x, other.z);
-      if (d < bestD && hasLineOfSightXZ(s.x, s.z, other.x, other.z, this.obstacles, true)) {
+      // Stealth ambush: still or silencer-buffed targets are much harder to spot in the dark!
+      const targetStealthed = other.stillTimer >= 0.8 || other.stealthTimer > 0;
+      const effSight = targetStealthed ? bestD * 0.58 : bestD;
+      if (d < effSight && hasLineOfSightXZ(s.x, s.z, other.x, other.z, this.obstacles, true)) {
         bestD = d;
         enemy = other;
       }
@@ -2588,39 +3030,46 @@ export class TacticalGameEngine {
         ai.thinkTimer = 1.2 + Math.random() * 1.1;
       }
 
-      // 4 distinct movement policies (Flanker, Kiter, Suppressor, Medic)
+      // 4 distinct movement policies (Flanker, Kiter, Suppressor, Medic) tuned for tight tactical range
       const strafeAng = ang + (Math.PI / 2) * ai.strafeDir;
       if (cls.aiPolicy === 'kiter') {
-        const rad = bestD < 16 ? -0.85 : bestD > 24 ? 0.55 : 0;
+        const rad = bestD < 10 ? -0.85 : bestD > 15 ? 0.55 : 0;
         mx = Math.cos(strafeAng) * 0.55 + Math.cos(ang) * rad;
         mz = Math.sin(strafeAng) * 0.55 + Math.sin(ang) * rad;
       } else if (cls.aiPolicy === 'suppressor') {
-        const rad = bestD > 9 ? 0.85 : -0.25;
+        const rad = bestD > 6.5 ? 0.85 : -0.25;
         mx = Math.cos(strafeAng) * 0.4 + Math.cos(ang) * rad;
         mz = Math.sin(strafeAng) * 0.4 + Math.sin(ang) * rad;
       } else if (cls.aiPolicy === 'medic') {
-        const rad = bestD < 12 ? -0.55 : bestD > 17 ? 0.45 : 0;
+        const rad = bestD < 8 ? -0.55 : bestD > 12 ? 0.45 : 0;
         mx = Math.cos(strafeAng) * 0.82 + Math.cos(ang) * rad;
         mz = Math.sin(strafeAng) * 0.82 + Math.sin(ang) * rad;
       } else {
-        const rad = bestD > 14 ? 0.65 : bestD < 8 ? -0.45 : 0.15;
+        const rad = bestD > 10 ? 0.65 : bestD < 5.5 ? -0.45 : 0.15;
         mx = Math.cos(strafeAng) * 0.9 + Math.cos(ang) * rad;
         mz = Math.sin(strafeAng) * 0.9 + Math.sin(ang) * rad;
       }
 
-      // Fair attack token pool: only N enemies shoot simultaneously at player
+      // Fair attack token pool: only N enemies shoot simultaneously at player, within visible range
       const targetingPlayer = enemy.isPlayer;
       const grace = targetingPlayer && this.matchAge() < 14;
       const aimTol = targetingPlayer ? 0.1 + 0.14 * pressure : 0.25;
       const canShoot =
         !grace && (!targetingPlayer || attackTokens.remaining > 0);
+      const maxFireDist = Math.min(
+        w.range * (targetingPlayer ? 0.85 + 0.1 * pressure : 0.95),
+        targetingPlayer ? 17.5 : 19.5,
+      );
       if (
         canShoot &&
         Math.abs(normalizeAngle(ang - s.angle)) < aimTol &&
-        bestD <= w.range * (targetingPlayer ? 0.82 + 0.18 * pressure : 1)
+        bestD <= maxFireDist
       ) {
         if (targetingPlayer) attackTokens.remaining--;
         this.fireWeapon(s);
+        if (Math.random() < dt * 0.35) {
+          this.emitSoldierQuip(s, 'taunt');
+        }
       }
 
       if (
@@ -2628,8 +3077,8 @@ export class TacticalGameEngine {
         pressure > 0.35 &&
         s.grenades > 0 &&
         ai.grenadeCd <= 0 &&
-        bestD > 8 &&
-        bestD < 17
+        bestD > 6 &&
+        bestD < 13.5
       ) {
         this.throwGrenade(s, enemy.x, enemy.z);
         ai.grenadeCd = 12 + Math.random() * 8;
@@ -2773,7 +3222,6 @@ export class TacticalGameEngine {
       l.bundle.iconGroup.rotation.y += dt * 1.4;
       l.bundle.beaconMat.uniforms.uTime.value = this.elapsedTime;
     }
-    this.updateStormLightning(dt);
   }
 
   private updatePlaying(dt: number): void {
@@ -2877,9 +3325,18 @@ export class TacticalGameEngine {
       }
 
       const backPedalMult = screenY < -0.25 ? 0.84 : 1.0;
-      const spd = p.downed
-        ? 2.1
-        : p.speed * backPedalMult * (p.classKey === 'medic' && p.abilityTimer > 0 ? 1.15 : 1.0);
+      const abilitySpeedMult =
+        p.abilityTimer > 0
+          ? p.classKey === 'tank'
+            ? 1.32
+            : p.classKey === 'sniper'
+              ? 1.22
+              : p.classKey === 'medic'
+                ? 1.18
+                : 1.0
+          : 1.0;
+      const stimSpeedMult = p.stimTimer > 0 ? 1.18 : 1.0;
+      const spd = p.downed ? 2.1 : p.speed * backPedalMult * abilitySpeedMult * stimSpeedMult;
 
       if (len > 0.06) {
         // Touch: BR screen-relative move via facing. Desktop: camera-basis move.
@@ -2922,19 +3379,17 @@ export class TacticalGameEngine {
           p.angle = dampAngle(p.angle, p.targetAngle, 16, dt);
         }
 
-        // Touch: fire only via auto when a hostile is inside the current aim cone + LOS.
-        // Desktop: mouse click still fires manually; auto-fire remains optional.
-        let wantFire = !this.isTouchDevice && this.mouse.down;
+        // Touch: slide right thumb slightly UP from touch position to fire while aiming with the same thumb;
+        // auto-fire remains optional. Desktop: mouse click fires manually.
+        let wantFire =
+          (!this.isTouchDevice && this.mouse.down) ||
+          (this.isTouchDevice && this.rightStick.active && this.rightStick.firing);
         if (!wantFire && this.autoFire) {
           const autoTarget = this.findAutoAimTarget(p, p.angle, wDef.coneAngle * 0.48, wDef.range);
           if (autoTarget !== null) wantFire = true;
         }
         if (wantFire) {
           this.fireWeapon(p);
-        }
-        // Drive right-stick visual "firing" from actual auto-fire, not stick pressure
-        if (this.isTouchDevice) {
-          this.rightStick.firing = wantFire && this.rightStick.active;
         }
       }
     }
@@ -2975,27 +3430,36 @@ export class TacticalGameEngine {
       const targetSpread = speedMag > 1.5 ? wDef.spreadMove : wDef.spreadStill;
       s.currentSpread = damp(s.currentSpread, targetSpread, 9, dt);
 
-      // Footstep sonar ripples & out-of-sight directional enemy bootprint tracks!
-      if (!s.downed && speedMag > 1.2) {
+      // Stealth ambush tracker: standing still / creeping builds surprise ambush readiness
+      if (!s.downed && speedMag <= 1.6) {
+        s.stillTimer = Math.min(3.0, s.stillTimer + dt);
+      } else {
+        s.stillTimer = Math.max(0, s.stillTimer - dt * 2.5);
+      }
+
+      // Footstep sonar ripples & out-of-sight directional enemy bootprint tracks ONLY when actively moving!
+      if (!s.downed && speedMag > 1.8 && s.stealthTimer <= 0) {
         s.footstepTimer -= dt;
         if (s.footstepTimer <= 0) {
-          s.footstepTimer = 0.46;
+          s.footstepTimer = 0.44;
           s.stepSide = s.stepSide === 1 ? -1 : 1;
           const stepDist = dist2D(s.x, s.z, this.camFocusX, this.camFocusZ);
-          if (s.isPlayer || stepDist < 18) {
+          if (s.isPlayer || stepDist < 16) {
             this.audio.playFootstep(stepDist, s.isPlayer);
           }
-          if (s.teamId === 0) {
-            this.spawnSonarRipple(s.x, s.z, 2.2, false);
-          } else if (this.player && this.player.alive) {
-            const distToPl = dist2D(this.player.x, this.player.z, s.x, s.z);
-            const enemyVisible = this.isEnemyVisibleToPlayer(s);
-            if (!enemyVisible && distToPl <= 32) {
-              const heading = Math.atan2(s.vz, s.vx);
-              this.spawnEnemyTrack(s.x, s.z, heading, s.stepSide);
-              this.spawnSonarRipple(s.x, s.z, 2.8, true);
-            } else if (enemyVisible) {
-              this.spawnSonarRipple(s.x, s.z, 2.4, true);
+          if (this.selectedTimeOfDay === 'night') {
+            if (s.teamId === 0) {
+              this.spawnSonarRipple(s.x, s.z, 2.0, false);
+            } else if (this.player && this.player.alive) {
+              const distToPl = dist2D(this.player.x, this.player.z, s.x, s.z);
+              const enemyVisible = this.isEnemyVisibleToPlayer(s);
+              if (!enemyVisible && distToPl <= 24) {
+                const heading = Math.atan2(s.vz, s.vx);
+                this.spawnEnemyTrack(s.x, s.z, heading, s.stepSide);
+                this.spawnSonarRipple(s.x, s.z, 2.8, true);
+              } else if (enemyVisible) {
+                this.spawnSonarRipple(s.x, s.z, 2.4, true);
+              }
             }
           }
         }
@@ -3025,6 +3489,7 @@ export class TacticalGameEngine {
               this.audio.playRevive();
               this.showToast('VSTÁVEJ CYPU, ŽIJEŠ!');
             }
+            this.emitSoldierQuip(reviver, 'revive');
           }
         } else {
           s.reviveProgress = Math.max(0, s.reviveProgress - dt * 0.4);
@@ -3042,11 +3507,39 @@ export class TacticalGameEngine {
       if (s.revealTimer > 0) s.revealTimer = Math.max(0, s.revealTimer - dt);
       if (s.recoil > 0) s.recoil = Math.max(0, s.recoil - dt * 2.2);
       if (s.hitFlash > 0) s.hitFlash -= dt;
-      if (s.abilityTimer > 0) s.abilityTimer -= dt;
+      if (s.abilityTimer > 0) {
+        s.abilityTimer = Math.max(0, s.abilityTimer - dt);
+        // Medic healing aura ticks +8 HP/s to self and nearby allies while active
+        if (s.classKey === 'medic' && !s.downed) {
+          for (const ally of this.soldiers) {
+            if (ally.alive && !ally.downed && ally.teamId === s.teamId && dist2D(s.x, s.z, ally.x, ally.z) < 9.5) {
+              if (ally.hp < ally.maxHp) {
+                ally.hp = Math.min(ally.maxHp, ally.hp + 8 * dt);
+                if (Math.random() < dt * 4.5) {
+                  this.spawnParticle(
+                    ally.x + (Math.random() - 0.5) * 0.8,
+                    0.7,
+                    ally.z + (Math.random() - 0.5) * 0.8,
+                    0,
+                    2.2,
+                    0,
+                    0.4,
+                    0.75,
+                    '#34d399',
+                    -0.8,
+                  );
+                }
+              }
+            }
+          }
+        }
+      }
       if (s.abilityCd > 0) s.abilityCd = Math.max(0, s.abilityCd - dt);
+      if (s.stimTimer > 0) s.stimTimer = Math.max(0, s.stimTimer - dt);
+      if (s.stealthTimer > 0) s.stealthTimer = Math.max(0, s.stealthTimer - dt);
 
       if (s.reloading && !s.downed) {
-        s.reloadTimer -= dt;
+        s.reloadTimer -= dt * (s.stimTimer > 0 ? 1.3 : 1.0);
         if (s.reloadTimer <= 0) {
           const sl = s.slots[s.activeSlot];
           const take = Math.min(WEAPONS[sl.weaponKey].mag - sl.ammo, sl.reserve);
@@ -3073,7 +3566,7 @@ export class TacticalGameEngine {
       if (!s.downed) {
         for (const l of this.loots) {
           if (l.collected) continue;
-          if (distSq2D(s.x, s.z, l.x, l.z) < 2.2 * 2.2) {
+          if (distSq2D(s.x, s.z, l.x, l.z) < 2.45 * 2.45) {
             if (l.type === 'weapon' && l.weaponKey) {
               if (s.isPlayer) {
                 const owned = s.slots.find((sl) => sl.weaponKey === l.weaponKey);
@@ -3108,6 +3601,45 @@ export class TacticalGameEngine {
                 l.collected = true;
                 this.worldGroup.remove(l.bundle.group);
               }
+            } else if (l.type === 'supply') {
+              // Contested golden Kontraband supply crate: huge dopamine reward + top-tier weapon drop!
+              s.armor = Math.min(s.maxArmor, s.armor + 60);
+              s.medkits = Math.min(5, s.medkits + 1);
+              s.grenades = Math.min(5, s.grenades + 2);
+              s.slots[0].reserve += WEAPONS[s.slots[0].weaponKey].isExplosive
+                ? 3
+                : WEAPONS[s.slots[0].weaponKey].mag * 3;
+              l.collected = true;
+              this.worldGroup.remove(l.bundle.group);
+
+              // Pop a top-tier weapon right beside the opened Kontraband crate
+              const topTier: WeaponKey[] = ['rpg', 'm249', 'dmr', 'ak74'];
+              const rewardWpn = topTier[Math.floor(Math.random() * topTier.length)];
+              const wBundle = createLootMesh('weapon', rewardWpn);
+              const wx = l.x + 1.1;
+              const wz = l.z + 0.8;
+              wBundle.group.position.set(wx, 0, wz);
+              this.worldGroup.add(wBundle.group);
+              this.loots.push({
+                id: ++this.lootSeq,
+                x: wx,
+                z: wz,
+                type: 'weapon',
+                weaponKey: rewardWpn,
+                phase: 0,
+                collected: false,
+                bundle: wBundle,
+              });
+
+              this.spawnShockRing(l.x, l.z, 5.5, '#f59e0b');
+              for (let k = 0; k < 14; k++) {
+                const a = Math.random() * Math.PI * 2;
+                this.spawnParticle(l.x, 0.8, l.z, Math.cos(a) * 4.5, 3.2, Math.sin(a) * 4.5, 0.45, 1.0, '#fbbf24', 2);
+              }
+              if (s.isPlayer) {
+                this.audio.playPickup(true, true);
+                this.showToast(`KONTRABAND! +60 VESTA, +2 GRANÁTY & ${WEAPONS[rewardWpn].name}`);
+              }
             } else {
               let taken = false;
               if (l.type === 'medkit' && s.medkits < 5) {
@@ -3127,11 +3659,32 @@ export class TacticalGameEngine {
                 s.grenades++;
                 taken = true;
                 if (s.isPlayer) this.showToast('+1 GRANÁT DO HÁJE');
+              } else if (l.type === 'stim') {
+                s.hp = Math.min(s.maxHp, s.hp + 22);
+                s.stimTimer = 6.0;
+                s.abilityCd = Math.max(0, s.abilityCd - 5.0);
+                taken = true;
+                for (let k = 0; k < 8; k++) {
+                  const a = Math.random() * Math.PI * 2;
+                  this.spawnParticle(s.x, 0.9, s.z, Math.cos(a) * 3, 2.5, Math.sin(a) * 3, 0.38, 0.85, '#a3e635', -1);
+                }
+                if (s.isPlayer) this.showToast('ENERGEŤÁK! +22 HP, RYCHLOST & -5s CD');
+              } else if (l.type === 'overcharge') {
+                s.abilityCd = 0;
+                s.armor = Math.min(s.maxArmor, s.armor + 30);
+                taken = true;
+                this.spawnShockRing(s.x, s.z, 3.8, '#22d3ee');
+                if (s.isPlayer) this.showToast('TURBO BATERKA! SCHOPNOST NABITÁ + 30 VESTY');
+              } else if (l.type === 'silencer') {
+                s.stealthTimer = 18.0;
+                taken = true;
+                this.spawnShockRing(s.x, s.z, 3.5, '#c084fc');
+                if (s.isPlayer) this.showToast('TLUMIČ (18s) — TICHÉ KROKY & PŘEPAD!');
               }
               if (taken) {
                 l.collected = true;
                 this.worldGroup.remove(l.bundle.group);
-                if (s.isPlayer) this.audio.playPickup(false, l.type === 'armor');
+                if (s.isPlayer) this.audio.playPickup(l.type === 'stim' || l.type === 'overcharge' || l.type === 'silencer', l.type === 'armor');
               }
             }
           }
@@ -3196,10 +3749,21 @@ export class TacticalGameEngine {
             } else {
               s.knockVx += Math.cos(b.angle) * b.knock;
               s.knockVz += Math.sin(b.angle) * b.knock;
-              this.damageSoldier(s, b.dmg, owner, b.weaponName, owner?.x ?? b.prevX, owner?.z ?? b.prevZ);
+              this.damageSoldier(s, b.dmg, owner, b.weaponName, owner?.x ?? b.prevX, owner?.z ?? b.prevZ, b.pierceArmor);
               for (let k = 0; k < 5; k++) {
                 const a = b.angle + (Math.random() - 0.5) * 1.1;
-                this.spawnParticle(b.x, 1.0, b.z, Math.cos(a) * 5, 1.8, Math.sin(a) * 5, 0.22, 0.85, s.armor > 0 ? '#38bdf8' : '#ef4444', 10);
+                this.spawnParticle(
+                  b.x,
+                  1.0,
+                  b.z,
+                  Math.cos(a) * 5,
+                  1.8,
+                  Math.sin(a) * 5,
+                  0.22,
+                  0.85,
+                  b.pierceArmor ? '#60a5fa' : s.armor > 0 ? '#38bdf8' : '#ef4444',
+                  10,
+                );
               }
             }
             break;
@@ -3279,35 +3843,63 @@ export class TacticalGameEngine {
       }
     }
 
+    // Periodic Kontraband airdrop inside the safe zone to drive exciting squad fights!
+    if (this.phase === 'playing' && this.elapsedTime - this.matchStartTime >= this.nextSupplyDropSec) {
+      this.nextSupplyDropSec += 36;
+      const ang = Math.random() * Math.PI * 2;
+      const rr = Math.random() * Math.max(6, this.zone.r * 0.55);
+      const dropSpot = this.findFreeSpotNear(
+        this.zone.x + Math.cos(ang) * rr,
+        this.zone.z + Math.sin(ang) * rr,
+        6,
+      );
+      const sBundle = createLootMesh('supply');
+      sBundle.group.position.set(dropSpot.x, 0, dropSpot.z);
+      this.worldGroup.add(sBundle.group);
+      this.loots.push({
+        id: ++this.lootSeq,
+        x: dropSpot.x,
+        z: dropSpot.z,
+        type: 'supply',
+        phase: 0,
+        collected: false,
+        bundle: sBundle,
+      });
+      this.spawnShockRing(dropSpot.x, dropSpot.z, 9.0, '#f59e0b');
+      this.showToast('KONTRABAND SHÁZENÝ DO ZÓNY — JDI PRO NĚJ!');
+    }
+
     const pl = this.player;
     const plW = pl ? WEAPONS[pl.slots[pl.activeSlot].weaponKey] : WEAPONS.m4a1;
-    const plVisRange = pl ? Math.max(18, plW.range) * SCOPES[pl.activeScope].visionMult : 26;
+    const plVisRange = pl ? Math.max(13, plW.range) * SCOPES[pl.activeScope].visionMult : 18;
     const plHalfCone = plW.coneAngle * 0.58;
-    const plUav = !!pl && pl.alive && pl.classKey === 'sniper' && pl.abilityTimer > 0;
 
     for (const l of this.loots) {
       if (l.collected) continue;
+      // Only reveal loot within close personal radius or flashlight cone at night (always visible in day mode)
+      if (pl && pl.alive) {
+        l.bundle.group.visible =
+          this.selectedTimeOfDay === 'day' ||
+          l.type === 'supply' ||
+          isPointVisibleInDarkness({
+            ox: pl.x,
+            oz: pl.z,
+            aimAngle: pl.angle,
+            tx: l.x,
+            tz: l.z,
+            nearRadius: this.NEAR_VISION_RADIUS + 1.2,
+            coneRange: plVisRange,
+            halfConeAngle: plHalfCone + 0.08,
+            obstacles: this.obstacles,
+            uavActive: false,
+          });
+      }
+      if (!l.bundle.group.visible) continue;
       l.phase += dt * 3.0;
       l.bundle.iconGroup.position.y = 0.65 + Math.sin(l.phase) * 0.14;
       l.bundle.iconGroup.rotation.y += dt * 1.4;
       l.bundle.beaconMat.uniforms.uTime.value = this.elapsedTime;
       l.bundle.beaconMat.uniforms.uHighlight.value = l === this.nearbyPickup ? 1 : 0;
-
-      // Only reveal loot within close awareness radius or flashlight beam
-      if (pl && pl.alive) {
-        l.bundle.group.visible = isPointVisibleInDarkness({
-          ox: pl.x,
-          oz: pl.z,
-          aimAngle: pl.angle,
-          tx: l.x,
-          tz: l.z,
-          nearRadius: this.NEAR_VISION_RADIUS + 1.4,
-          coneRange: plVisRange,
-          halfConeAngle: plHalfCone + 0.08,
-          obstacles: this.obstacles,
-          uavActive: plUav,
-        });
-      }
     }
 
     this.updateRainAndAmbient(dt);
@@ -3341,6 +3933,19 @@ export class TacticalGameEngine {
   private syncSoldierRigPose(s: SoldierEntity, dt: number): void {
     const rig = s.rig;
     rig.root.position.set(s.x, 0, s.z);
+
+    // Early-out visibility culling for 60 FPS: skip skinning/animation updates on enemies hidden in darkness
+    if (!s.isPlayer && s.teamId !== 0 && this.player && this.phase === 'playing') {
+      if (this.player.alive) {
+        rig.root.visible = this.isEnemyVisibleToPlayer(s);
+      }
+      if (!rig.root.visible) {
+        rig.hpBarGroup.visible = false;
+        return;
+      }
+    } else {
+      rig.root.visible = true;
+    }
     // Quaternius bodyPivot already has -90° face-fix; keep facing on the outer yaw only.
     const faceBase = rig.quaternius ? -Math.PI / 2 : 0;
     if (rig.quaternius) {
@@ -3389,10 +3994,10 @@ export class TacticalGameEngine {
     }
 
     // Ability shield / aura dome
-    rig.shieldDome.visible = s.abilityTimer > 0 && (s.classKey === 'assault' || s.classKey === 'tank' || s.classKey === 'medic');
+    rig.shieldDome.visible = s.abilityTimer > 0;
     if (rig.shieldDome.visible) {
-      rig.shieldDome.rotation.y += dt * 1.8;
-      rig.shieldDome.scale.setScalar(1 + Math.sin(this.elapsedTime * 10) * 0.04);
+      rig.shieldDome.rotation.y += dt * (s.classKey === 'tank' ? 4.2 : 1.8);
+      rig.shieldDome.scale.setScalar(1 + Math.sin(this.elapsedTime * (s.classKey === 'tank' ? 20 : 10)) * 0.05);
     }
 
     // Downed / Revive rings
@@ -3402,9 +4007,8 @@ export class TacticalGameEngine {
       rig.reviveRing.scale.setScalar(0.6 + s.reviveProgress * 0.55);
     }
 
-    // UAV sniper scan ring on enemies
-    const uavActive = !!this.player && this.player.alive && this.player.classKey === 'sniper' && this.player.abilityTimer > 0;
-    rig.uavRing.visible = uavActive && s.teamId !== 0;
+    // Wallhack UAV removed — hide scan ring
+    rig.uavRing.visible = false;
 
     if (!s.isPlayer && s.teamId !== 0 && this.player && this.phase === 'playing') {
       if (this.player.alive) {
@@ -3657,106 +4261,151 @@ export class TacticalGameEngine {
     if (this.isTouchDevice && this.phase !== 'title' && p) this.applyTouchArenaLock(p);
     else this.clearArenaLock();
 
-    const isPlayingNight = this.phase !== 'title';
+    const isDay = this.selectedTimeOfDay === 'day';
+    const isPlayingNight = this.phase !== 'title' && !isDay;
+    const isPlayingDay = this.phase !== 'title' && isDay;
     const uavActive = !!p && p.alive && p.classKey === 'sniper' && p.abilityTimer > 0;
 
-    // Atmosphere lighting balance: atmospheric twilight on title screen, deep night darkness in match
-    const targetHemi = isPlayingNight ? 0.16 : 0.48;
-    const targetKey = isPlayingNight ? 0.24 : 0.85;
-    const targetRim = isPlayingNight ? 0.16 : 0.42;
+    const isLobby = this.phase === 'title';
+    // Disable global IBL in night match so ONLY player aura & flashlight illuminate; keep IBL in daytime match & daytime lobby
+    const desiredEnv = isPlayingDay || isLobby ? this.titleEnvTex : null;
+    if (this.scene.environment !== desiredEnv) {
+      this.scene.environment = desiredEnv;
+    }
+
+    // Sky & fog color/density: bright daylight in day match, slightly dimmed daytime in lobby, pitch-dark in night match
+    const targetSkyHex = isPlayingDay ? 0x6f8fa8 : isLobby ? 0x4b667d : 0x020509;
+    this.tmpSkyColor.setHex(targetSkyHex);
+    const skyLerp = 1 - Math.exp(-5 * dt);
+    if (this.scene.background instanceof THREE.Color) {
+      this.scene.background.lerp(this.tmpSkyColor, skyLerp);
+    }
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.lerp(this.tmpSkyColor, skyLerp);
+      const targetFogDensity = isPlayingDay ? 0.006 : isLobby ? 0.0055 : 0.032;
+      this.scene.fog.density = damp(this.scene.fog.density, targetFogDensity, 5, dt);
+    }
+
+    // Atmosphere lighting balance: full daylight in day match, subtly toned daytime in lobby, pitch-dark in night match
+    this.hemiLight.color.setHex(isPlayingDay || isLobby ? 0xcce4ff : 0x4a6f9c);
+    this.hemiLight.groundColor.setHex(isPlayingDay || isLobby ? 0x485460 : 0x060a10);
+    this.keyLight.color.setHex(isPlayingDay || isLobby ? 0xfff3dd : 0x9bc0ea);
+    this.rimLight.color.setHex(isPlayingDay || isLobby ? 0x9ec5e8 : 0x3a6fa8);
+
+    const targetHemi = isPlayingDay ? 1.05 : isLobby ? 0.68 : 0.035;
+    const targetKey = isPlayingDay ? 1.85 : isLobby ? 1.22 : 0.045;
+    const targetRim = isPlayingDay ? 0.55 : isLobby ? 0.34 : 0.035;
     this.hemiLight.intensity = damp(this.hemiLight.intensity, targetHemi, 5, dt);
     this.keyLight.intensity = damp(this.keyLight.intensity, targetKey, 5, dt);
     this.rimLight.intensity = damp(this.rimLight.intensity, targetRim, 5, dt);
 
-    // Update GLSL shader uniforms
+    // Update GLSL shader uniforms: full darkness at night, zero fog-of-war in day match & daytime lobby
     this.wetGroundUniforms.uTime.value = this.elapsedTime;
     this.simXZToWorld(this.zone.x, this.zone.z, this.wetGroundUniforms.uStormCenter.value);
     this.wetGroundUniforms.uStormRadius.value = this.zone.r;
     this.wetGroundUniforms.uDarknessStrength.value = damp(
       this.wetGroundUniforms.uDarknessStrength.value,
-      isPlayingNight ? 1.0 : 0.45,
-      5,
+      isPlayingNight ? 1.0 : 0.0,
+      6,
       dt,
     );
-    this.wetGroundUniforms.uUavActive.value = uavActive ? 1.0 : 0.0;
+    this.wetGroundUniforms.uUavActive.value = 0.0;
     this.wetGroundUniforms.uNearRadius.value = this.NEAR_VISION_RADIUS;
     this.stormWallMat.uniforms.uTime.value = this.elapsedTime;
     this.flashlightMat.uniforms.uTime.value = this.elapsedTime;
 
+    this.stormWallMesh.visible = !isLobby;
+    this.nextZoneRing.visible = !isLobby;
     this.stormWallMesh.position.set(this.zone.x, 0, this.zone.z);
     this.stormWallMesh.scale.set(this.zone.r, 1, this.zone.r);
 
     this.nextZoneRing.position.set(this.zone.targetX, 0.04, this.zone.targetZ);
     this.nextZoneRing.scale.set(this.zone.targetR, 1, this.zone.targetR);
 
-    // Update raycasted flashlight cone, real 3D flashlight SpotLight, close radius light & red laser
     if (p && p.alive && !p.downed) {
       const wDef = WEAPONS[p.slots[p.activeSlot].weaponKey];
-      const visRange = Math.max(18, wDef.range) * SCOPES[p.activeScope].visionMult;
+      const visRange = Math.max(13, wDef.range) * SCOPES[p.activeScope].visionMult;
       const halfCone = wDef.coneAngle * 0.56;
       const pts = computeConeRaycastPointsXZ(p.x, p.z, p.angle, halfCone, visRange, this.obstacles, 28);
 
-      // Fog-of-war samples world XZ (arena spin included), not raw sim coords.
+      // Fog-of-war samples world XZ (arena spin included)
       this.simXZToWorld(p.x, p.z, this.wetGroundUniforms.uPlayerPos.value);
       const aimWorld = yawRotateXZ(Math.cos(p.angle), Math.sin(p.angle), this.arenaPivot.rotation.y);
       this.wetGroundUniforms.uAimDir.value.set(aimWorld.x, aimWorld.z);
       this.wetGroundUniforms.uConeCos.value = Math.cos(halfCone);
       this.wetGroundUniforms.uConeRange.value = visRange;
 
-      // Real 3D weapon flashlight illuminating obstacles & enemies inside beam
-      this.flashlightSpot.visible = true;
-      this.flashlightSpot.angle = clamp(halfCone * 1.1, 0.3, 0.74);
-      this.flashlightSpot.distance = visRange * 1.2;
-      this.flashlightSpot.intensity = isPlayingNight ? 78 : 32;
-      this.flashlightSpot.position.set(
-        p.x + Math.cos(p.angle) * 0.45,
-        2.45,
-        p.z + Math.sin(p.angle) * 0.45,
-      );
-      this.flashlightSpot.target.position.set(
-        p.x + Math.cos(p.angle) * 14,
-        0.85,
-        p.z + Math.sin(p.angle) * 14,
-      );
-      this.flashlightSpot.target.updateMatrixWorld();
+      // Real 3D weapon flashlight & close awareness glow (night mode only)
+      if (isPlayingDay) {
+        this.flashlightSpot.visible = false;
+        this.playerNearLight.visible = false;
+        this.flashlightMesh.visible = false;
+      } else {
+        this.flashlightSpot.visible = true;
+        this.flashlightSpot.angle = clamp(halfCone * 1.12, 0.32, 0.76);
+        this.flashlightSpot.distance = visRange * 1.3;
+        this.flashlightSpot.intensity = isPlayingNight ? 115 : 34;
+        this.flashlightSpot.position.set(
+          p.x + Math.cos(p.angle) * 0.45,
+          2.45,
+          p.z + Math.sin(p.angle) * 0.45,
+        );
+        this.flashlightSpot.target.position.set(
+          p.x + Math.cos(p.angle) * 12,
+          0.85,
+          p.z + Math.sin(p.angle) * 12,
+        );
+        this.flashlightSpot.target.updateMatrixWorld();
 
-      // Close personal awareness light around operator
-      this.playerNearLight.visible = true;
-      this.playerNearLight.intensity = isPlayingNight ? 9.2 : 4.0;
-      this.playerNearLight.position.set(p.x, 2.35, p.z);
+        // Close personal awareness light around operator (primary light pool in the dark)
+        this.playerNearLight.visible = true;
+        this.playerNearLight.distance = 10.5;
+        this.playerNearLight.intensity = isPlayingNight ? 15.0 : 4.2;
+        this.playerNearLight.position.set(p.x, 2.5, p.z);
 
-      const posAttr = this.flashlightMesh.geometry.getAttribute('position') as THREE.BufferAttribute;
-      posAttr.setXYZ(0, 0, 0, 0);
-      for (let i = 0; i < pts.length; i++) {
-        posAttr.setXYZ(i + 1, pts[i].x - p.x, 0, pts[i].z - p.z);
+        // Raycasted volumetric flashlight cone
+        const posAttr = this.flashlightMesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+        posAttr.setXYZ(0, 0, 0, 0);
+        for (let i = 0; i < pts.length; i++) {
+          posAttr.setXYZ(i + 1, pts[i].x - p.x, 0, pts[i].z - p.z);
+        }
+        posAttr.needsUpdate = true;
+        this.flashlightMesh.position.set(p.x, 0.055, p.z);
+        this.flashlightMat.uniforms.uRange.value = visRange;
+        this.flashlightMesh.visible = true;
       }
-      posAttr.needsUpdate = true;
-      this.flashlightMesh.position.set(p.x, 0.055, p.z);
-      this.flashlightMat.uniforms.uRange.value = visRange;
-      this.flashlightMesh.visible = true;
 
-      // Glowing Cyan Aiming Arc
-      const arcR = Math.min(wDef.range * 0.45, 9.8);
-      const halfArc = Math.max(0.24, wDef.coneAngle * 0.46 + p.currentSpread * 1.4);
+      // Exact Effective Weapon Range Arc (turns bright orange when a target is in range & LOS!)
+      const hasTargetInRange =
+        this.findAutoAimTarget(p, p.angle, wDef.coneAngle * 0.56, wDef.range) !== null;
+      const arcR = wDef.range;
+      const halfArc = Math.max(0.24, wDef.coneAngle * 0.52 + p.currentSpread * 1.1);
       const arcPos = this.aimArcLine.geometry.getAttribute('position') as THREE.BufferAttribute;
       for (let i = 0; i <= 24; i++) {
         const a = p.angle - halfArc + (halfArc * 2 * i) / 24;
         arcPos.setXYZ(i, p.x + Math.cos(a) * arcR, 0.09, p.z + Math.sin(a) * arcR);
       }
       arcPos.needsUpdate = true;
+      (this.aimArcLine.material as THREE.LineBasicMaterial).color.setHex(
+        hasTargetInRange ? 0xf97316 : 0x38bdf8,
+      );
+      (this.aimArcLine.material as THREE.LineBasicMaterial).opacity = hasTargetInRange ? 0.96 : 0.72;
       this.aimArcLine.visible = true;
 
       const tickPos = this.aimTickLine.geometry.getAttribute('position') as THREE.BufferAttribute;
       const a1 = p.angle - halfArc;
       const a2 = p.angle + halfArc;
-      tickPos.setXYZ(0, p.x + Math.cos(a1) * (arcR - 2.6), 0.09, p.z + Math.sin(a1) * (arcR - 2.6));
-      tickPos.setXYZ(1, p.x + Math.cos(a1) * (arcR + 0.55), 0.09, p.z + Math.sin(a1) * (arcR + 0.55));
-      tickPos.setXYZ(2, p.x + Math.cos(a2) * (arcR - 2.6), 0.09, p.z + Math.sin(a2) * (arcR - 2.6));
-      tickPos.setXYZ(3, p.x + Math.cos(a2) * (arcR + 0.55), 0.09, p.z + Math.sin(a2) * (arcR + 0.55));
+      tickPos.setXYZ(0, p.x + Math.cos(a1) * Math.max(2, arcR - 3.2), 0.09, p.z + Math.sin(a1) * Math.max(2, arcR - 3.2));
+      tickPos.setXYZ(1, p.x + Math.cos(a1) * (arcR + 0.5), 0.09, p.z + Math.sin(a1) * (arcR + 0.5));
+      tickPos.setXYZ(2, p.x + Math.cos(a2) * Math.max(2, arcR - 3.2), 0.09, p.z + Math.sin(a2) * Math.max(2, arcR - 3.2));
+      tickPos.setXYZ(3, p.x + Math.cos(a2) * (arcR + 0.5), 0.09, p.z + Math.sin(a2) * (arcR + 0.5));
       tickPos.needsUpdate = true;
+      (this.aimTickLine.material as THREE.LineBasicMaterial).color.setHex(
+        hasTargetInRange ? 0xf97316 : 0x38bdf8,
+      );
       this.aimTickLine.visible = true;
 
-      // Raycasted red laser beam
+      // Raycasted red laser sight
       const lx1 = p.x + Math.cos(p.angle) * 1.1;
       const lz1 = p.z + Math.sin(p.angle) * 1.1;
       const lx2 = p.x + Math.cos(p.angle) * wDef.range;
@@ -3767,6 +4416,38 @@ export class TacticalGameEngine {
       lPos.setXYZ(1, lHit ? lHit.x : lx2, 1.06, lHit ? lHit.z : lz2);
       lPos.needsUpdate = true;
       this.laserLine.visible = true;
+
+      // Live grenade drag-to-aim 3D preview arc & landing ring
+      if (this.grenadeAimState.active && p.grenades > 0) {
+        const sLen = Math.hypot(this.grenadeAimState.screenX, this.grenadeAimState.screenY);
+        const worldDir =
+          sLen >= 0.05
+            ? this.screenDirToWorldXZ(this.grenadeAimState.screenX / sLen, this.grenadeAimState.screenY / sLen)
+            : { x: Math.cos(p.angle), z: Math.sin(p.angle) };
+        const wLen = Math.hypot(worldDir.x, worldDir.z) || 1;
+        const dist = 4.5 + this.grenadeAimState.power * 14.0;
+        const tx = p.x + (worldDir.x / wLen) * dist;
+        const tz = p.z + (worldDir.z / wLen) * dist;
+
+        this.grenadeAimRing.position.set(tx, 0.08, tz);
+        const pulse = 1 + Math.sin(this.elapsedTime * 10) * 0.06;
+        this.grenadeAimRing.scale.setScalar(pulse);
+        this.grenadeAimRing.visible = true;
+
+        const gPos = this.grenadeAimLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+        for (let i = 0; i <= 16; i++) {
+          const t = i / 16;
+          const gx = lerp(p.x, tx, t);
+          const gz = lerp(p.z, tz, t);
+          const gy = 1.05 * (1 - t) + 0.08 * t + Math.sin(t * Math.PI) * (1.8 + dist * 0.14);
+          gPos.setXYZ(i, gx, gy, gz);
+        }
+        gPos.needsUpdate = true;
+        this.grenadeAimLine.visible = true;
+      } else {
+        this.grenadeAimRing.visible = false;
+        this.grenadeAimLine.visible = false;
+      }
     } else {
       this.flashlightSpot.visible = false;
       this.playerNearLight.visible = !!p && p.alive;
@@ -3780,6 +4461,8 @@ export class TacticalGameEngine {
       this.aimArcLine.visible = false;
       this.aimTickLine.visible = false;
       this.laserLine.visible = false;
+      this.grenadeAimRing.visible = false;
+      this.grenadeAimLine.visible = false;
     }
 
     // Camera choreography:
@@ -3792,16 +4475,56 @@ export class TacticalGameEngine {
     const portraitPad = aspect < 1 ? clamp(1.32 / aspect, 1.0, 1.48) : 1.0;
 
     if (this.phase === 'title') {
-      const orbitA = this.elapsedTime * 0.12 + 0.72;
-      const rad = 22 * portraitPad;
-      this.camFocusX = Math.sin(this.elapsedTime * 0.15) * 3.5;
-      this.camFocusZ = Math.cos(this.elapsedTime * 0.13) * 3.5;
-      this.camera.position.set(
-        this.camFocusX + Math.cos(orbitA) * rad,
-        22 * portraitPad,
-        this.camFocusZ + Math.sin(orbitA) * rad,
-      );
-      this.camera.lookAt(this.camFocusX, 0.8, this.camFocusZ);
+      // Multi-trajectory slow cinematic flythrough reel across Dolní oblast Vítkovice (DOV)
+      const shots: {
+        from: [number, number, number];
+        to: [number, number, number];
+        lookFrom: [number, number, number];
+        lookTo: [number, number, number];
+      }[] = [
+        // 1. Slow aerial glide framing Vysoká pec č. 1 + Bolt Tower
+        {
+          from: [6, 26, 26],
+          to: [-10, 35, -36],
+          lookFrom: [-42, 10, -8],
+          lookTo: [-43, 13, -9],
+        },
+        // 2. Sweep across central courtyard & overhead pipelines toward Aula Gong
+        {
+          from: [-44, 24, 34],
+          to: [18, 28, -28],
+          lookFrom: [-12, 6, 10],
+          lookTo: [34, 8, 2],
+        },
+        // 3. Eastern skyline pass over Aula Gong & Vodárenská věž
+        {
+          from: [56, 32, 42],
+          to: [12, 30, -40],
+          lookFrom: [36, 7, 4],
+          lookTo: [-26, 10, -6],
+        },
+        // 4. High panoramic drift across the whole DOV industrial complex
+        {
+          from: [32, 46, -42],
+          to: [-28, 42, 40],
+          lookFrom: [-22, 9, -6],
+          lookTo: [-36, 11, -8],
+        },
+      ];
+      const shotDur = 12.0;
+      const idx = Math.floor(this.elapsedTime / shotDur) % shots.length;
+      const rawT = (this.elapsedTime % shotDur) / shotDur;
+      // Smooth sine ease-in-out for gentle drone acceleration & deceleration
+      const t = 0.5 - 0.5 * Math.cos(rawT * Math.PI);
+      const s = shots[idx];
+      const px = lerp(s.from[0], s.to[0], t);
+      const py = lerp(s.from[1], s.to[1], t) * portraitPad;
+      const pz = lerp(s.from[2], s.to[2], t);
+      this.camFocusX = lerp(s.lookFrom[0], s.lookTo[0], t);
+      const lookY = lerp(s.lookFrom[1], s.lookTo[1], t);
+      this.camFocusZ = lerp(s.lookFrom[2], s.lookTo[2], t);
+      this.camera.position.set(px, py, pz);
+      this.camera.lookAt(this.camFocusX, lookY, this.camFocusZ);
     } else if (p) {
       const scopeMult = SCOPES[p.activeScope].zoomMult;
       this.camZoom = damp(this.camZoom, scopeMult * portraitPad, 5.5, dt);
@@ -3809,21 +4532,22 @@ export class TacticalGameEngine {
       const shakeAmt = this.trauma * this.trauma * 0.75;
       const sx = (Math.random() - 0.5) * shakeAmt;
       const sz = (Math.random() - 0.5) * shakeAmt;
-      const camDist = 17.5 * this.camZoom;
-      const camHeight = 20.5 * this.camZoom;
+      // Slightly higher & steeper top-down tactical angle
+      const camDist = 8.8 * this.camZoom;
+      const camHeight = 16.8 * this.camZoom;
 
       if (this.touchViewLocked) {
         this.camYaw = touchCameraYawFromFacing(p.angle);
         this.camFocusX = p.x;
         this.camFocusZ = p.z;
-        const lead = p.alive && !p.downed ? 2.2 * scopeMult : 0;
+        const lead = p.alive && !p.downed ? 1.3 * scopeMult : 0;
         // Player is held at the scene origin. Screen-up is -Z.
         this.camera.position.set(sx, camHeight, camDist + sz);
-        this.camera.lookAt(sx * 0.35, 0.7, -lead);
+        this.camera.lookAt(sx * 0.35, 0.75, -lead);
         this.lockPlayerVisualToScreenUp();
       } else {
         this.camYaw = updateFollowCameraYaw(this.camYaw, p.angle, 0.30, 2.3, 1.55, dt);
-        const lead = p.alive && !p.downed ? 4.4 * scopeMult : 0;
+        const lead = p.alive && !p.downed ? 2.2 * scopeMult : 0;
         const targetX = p.x + Math.cos(this.camYaw) * lead;
         const targetZ = p.z + Math.sin(this.camYaw) * lead;
         this.camFocusX = damp(this.camFocusX, targetX, 6.5, dt);
@@ -3833,12 +4557,15 @@ export class TacticalGameEngine {
           camHeight,
           this.camFocusZ - Math.sin(this.camYaw) * camDist + sz,
         );
-        this.camera.lookAt(this.camFocusX + sx * 0.35, 0.7, this.camFocusZ + sz * 0.35);
+        this.camera.lookAt(this.camFocusX + sx * 0.35, 0.75, this.camFocusZ + sz * 0.35);
       }
     }
 
-    // Shadow frustum sits on the visible player. Touch player is at the scene origin.
-    if (this.touchViewLocked) {
+    // Shadow frustum: keep keyLight completely static in lobby so DOV shadows never swim/jitter!
+    if (this.phase === 'title') {
+      this.keyLight.position.set(26, 62, 32);
+      this.keyLight.target.position.set(-8, 0, -4);
+    } else if (this.touchViewLocked) {
       this.keyLight.position.set(20, 34, 16);
       this.keyLight.target.position.set(0, 0, -1.6);
     } else {
@@ -3883,10 +4610,43 @@ export class TacticalGameEngine {
     ctx.translate(cx, cy);
     ctx.rotate(-(this.camYaw + Math.PI / 2));
 
+    // On Dolní Vítkovice, render OSM roads & real building polygons cleanly on radar
+    if (this.selectedMap === 'dov') {
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
+      ctx.lineWidth = 2;
+      for (const road of DOV_MAP_DATA.roads) {
+        if (road.kind === 'footway' || road.points.length < 2) continue;
+        ctx.beginPath();
+        road.points.forEach(([rx, rz], idx) => {
+          const px = (rx - originX) * sc;
+          const pz = (rz - originZ) * sc;
+          if (idx === 0) ctx.moveTo(px, pz);
+          else ctx.lineTo(px, pz);
+        });
+        ctx.stroke();
+      }
+      ctx.fillStyle = 'rgba(217, 119, 6, 0.34)';
+      ctx.strokeStyle = 'rgba(251, 146, 60, 0.55)';
+      ctx.lineWidth = 1;
+      for (const b of DOV_MAP_DATA.buildings) {
+        if (b.polygon.length < 3) continue;
+        ctx.beginPath();
+        b.polygon.forEach(([bx, bz], idx) => {
+          const px = (bx - originX) * sc;
+          const pz = (bz - originZ) * sc;
+          if (idx === 0) ctx.moveTo(px, pz);
+          else ctx.lineTo(px, pz);
+        });
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
     // Live destructible obstacles relative to player
     ctx.fillStyle = 'rgba(120, 156, 190, 0.34)';
     for (const o of this.obstacles) {
-      if (o.destroyed) continue;
+      if (o.destroyed || o.type === 'building') continue;
       ctx.fillRect((o.minX - originX) * sc, (o.minZ - originZ) * sc, Math.max(2, o.w * sc), Math.max(2, o.d * sc));
     }
 
@@ -3906,14 +4666,16 @@ export class TacticalGameEngine {
     ctx.stroke();
     ctx.restore();
 
-    // Out-of-sight enemy footstep clue trails on radar (fading crimson-amber dots)
-    for (const tr of this.enemyTracks) {
-      if (!tr.active) continue;
-      const alpha = clamp(tr.life / tr.maxLife, 0, 1) * 0.85;
-      ctx.fillStyle = `rgba(255, 110, 68, ${alpha.toFixed(2)})`;
-      ctx.beginPath();
-      ctx.arc((tr.x - originX) * sc, (tr.z - originZ) * sc, 2.2, 0, Math.PI * 2);
-      ctx.fill();
+    // Out-of-sight enemy footstep clue trails on radar (night mode only)
+    if (this.selectedTimeOfDay === 'night') {
+      for (const tr of this.enemyTracks) {
+        if (!tr.active) continue;
+        const alpha = clamp(tr.life / tr.maxLife, 0, 1) * 0.85;
+        ctx.fillStyle = `rgba(255, 110, 68, ${alpha.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc((tr.x - originX) * sc, (tr.z - originZ) * sc, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     // Hostile gunfire blips
@@ -3925,7 +4687,23 @@ export class TacticalGameEngine {
       ctx.fill();
     }
 
-    // Units (only allies + enemies currently visible in flashlight/close radius or UAV!)
+    // Golden Kontraband supply drop diamonds on radar
+    for (const l of this.loots) {
+      if (l.collected || l.type !== 'supply') continue;
+      const lx = (l.x - originX) * sc;
+      const lz = (l.z - originZ) * sc;
+      ctx.save();
+      ctx.translate(lx, lz);
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = '#fbbf24';
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 1.2;
+      ctx.fillRect(-3.6, -3.6, 7.2, 7.2);
+      ctx.strokeRect(-3.6, -3.6, 7.2, 7.2);
+      ctx.restore();
+    }
+
+    // Units (allies + visible enemies)
     for (const s of this.soldiers) {
       if (!s.alive) continue;
       if (s.teamId !== 0 && !this.isEnemyVisibleToPlayer(s)) continue;
@@ -4019,9 +4797,10 @@ export class TacticalGameEngine {
       active: this.rightStick.active,
       originX: this.rightStick.originX,
       originY: this.rightStick.originY,
-      knobX: this.rightStick.originX + this.rightStick.knobX,
-      knobY: this.rightStick.originY + this.rightStick.knobY,
+      knobX: this.rightStick.lastX,
+      knobY: this.rightStick.lastY,
       firing: this.rightStick.firing,
+      pushUpRatio: this.rightStick.pushUpRatio,
     };
 
     this.onHudUpdate({
@@ -4054,6 +4833,8 @@ export class TacticalGameEngine {
       abilityCd: p ? p.abilityCd : 0,
       abilityMaxCd: cls.abilityCd,
       classKey: p ? p.classKey : this.selectedClass,
+      mapKey: this.selectedMap,
+      timeOfDay: this.selectedTimeOfDay,
       ownedScopes: p ? [...p.ownedScopes] : [1],
       activeScope: p ? p.activeScope : 1,
       kills: this.kills,
@@ -4092,6 +4873,7 @@ export class TacticalGameEngine {
     this.rightStick.knobY = 0;
     this.rightStick.mag = 0;
     this.rightStick.firing = false;
+    this.rightStick.pushUpRatio = 0;
     this.rightStick.lookDeltaX = 0;
   }
 
@@ -4243,6 +5025,7 @@ export class TacticalGameEngine {
             this.rightStick.mag = 0;
             this.rightStick.lookDeltaX = 0;
             this.rightStick.firing = false;
+            this.rightStick.pushUpRatio = 0;
           }
         }
         this.emitHud();
@@ -4271,23 +5054,35 @@ export class TacticalGameEngine {
             this.leftStick.dx = dx / MAX_STICK_R;
             this.leftStick.dy = dy / MAX_STICK_R;
           } else if (this.rightStick.active && t.identifier === this.rightStick.id) {
-            // Proportional look: only finger motion turns; held still → delta 0.
+            // Horizontal motion turns aim; deliberate upward push (~82px) from resting spot fires continuously
+            const FIRE_PUSH_PX = 82;
+            const FIRE_RELEASE_PX = 58;
             const moveX = t.clientX - this.rightStick.lastX;
             const moveY = t.clientY - this.rightStick.lastY;
             this.rightStick.lookDeltaX += moveX;
             this.rightStick.lastX = t.clientX;
             this.rightStick.lastY = t.clientY;
 
-            // Floating origin so the knob shows motion, not a held absolute deflect.
-            this.rightStick.originX = t.clientX - moveX * 0.35;
-            this.rightStick.originY = t.clientY - moveY * 0.35;
-            const visualX = clamp(moveX * 1.8, -MAX_STICK_R, MAX_STICK_R);
-            const visualY = clamp(moveY * 1.8, -MAX_STICK_R, MAX_STICK_R);
-            this.rightStick.knobX = visualX;
-            this.rightStick.knobY = visualY;
-            this.rightStick.dx = visualX / MAX_STICK_R;
-            this.rightStick.dy = visualY / MAX_STICK_R;
-            this.rightStick.mag = Math.min(1, Math.hypot(visualX, visualY) / MAX_STICK_R);
+            // Keep Y anchor synced during downward drift or mostly-horizontal aim swipes (prevents accidental shots)
+            if (!this.rightStick.firing) {
+              if (t.clientY > this.rightStick.originY) {
+                this.rightStick.originY = t.clientY;
+              } else if (Math.abs(moveX) > Math.abs(moveY) * 1.45) {
+                this.rightStick.originY = lerp(this.rightStick.originY, t.clientY, 0.32);
+              }
+            }
+            // Slide guide follows thumb horizontally so it stays right above your thumb!
+            this.rightStick.originX = t.clientX;
+            const pushUp = Math.max(0, this.rightStick.originY - t.clientY);
+            this.rightStick.pushUpRatio = clamp(pushUp / FIRE_PUSH_PX, 0, 1);
+            if (!this.rightStick.firing && pushUp >= FIRE_PUSH_PX) {
+              this.rightStick.firing = true;
+            } else if (this.rightStick.firing && pushUp < FIRE_RELEASE_PX) {
+              this.rightStick.firing = false;
+              this.rightStick.originY = t.clientY;
+              this.rightStick.pushUpRatio = 0;
+            }
+            this.hudDirty = true;
           }
         }
       },
@@ -4317,6 +5112,7 @@ export class TacticalGameEngine {
           this.rightStick.mag = 0;
           this.rightStick.lookDeltaX = 0;
           this.rightStick.firing = false;
+          this.rightStick.pushUpRatio = 0;
           changed = true;
         }
       }

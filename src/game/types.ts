@@ -4,11 +4,15 @@ export type WeaponKey = 'm4a1' | 'ak74' | 'shotgun' | 'smg' | 'dmr' | 'm249' | '
 
 export type ClassKey = 'assault' | 'medic' | 'tank' | 'sniper';
 
+export type MapKey = 'yard' | 'dov';
+
+export type TimeOfDay = 'night' | 'day';
+
 export type ScopeLevel = 1 | 2 | 4;
 
-export type ObstacleType = 'container' | 'barrier' | 'crate' | 'barrel';
+export type ObstacleType = 'container' | 'barrier' | 'crate' | 'barrel' | 'building';
 
-export type LootType = 'medkit' | 'armor' | 'ammo' | 'grenade' | 'weapon' | 'scope';
+export type LootType = 'medkit' | 'armor' | 'ammo' | 'grenade' | 'weapon' | 'scope' | 'stim' | 'supply' | 'overcharge' | 'silencer';
 
 export type AiPolicy = 'flanker' | 'kiter' | 'suppressor' | 'medic';
 
@@ -73,6 +77,9 @@ export interface RectObstacle {
   blocksVision: boolean;
   destructible: boolean;
   explosive?: boolean;
+  reinforced?: boolean;
+  bulletDmgMult?: number;
+  blastDmgMult?: number;
   hp: number;
   maxHp: number;
   destroyed: boolean;
@@ -122,6 +129,7 @@ export interface StickVisualState {
   knobX: number;
   knobY: number;
   firing?: boolean;
+  pushUpRatio?: number;
 }
 
 export interface HudSnapshot {
@@ -149,6 +157,8 @@ export interface HudSnapshot {
   abilityCd: number;
   abilityMaxCd: number;
   classKey: ClassKey;
+  mapKey: MapKey;
+  timeOfDay: TimeOfDay;
   ownedScopes: ScopeLevel[];
   activeScope: ScopeLevel;
   kills: number;
@@ -209,7 +219,7 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     spreadMove: 0.08,
     spreadStill: 0.03,
     pellets: 1,
-    range: 27,
+    range: 17.0,
     coneAngle: 0.72,
     knock: 2.6,
     recoil: 0.18,
@@ -230,7 +240,7 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     spreadMove: 0.105,
     spreadStill: 0.042,
     pellets: 1,
-    range: 28,
+    range: 17.5,
     coneAngle: 0.68,
     knock: 3.6,
     recoil: 0.25,
@@ -251,7 +261,7 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     spreadMove: 0.26,
     spreadStill: 0.19,
     pellets: 6,
-    range: 18.5,
+    range: 11.5,
     coneAngle: 0.92,
     knock: 6.2,
     recoil: 0.48,
@@ -272,7 +282,7 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     spreadMove: 0.09,
     spreadStill: 0.04,
     pellets: 1,
-    range: 23,
+    range: 14.5,
     coneAngle: 0.78,
     knock: 1.6,
     recoil: 0.12,
@@ -294,7 +304,7 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     spreadMove: 0.06,
     spreadStill: 0.014,
     pellets: 1,
-    range: 36,
+    range: 22.5,
     coneAngle: 0.52,
     knock: 5.0,
     recoil: 0.36,
@@ -315,7 +325,7 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     spreadMove: 0.115,
     spreadStill: 0.052,
     pellets: 1,
-    range: 29,
+    range: 18.0,
     coneAngle: 0.74,
     knock: 3.6,
     recoil: 0.24,
@@ -336,7 +346,7 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     spreadMove: 0.055,
     spreadStill: 0.015,
     pellets: 1,
-    range: 30,
+    range: 19.0,
     coneAngle: 0.58,
     knock: 12,
     recoil: 0.65,
@@ -359,7 +369,7 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     spreadMove: 0.105,
     spreadStill: 0.05,
     pellets: 1,
-    range: 20,
+    range: 12.5,
     coneAngle: 0.78,
     knock: 1.4,
     recoil: 0.1,
@@ -375,11 +385,11 @@ export const CLASSES: Record<ClassKey, ClassDef> = {
   assault: {
     key: 'assault',
     name: 'Havíř',
-    roleTag: 'Štít · M4A1',
+    roleTag: 'Šichta · M4A1',
     wpnLabel: 'M4A1 + G18',
     abilityName: 'Šichta',
-    desc: 'Jde do čela jak na šichtu. Štít sežere 75 % ran — za ním se schovej.',
-    hp: 100,
+    desc: 'Fárá přímo do čela. Štít pohltí 55 % ran a zrychlí palbu o 20 % (4 s).',
+    hp: 105,
     armor: 85,
     speed: 6.2,
     primary: 'm4a1',
@@ -387,77 +397,108 @@ export const CLASSES: Record<ClassKey, ClassDef> = {
     medkits: 2,
     grenades: 2,
     reviveMult: 1.0,
-    abilityCd: 12,
+    abilityCd: 13,
     abilityDur: 4.0,
     aiPolicy: 'flanker',
-    accentColor: '#38bdf8',
+    accentColor: '#facc15',
   },
   medic: {
     key: 'medic',
     name: 'Socka',
-    roleTag: 'Léčba · MP5-SD',
+    roleTag: 'Podpora · MP5-SD',
     wpnLabel: 'MP5-SD + G18',
     abilityName: 'Podpora',
-    desc: 'Zvedá kamoše 2× rychlejc. Léčivá vlna — socialka v akci, tož.',
+    desc: 'Zvedá kamoše 1,8× rychlejc. Vlna dá +25 HP hned, léčí 8 HP/s v okruhu a zrychlí tě o 18 %.',
     hp: 100,
-    armor: 70,
-    speed: 6.6,
+    armor: 75,
+    speed: 6.5,
     primary: 'smg',
     secondary: 'g18',
     medkits: 3,
     grenades: 1,
-    reviveMult: 2.0,
-    abilityCd: 14,
+    reviveMult: 1.8,
+    abilityCd: 13,
     abilityDur: 4.5,
     aiPolicy: 'medic',
     accentColor: '#34d399',
   },
   tank: {
     key: 'tank',
-    name: 'Perníkář',
-    roleTag: 'Vlna · M870',
+    name: 'Pikožrout',
+    roleTag: 'Piko · M870',
     wpnLabel: 'M870 + G18',
-    abilityName: 'Výpalný',
-    desc: 'Těžkej s brokovnicí. Odhodí tě a natáhne si vestu — respekt, kurva.',
-    hp: 135,
-    armor: 115,
-    speed: 5.5,
+    abilityName: 'Nával Pika',
+    desc: 'Na piku jak cyp: +32 % rychlost, +35 % kadence, 25 % lifesteal a odhoz okolí (4,5 s).',
+    hp: 120,
+    armor: 90,
+    speed: 5.9,
     primary: 'shotgun',
     secondary: 'g18',
     medkits: 2,
     grenades: 3,
     reviveMult: 1.0,
-    abilityCd: 13,
-    abilityDur: 3.5,
+    abilityCd: 15,
+    abilityDur: 4.5,
     aiPolicy: 'suppressor',
-    accentColor: '#f59e0b',
+    accentColor: '#22d3ee',
   },
   sniper: {
     key: 'sniper',
     name: 'Chachar',
-    roleTag: 'UAV · MK14',
+    roleTag: 'Průraz · MK14',
     wpnLabel: 'MK14 + MP5',
-    abilityName: 'Čórka',
-    desc: 'Vidí přes zdi a střílí o 35 % tvrdši. Potichu, ulice ho zná.',
-    hp: 92,
-    armor: 70,
+    abilityName: 'Klička & Průraz',
+    desc: 'Rychlý úskok + 4,5 s laserová přesnost: +25 % DMG a střely ignorují vestu.',
+    hp: 95,
+    armor: 75,
     speed: 6.4,
     primary: 'dmr',
     secondary: 'smg',
     medkits: 2,
     grenades: 2,
     reviveMult: 1.15,
-    abilityCd: 15,
-    abilityDur: 6.0,
+    abilityCd: 13,
+    abilityDur: 4.5,
     aiPolicy: 'kiter',
-    accentColor: '#f43f5e',
+    accentColor: '#3b82f6',
+  },
+};
+
+export interface MapDef {
+  key: MapKey;
+  name: string;
+  subtitle: string;
+  location: string;
+  badge: string;
+  desc: string;
+  accentColor: string;
+}
+
+export const MAPS: Record<MapKey, MapDef> = {
+  yard: {
+    key: 'yard',
+    name: 'Kontejnerák',
+    subtitle: 'Překladový dvůr · 120×120 m',
+    location: 'Původní aréna',
+    badge: 'KLASIKA',
+    desc: 'Klasický deštivý přístavní plac plný zničitelných kontejnerů, bariér a výbušných sudů.',
+    accentColor: '#38bdf8',
+  },
+  dov: {
+    key: 'dov',
+    name: 'Dolní Vítkovice',
+    subtitle: 'Ostrava · OpenStreetMap 1:2.4',
+    location: '49.819°N, 18.278°E',
+    badge: 'OSTRAVA · OSM',
+    desc: 'Reálný půdorys DOV z dat OSM: Vysoká pec č. 1, Aula Gong, Trafostanice, potrubí a zničitelné kryty na dvoře.',
+    accentColor: '#f97316',
   },
 };
 
 export const CALLSIGNS = [
   'havir_sichta',
   'socka_ov',
-  'pernikar',
+  'pikozrout',
   'chachar69',
   'banik_1904',
   'toz_cypek',

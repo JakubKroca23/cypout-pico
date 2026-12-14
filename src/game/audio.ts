@@ -1,7 +1,6 @@
-import type { WeaponDef } from './types';
+import type { ClassKey, WeaponDef } from './types';
 
 const SAMPLE_URLS: Record<string, string> = {
-  rain: '/sfx/rain.mp3',
   wind: '/sfx/storm-wind.mp3',
   rifle: '/sfx/rifle.mp3',
   shotgun: '/sfx/shotgun.mp3',
@@ -39,19 +38,52 @@ const SAMPLE_URLS: Record<string, string> = {
   lobbyHum: '/sfx/lobby-hum.mp3',
 };
 
-const QUIP_URLS = {
-  lobby: ['/voice/lobby-1.mp3', '/voice/lobby-2.mp3', '/voice/lobby-3.mp3'],
-  start: ['/voice/start-1.mp3', '/voice/start-2.mp3'],
-  kill: ['/voice/kill-1.mp3', '/voice/kill-2.mp3', '/voice/kill-3.mp3'],
-  downed: ['/voice/downed-1.mp3'],
-  death: ['/voice/death-1.mp3'],
-  win: ['/voice/win-1.mp3'],
-  lose: ['/voice/lose-1.mp3'],
-  zone: ['/voice/zone-1.mp3'],
-  pickup: ['/voice/pickup-1.mp3'],
-} as const;
+export type QuipKind =
+  | 'lobby'
+  | 'start'
+  | 'kill'
+  | 'ability'
+  | 'grenade'
+  | 'heal'
+  | 'reload'
+  | 'revive'
+  | 'hurt'
+  | 'taunt'
+  | 'downed'
+  | 'death'
+  | 'win'
+  | 'lose'
+  | 'zone'
+  | 'pickup';
 
-export type QuipKind = keyof typeof QUIP_URLS;
+const QUIP_COUNTS: Record<QuipKind, number> = {
+  lobby: 3,
+  start: 2,
+  kill: 3,
+  ability: 2,
+  grenade: 2,
+  heal: 2,
+  reload: 2,
+  revive: 2,
+  hurt: 2,
+  taunt: 2,
+  downed: 1,
+  death: 1,
+  win: 1,
+  lose: 1,
+  zone: 1,
+  pickup: 1,
+};
+
+const ALL_CLASSES: readonly ClassKey[] = ['assault', 'medic', 'tank', 'sniper'];
+
+function quipSampleKey(cls: ClassKey, kind: QuipKind, index: number): string {
+  return `quip:${cls}:${kind}:${index}`;
+}
+
+function quipSampleUrl(cls: ClassKey, kind: QuipKind, index: number): string {
+  return `/voice/${cls}/${kind}-${index + 1}.mp3`;
+}
 
 export class TacticalAudio {
   private ctx: AudioContext | null = null;
@@ -62,6 +94,11 @@ export class TacticalAudio {
   private sampleRain: AudioBufferSourceNode | null = null;
   private sampleWind: AudioBufferSourceNode | null = null;
   private samples = new Map<string, AudioBuffer>();
+  private inFlightSamples = new Map<string, Promise<AudioBuffer | null>>();
+  private classLoadPromises = new Map<ClassKey, Promise<void>>();
+  private currentClass: ClassKey = 'assault';
+  private lastQuipVariant = new Map<string, number>();
+  private quipReqSeq = 0;
   private loading: Promise<void> | null = null;
   private muted = false;
   private ambiencePaused = false;
@@ -72,10 +109,20 @@ export class TacticalAudio {
   private lobbyMusicSrc: AudioBufferSourceNode | null = null;
   private lobbyHumSrc: AudioBufferSourceNode | null = null;
   private lastQuipAt = 0;
-  private quipCooldown = 1.6;
-  /** Allow at most two lightly overlapping quips — never a pile-up. */
-  private activeQuips: { src: AudioBufferSourceNode; gain: GainNode; endsAt: number; priority: number }[] =
-    [];
+  private lastQuipEndsAt = 0;
+  private quipCooldown = 2.6;
+  private quipMinGap = 0.9;
+  /** Strictly single-channel voice playback — never overlap two voice lines. */
+  private activeQuip: { src: AudioBufferSourceNode; gain: GainNode; endsAt: number; priority: number } | null =
+    null;
+  private pendingQuipTimer: number | null = null;
+  /** Separate single-channel spatial voice bus for teammates & nearby enemies. */
+  private activeWorldQuip: { src: AudioBufferSourceNode; gain: GainNode; endsAt: number; priority: number } | null =
+    null;
+  private lastWorldQuipAt = 0;
+  private lastWorldQuipEndsAt = 0;
+  private worldQuipCooldown = 2.4;
+  private worldQuipMinGap = 0.7;
 
   public init(): void {
     const ua = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation;
@@ -101,7 +148,6 @@ export class TacticalAudio {
       for (let i = 0; i < data.length; i++) {
         data[i] = Math.random() * 2 - 1;
       }
-      this.startNoiseRain();
       void this.loadSamples().then(() => {
         if (this.lobbyActive) this.startLobbyBeds();
       });
@@ -110,28 +156,78 @@ export class TacticalAudio {
     }
   }
 
+  private fetchAndDecode(key: string, url: string): Promise<AudioBuffer | null> {
+    const existing = this.samples.get(key);
+    if (existing) return Promise.resolve(existing);
+    if (!this.ctx) return Promise.resolve(null);
+    const pending = this.inFlightSamples.get(key);
+    if (pending) return pending;
+
+    const ctx = this.ctx;
+    const p = (async () => {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) return null;
+        const raw = await res.arrayBuffer();
+        const audio = await ctx.decodeAudioData(raw.slice(0));
+        this.samples.set(key, audio);
+        return audio;
+      } catch {
+        // Missing sample keeps the synthesised fallback
+        return null;
+      } finally {
+        this.inFlightSamples.delete(key);
+      }
+    })();
+    this.inFlightSamples.set(key, p);
+    return p;
+  }
+
+  public setCharacter(cls: ClassKey): void {
+    this.currentClass = cls;
+    if (this.ctx) {
+      void this.preloadClassQuips(cls);
+    }
+  }
+
+  public preloadAllClassQuips(): void {
+    if (!this.ctx) return;
+    for (const cls of ALL_CLASSES) {
+      void this.preloadClassQuips(cls);
+    }
+  }
+
+  private preloadClassQuips(cls: ClassKey): Promise<void> {
+    if (!this.ctx) return Promise.resolve();
+    const existing = this.classLoadPromises.get(cls);
+    if (existing) return existing;
+
+    const entries: [string, string][] = [];
+    for (const [kind, count] of Object.entries(QUIP_COUNTS) as [QuipKind, number][]) {
+      for (let i = 0; i < count; i++) {
+        entries.push([quipSampleKey(cls, kind, i), quipSampleUrl(cls, kind, i)]);
+      }
+    }
+
+    const p = Promise.all(entries.map(([key, url]) => this.fetchAndDecode(key, url))).then(() => undefined);
+    this.classLoadPromises.set(cls, p);
+    return p;
+  }
+
   private loadSamples(): Promise<void> {
     if (this.loading || !this.ctx) return Promise.resolve();
-    const ctx = this.ctx;
     this.loading = (async () => {
-      await Promise.all(
-        [
-          ...Object.entries(SAMPLE_URLS),
-          ...Object.entries(QUIP_URLS).flatMap(([kind, urls]) =>
-            urls.map((url, i) => [`quip:${kind}:${i}`, url] as const),
-          ),
-        ].map(async ([key, url]) => {
-          try {
-            const res = await fetch(url);
-            if (!res.ok) return;
-            const raw = await res.arrayBuffer();
-            const audio = await ctx.decodeAudioData(raw.slice(0));
-            this.samples.set(key, audio);
-          } catch {
-            // Missing sample keeps the synthesised fallback
-          }
-        }),
+      const lobbyEntries: [string, string][] = ALL_CLASSES.flatMap((cls) =>
+        Array.from({ length: QUIP_COUNTS.lobby }, (_, i) => [
+          quipSampleKey(cls, 'lobby', i),
+          quipSampleUrl(cls, 'lobby', i),
+        ]),
       );
+      await Promise.all([
+        ...Object.entries(SAMPLE_URLS).map(([key, url]) => this.fetchAndDecode(key, url)),
+        ...lobbyEntries.map(([key, url]) => this.fetchAndDecode(key, url)),
+        this.preloadClassQuips(this.currentClass),
+      ]);
       this.startSampleAmbience();
       if (this.lobbyActive) this.startLobbyBeds();
     })();
@@ -162,29 +258,7 @@ export class TacticalAudio {
 
   private startSampleAmbience(): void {
     if (!this.ctx) return;
-    const rain = this.samples.get('rain');
-    if (rain && !this.sampleRain) {
-      if (!this.rainGain) {
-        this.rainGain = this.ctx.createGain();
-        this.rainGain.gain.value = 0;
-        this.rainGain.connect(this.ctx.destination);
-      }
-      if (this.noiseRain) {
-        try {
-          this.noiseRain.stop();
-        } catch {
-          // Already stopped
-        }
-        this.noiseRain = null;
-      }
-      const src = this.ctx.createBufferSource();
-      src.buffer = rain;
-      src.loop = true;
-      src.connect(this.rainGain);
-      src.start();
-      this.sampleRain = src;
-    }
-
+    // Rain sound removed; keep only storm wind when standing in the storm
     const wind = this.samples.get('wind');
     if (wind && !this.sampleWind) {
       this.windGain = this.ctx.createGain();
@@ -204,9 +278,8 @@ export class TacticalAudio {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
     const silent = this.muted || this.ambiencePaused;
-    const rainVol = silent || this.lobbyActive ? 0 : this.sampleRain ? 0.17 : 0.025;
-    const windVol = silent || !this.inStorm ? 0 : 0.14;
-    this.rainGain?.gain.setTargetAtTime(rainVol, now, timeConst);
+    const windVol = silent || !this.inStorm ? 0 : 0.12;
+    this.rainGain?.gain.setTargetAtTime(0, now, timeConst);
     this.windGain?.gain.setTargetAtTime(windVol, now, timeConst);
   }
 
@@ -330,11 +403,11 @@ export class TacticalAudio {
     const key = Math.random() < 0.5 && this.samples.has('footstep2') ? 'footstep2' : 'footstep';
     const buf = this.samples.get(key) ?? this.samples.get('footstep');
     if (!buf) return;
-    const atten = isPlayer ? 1 : Math.max(0, 1 - distMeters / 18);
-    if (!isPlayer && atten <= 0.08) return;
-    const vol = (isPlayer ? 0.28 : 0.18) * atten;
-    const lowpass = isPlayer ? 0 : Math.max(1400, 9000 - distMeters * 220);
-    this.playBuffer(buf, vol, 0.9 + Math.random() * 0.2, lowpass);
+    const atten = isPlayer ? 1 : Math.max(0, 1 - distMeters / 15);
+    if (!isPlayer && atten <= 0.1) return;
+    const vol = (isPlayer ? 0.075 : 0.045) * atten;
+    const lowpass = isPlayer ? 2600 : Math.max(1200, 6200 - distMeters * 220);
+    this.playBuffer(buf, vol, 0.92 + Math.random() * 0.16, lowpass);
   }
 
   public playHitmarker(isKill = false): void {
@@ -422,6 +495,10 @@ export class TacticalAudio {
   public setLobby(active: boolean): void {
     this.lobbyActive = active;
     if (active) {
+      if (this.activeWorldQuip) {
+        this.fadeStopQuip(this.activeWorldQuip, 0.05);
+        this.activeWorldQuip = null;
+      }
       this.pauseAmbience(true);
       this.startLobbyBeds();
     } else {
@@ -439,10 +516,21 @@ export class TacticalAudio {
       case 'start':
       case 'downed':
         return 80;
+      case 'ability':
+        return 60;
       case 'zone':
         return 55;
+      case 'grenade':
+      case 'revive':
+        return 48;
       case 'kill':
-        return 40;
+        return 42;
+      case 'heal':
+      case 'hurt':
+        return 34;
+      case 'reload':
+      case 'taunt':
+        return 26;
       case 'lobby':
         return 25;
       case 'pickup':
@@ -453,12 +541,17 @@ export class TacticalAudio {
   }
 
   private pruneQuips(wallNow: number): void {
-    this.activeQuips = this.activeQuips.filter((q) => wallNow < q.endsAt - 0.02);
+    if (this.activeQuip && wallNow >= this.activeQuip.endsAt - 0.02) {
+      this.activeQuip = null;
+    }
+    if (this.activeWorldQuip && wallNow >= this.activeWorldQuip.endsAt - 0.02) {
+      this.activeWorldQuip = null;
+    }
   }
 
   private fadeStopQuip(
     q: { src: AudioBufferSourceNode; gain: GainNode },
-    fadeSec = 0.08,
+    fadeSec = 0.05,
   ): void {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
@@ -475,72 +568,201 @@ export class TacticalAudio {
       } catch {
         // already stopped
       }
-    }, fadeSec * 1000 + 20);
+    }, fadeSec * 1000 + 15);
   }
 
-  public playQuip(kind: QuipKind, force = false): void {
+  private pickQuipIndex(cls: ClassKey, kind: QuipKind): number {
+    const count = QUIP_COUNTS[kind];
+    if (count <= 1) return 0;
+    const mapKey = `${cls}:${kind}`;
+    const last = this.lastQuipVariant.get(mapKey);
+    let idx = Math.floor(Math.random() * count);
+    if (last !== undefined && idx === last) {
+      idx = (idx + 1 + Math.floor(Math.random() * (count - 1))) % count;
+    }
+    this.lastQuipVariant.set(mapKey, idx);
+    return idx;
+  }
+
+  public playQuip(kind: QuipKind, force = false, cls?: ClassKey): void {
     if (!this.ctx || this.muted) return;
+    const charKey = cls ?? this.currentClass;
     const wallNow = performance.now() / 1000;
     this.pruneQuips(wallNow);
     const priority = this.quipPriorityOf(kind);
-    const playing = this.activeQuips;
 
-    if (!force && wallNow - this.lastQuipAt < this.quipCooldown) return;
+    if (!force) {
+      if (wallNow - this.lastQuipAt < this.quipCooldown) return;
+      if (wallNow < this.lastQuipEndsAt + this.quipMinGap) return;
+    }
 
-    // Soft overlap OK (max 2). A 3rd line must wait unless forced high-prio.
-    if (playing.length >= 2) {
-      const weakest = playing.reduce((a, b) => (a.priority <= b.priority ? a : b));
-      if (!force && priority < weakest.priority + 10) return;
-      this.fadeStopQuip(weakest, 0.1);
-      this.activeQuips = playing.filter((q) => q !== weakest);
-    } else if (playing.length === 1) {
-      // Duck the older line so the new one stays readable.
-      const older = playing[0];
-      if (this.ctx) {
-        const t = this.ctx.currentTime;
-        try {
-          older.gain.gain.cancelScheduledValues(t);
-          older.gain.gain.setTargetAtTime(
-            Math.min(older.gain.gain.value, 0.28),
-            t,
-            0.05,
-          );
-        } catch {
-          // ignore
-        }
+    let delayMs = 0;
+    if (this.activeQuip) {
+      // Strictly single-channel: only interrupt for forced or significantly higher priority lines
+      if (!force && priority < this.activeQuip.priority + 25) return;
+      this.fadeStopQuip(this.activeQuip, 0.05);
+      this.activeQuip = null;
+      delayMs = 65;
+    }
+
+    if (this.pendingQuipTimer !== null) {
+      window.clearTimeout(this.pendingQuipTimer);
+      this.pendingQuipTimer = null;
+    }
+
+    const reqId = ++this.quipReqSeq;
+    const idx = this.pickQuipIndex(charKey, kind);
+    const key = quipSampleKey(charKey, kind, idx);
+    const url = quipSampleUrl(charKey, kind, idx);
+
+    const schedulePlay = (buf: AudioBuffer) => {
+      const startLine = () => {
+        this.pendingQuipTimer = null;
+        if (!this.ctx || this.muted || reqId !== this.quipReqSeq) return;
+        if (kind === 'lobby' && !this.lobbyActive) return;
+        const startWall = performance.now() / 1000;
+        const rate = 0.98 + Math.random() * 0.04;
+        const dur = buf.duration / Math.max(0.5, rate);
+
+        const now = this.ctx.currentTime;
+        const src = this.ctx.createBufferSource();
+        src.buffer = buf;
+        src.playbackRate.setValueAtTime(rate, now);
+        const gain = this.ctx.createGain();
+        const vol = kind === 'lobby' ? 0.62 : kind === 'pickup' ? 0.58 : 0.72;
+        gain.gain.setValueAtTime(vol, now);
+        src.connect(gain);
+        gain.connect(this.ctx.destination);
+        src.start(now);
+        src.stop(now + dur + 0.04);
+
+        const entry = { src, gain, endsAt: startWall + dur, priority };
+        this.activeQuip = entry;
+        this.lastQuipAt = startWall;
+        this.lastQuipEndsAt = startWall + dur;
+        src.onended = () => {
+          if (this.activeQuip === entry) {
+            this.activeQuip = null;
+          }
+        };
+      };
+
+      if (delayMs > 0) {
+        this.pendingQuipTimer = window.setTimeout(startLine, delayMs);
+      } else {
+        startLine();
       }
+    };
+
+    const cached = this.samples.get(key);
+    if (cached) {
+      schedulePlay(cached);
+      return;
     }
 
-    const urls = QUIP_URLS[kind];
-    const candidates: AudioBuffer[] = [];
-    for (let i = 0; i < urls.length; i++) {
-      const buf = this.samples.get(`quip:${kind}:${i}`);
-      if (buf) candidates.push(buf);
+    // First-gesture or uncached class: decode this clip on demand and play if still current
+    void this.fetchAndDecode(key, url).then((buf) => {
+      if (!buf || reqId !== this.quipReqSeq || this.muted) return;
+      if (kind === 'lobby' && !this.lobbyActive) return;
+      delayMs = 0;
+      schedulePlay(buf);
+    });
+  }
+
+  /**
+   * Plays a spatialized voice line for an NPC (squadmate or nearby enemy) on a
+   * dedicated world channel so battlefield chatter stays intelligible and never
+   * collides with the player's own voice line.
+   */
+  public playWorldQuip(
+    cls: ClassKey,
+    kind: QuipKind,
+    distMeters: number,
+    pan = 0,
+    isAlly = false,
+    force = false,
+  ): void {
+    if (!this.ctx || this.muted || this.lobbyActive) return;
+    const maxDist = isAlly ? 48 : 34;
+    const rawAtten = Math.max(0, 1 - distMeters / maxDist);
+    const atten = isAlly ? Math.max(0.36, rawAtten) : rawAtten;
+    if (atten <= 0.1) return;
+
+    const wallNow = performance.now() / 1000;
+    this.pruneQuips(wallNow);
+    const priority = this.quipPriorityOf(kind) + (isAlly ? 8 : 0);
+
+    if (!force) {
+      if (wallNow - this.lastWorldQuipAt < this.worldQuipCooldown) return;
+      if (wallNow < this.lastWorldQuipEndsAt + this.worldQuipMinGap) return;
+      // Avoid talking right on top of the player's own voice unless it's high-priority ally/downed chatter
+      if (this.activeQuip && priority < 55) return;
     }
-    if (!candidates.length) return;
-    const buf = candidates[Math.floor(Math.random() * candidates.length)];
-    const rate = 0.98 + Math.random() * 0.04;
+
+    if (this.activeWorldQuip) {
+      if (!force && priority < this.activeWorldQuip.priority + 20) return;
+      this.fadeStopQuip(this.activeWorldQuip, 0.05);
+      this.activeWorldQuip = null;
+    }
+
+    const idx = this.pickQuipIndex(cls, kind);
+    const key = quipSampleKey(cls, kind, idx);
+    const buf = this.samples.get(key);
+    if (!buf) {
+      // Trigger lazy load for next time without delaying this frame's combat event
+      void this.preloadClassQuips(cls);
+      return;
+    }
+
+    const rate = 0.96 + Math.random() * 0.08;
     const dur = buf.duration / Math.max(0.5, rate);
-
     const now = this.ctx.currentTime;
+
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
     src.playbackRate.setValueAtTime(rate, now);
+
+    const duck = this.activeQuip ? 0.72 : 1.0;
+    const baseVol = isAlly ? 0.56 : 0.52;
+    const vol = baseVol * atten * duck;
+    if (vol <= 0.03) return;
+
     const gain = this.ctx.createGain();
-    const vol = kind === 'lobby' ? 0.58 : kind === 'pickup' ? 0.55 : 0.68;
     gain.gain.setValueAtTime(vol, now);
-    src.connect(gain);
+
+    let tail: AudioNode = src;
+    if (distMeters > 5) {
+      const flt = this.ctx.createBiquadFilter();
+      flt.type = 'lowpass';
+      const cutoff = isAlly
+        ? Math.max(2400, 9500 - distMeters * 130)
+        : Math.max(1500, 9500 - distMeters * 210);
+      flt.frequency.setValueAtTime(cutoff, now);
+      tail.connect(flt);
+      tail = flt;
+    }
+
+    if (typeof this.ctx.createStereoPanner === 'function') {
+      const panner = this.ctx.createStereoPanner();
+      panner.pan.setValueAtTime(Math.max(-0.85, Math.min(0.85, pan)), now);
+      tail.connect(panner);
+      tail = panner;
+    }
+
+    tail.connect(gain);
     gain.connect(this.ctx.destination);
     src.start(now);
     src.stop(now + dur + 0.04);
 
     const entry = { src, gain, endsAt: wallNow + dur, priority };
-    this.activeQuips.push(entry);
+    this.activeWorldQuip = entry;
+    this.lastWorldQuipAt = wallNow;
+    this.lastWorldQuipEndsAt = wallNow + dur;
     src.onended = () => {
-      this.activeQuips = this.activeQuips.filter((q) => q !== entry);
+      if (this.activeWorldQuip === entry) {
+        this.activeWorldQuip = null;
+      }
     };
-
-    this.lastQuipAt = wallNow;
   }
 
   private startLobbyBeds(): void {

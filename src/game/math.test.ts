@@ -74,7 +74,7 @@ test('computeConeRaycastPointsXZ clips flashlight rays against vision-blocking c
   assert.ok(Math.abs(pts[5].x - 9) < 0.05, `Expected center ray clipped at x=9, got ${pts[5].x}`);
 });
 
-test('calculateDamageImpact absorbs 60% into armor and 75% mitigation with shield', () => {
+test('calculateDamageImpact absorbs 60% into armor and applies class shield mitigation', () => {
   const normal = calculateDamageImpact({
     hp: 100,
     armor: 80,
@@ -85,15 +85,29 @@ test('calculateDamageImpact absorbs 60% into armor and 75% mitigation with shiel
   assert.equal(normal.hpAfter, 80);
   assert.equal(normal.downedOrEliminated, false);
 
-  const shielded = calculateDamageImpact({
+  // Default / Assault shield: 55% reduction -> 45 applied (27 armor, 18 hp)
+  const assaultShield = calculateDamageImpact({
     hp: 100,
     armor: 80,
     incomingDamage: 100,
     shieldActive: true,
+    shieldReduction: 0.55,
   });
-  assert.equal(shielded.appliedDamage, 25);
-  assert.equal(shielded.armorAfter, 65);
-  assert.equal(shielded.hpAfter, 90);
+  assert.ok(Math.abs(assaultShield.appliedDamage - 45) < 1e-6);
+  assert.ok(Math.abs(assaultShield.armorAfter - 53) < 1e-6);
+  assert.ok(Math.abs(assaultShield.hpAfter - 82) < 1e-6);
+
+  // Tank fortify: 35% reduction -> 65 applied (39 armor, 26 hp)
+  const tankFortify = calculateDamageImpact({
+    hp: 100,
+    armor: 80,
+    incomingDamage: 100,
+    shieldActive: true,
+    shieldReduction: 0.35,
+  });
+  assert.ok(Math.abs(tankFortify.appliedDamage - 65) < 1e-6);
+  assert.ok(Math.abs(tankFortify.armorAfter - 41) < 1e-6);
+  assert.ok(Math.abs(tankFortify.hpAfter - 74) < 1e-6);
 });
 
 test('evaluateMatchOutcome detects victory when only player squad remains', () => {

@@ -400,7 +400,14 @@ function attachSoldierFxAndWeapons(
   muzzleFlash.visible = false;
   weaponPivot.add(muzzleFlash);
 
-  const shieldColor = classKey === 'medic' ? 0x34d399 : classKey === 'sniper' ? 0xf43f5e : 0x38bdf8;
+  const shieldColor =
+    classKey === 'medic'
+      ? 0x34d399
+      : classKey === 'tank'
+        ? 0x22d3ee
+        : classKey === 'sniper'
+          ? 0x3b82f6
+          : 0xfacc15;
   const shieldDome = new THREE.Mesh(
     new THREE.SphereGeometry(1.18, 18, 14),
     new THREE.MeshBasicMaterial({
@@ -959,13 +966,39 @@ export function createLootMesh(type: LootType, weaponKey?: WeaponKey): LootMeshB
             ? '#f87171'
             : type === 'scope'
               ? '#a855f7'
-              : '#fbbf24';
+              : type === 'stim'
+                ? '#a3e635'
+                : type === 'supply'
+                  ? '#f59e0b'
+                  : type === 'overcharge'
+                    ? '#22d3ee'
+                    : type === 'silencer'
+                      ? '#c084fc'
+                      : '#fbbf24';
 
   const beaconMat = createHoloBeaconMaterial(colorHex);
-  const beacon = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 1.9), beaconMat);
+  const beaconSize = type === 'supply' ? 3.2 : 1.9;
+  const beacon = new THREE.Mesh(new THREE.PlaneGeometry(beaconSize, beaconSize), beaconMat);
   beacon.rotation.x = -Math.PI / 2;
   beacon.position.y = 0.035;
   group.add(beacon);
+
+  // Tall vertical flare pillar on rare Kontraband supply crates so squads contest them
+  if (type === 'supply') {
+    const pillar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.16, 0.42, 8.5, 12, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0xf59e0b,
+        transparent: true,
+        opacity: 0.24,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    pillar.position.y = 4.25;
+    group.add(pillar);
+  }
 
   const iconGroup = new THREE.Group();
   iconGroup.position.y = 0.42;
@@ -1028,6 +1061,59 @@ export function createLootMesh(type: LootType, weaponKey?: WeaponKey): LootMeshB
     wcyl(iconGroup, WPN.glass, 0.075, 0.07, 0.06, 0.2, 0.04, 0);
     wcyl(iconGroup, WPN.glass, 0.055, 0.05, 0.05, -0.2, 0.04, 0);
     wbox(iconGroup, WPN.polymer, 0.12, 0.08, 0.08, 0, -0.04, 0);
+  } else if (type === 'stim') {
+    const canMat = new THREE.MeshStandardMaterial({
+      color: 0x84cc16,
+      emissive: 0x65a30d,
+      emissiveIntensity: 0.55,
+      roughness: 0.22,
+      metalness: 0.65,
+    });
+    const can = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.34, 12), canMat);
+    const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.105, 0.04, 12), WPN.steel);
+    rim.position.y = 0.18;
+    iconGroup.add(can, rim);
+  } else if (type === 'supply') {
+    const goldCase = new THREE.Mesh(
+      new THREE.BoxGeometry(0.86, 0.54, 0.62),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.35, metalness: 0.72 }),
+    );
+    const goldBand = new THREE.Mesh(
+      new THREE.BoxGeometry(0.9, 0.14, 0.66),
+      new THREE.MeshStandardMaterial({
+        color: 0xf59e0b,
+        emissive: 0xd97706,
+        emissiveIntensity: 0.75,
+        roughness: 0.25,
+        metalness: 0.65,
+      }),
+    );
+    iconGroup.add(goldCase, goldBand);
+  } else if (type === 'overcharge') {
+    const cell = new THREE.Mesh(
+      new THREE.BoxGeometry(0.32, 0.42, 0.22),
+      new THREE.MeshStandardMaterial({
+        color: 0x06b6d4,
+        emissive: 0x22d3ee,
+        emissiveIntensity: 0.9,
+        roughness: 0.25,
+        metalness: 0.6,
+      }),
+    );
+    iconGroup.add(cell);
+  } else if (type === 'silencer') {
+    const tube = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.065, 0.065, 0.48, 12),
+      new THREE.MeshStandardMaterial({
+        color: 0x3b2f4a,
+        emissive: 0xa855f7,
+        emissiveIntensity: 0.65,
+        roughness: 0.3,
+        metalness: 0.72,
+      }),
+    );
+    tube.rotation.z = Math.PI / 2;
+    iconGroup.add(tube);
   } else {
     const wModel = buildWeaponSubmodel(weaponKey || 'm4a1');
     wModel.scale.setScalar(0.95);
@@ -1146,4 +1232,144 @@ export function createPerimeterCompound(worldSize: number, textures: ProceduralT
   }
 
   return compound;
+}
+
+/**
+ * Rich, low-draw-call Ostrava industrial yard architecture & ground detailing:
+ * - Painted tarmac roadways, dashed yellow lane stripes, central loading bay circle
+ * - Overhead steel pipe-bridge / crane gantries spanning central lanes (walkable underneath)
+ * - Instanced storm grates, rusted steel pipe stacks & glowing amber warning beacons
+ */
+export function createIndustrialYardDetails(worldSize: number): THREE.Group {
+  const details = new THREE.Group();
+  const half = worldSize / 2;
+
+  // 1. Dark weathered tarmac crossroads
+  const roadMat = new THREE.MeshStandardMaterial({
+    color: 0x171d26,
+    roughness: 0.78,
+    metalness: 0.08,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+  });
+  const roadNS = new THREE.Mesh(new THREE.PlaneGeometry(8.2, worldSize - 6), roadMat);
+  roadNS.rotation.x = -Math.PI / 2;
+  roadNS.position.y = 0.014;
+  roadNS.receiveShadow = true;
+  const roadEW = new THREE.Mesh(new THREE.PlaneGeometry(worldSize - 6, 8.2), roadMat);
+  roadEW.rotation.x = -Math.PI / 2;
+  roadEW.position.y = 0.015;
+  roadEW.receiveShadow = true;
+  details.add(roadNS, roadEW);
+
+  // 2. Central industrial loading bay ring + cross markings
+  const paintYellow = new THREE.MeshStandardMaterial({
+    color: 0xc9962c,
+    roughness: 0.72,
+    metalness: 0.05,
+    transparent: true,
+    opacity: 0.68,
+    depthWrite: false,
+  });
+  const bayRing = new THREE.Mesh(new THREE.RingGeometry(5.2, 5.55, 36), paintYellow);
+  bayRing.rotation.x = -Math.PI / 2;
+  bayRing.position.y = 0.022;
+  const bayInner = new THREE.Mesh(new THREE.RingGeometry(2.1, 2.28, 24), paintYellow);
+  bayInner.rotation.x = -Math.PI / 2;
+  bayInner.position.y = 0.022;
+  details.add(bayRing, bayInner);
+
+  // 3. Instanced dashed yellow road centerlines (single draw call!)
+  const dashGeo = new THREE.PlaneGeometry(0.28, 2.4);
+  dashGeo.rotateX(-Math.PI / 2);
+  const dashPositions: { x: number; z: number; rotY: number }[] = [];
+  for (let d = -half + 8; d <= half - 8; d += 6.2) {
+    if (Math.abs(d) < 7.5) continue;
+    dashPositions.push({ x: 0, z: d, rotY: 0 });
+    dashPositions.push({ x: d, z: 0, rotY: Math.PI / 2 });
+  }
+  const dashInst = new THREE.InstancedMesh(dashGeo, paintYellow, dashPositions.length);
+  const tmpObj = new THREE.Object3D();
+  dashPositions.forEach((p, idx) => {
+    tmpObj.position.set(p.x, 0.021, p.z);
+    tmpObj.rotation.set(0, p.rotY, 0);
+    tmpObj.scale.set(1, 1, 1);
+    tmpObj.updateMatrix();
+    dashInst.setMatrixAt(idx, tmpObj.matrix);
+  });
+  dashInst.instanceMatrix.needsUpdate = true;
+  details.add(dashInst);
+
+  // 4. Instanced recessed iron storm grates along roads (single draw call!)
+  const grateGeo = new THREE.PlaneGeometry(1.35, 1.35);
+  grateGeo.rotateX(-Math.PI / 2);
+  const grateMat = new THREE.MeshStandardMaterial({
+    color: 0x262f3b,
+    roughness: 0.45,
+    metalness: 0.78,
+  });
+  const grateCoords: [number, number][] = [
+    [-3.8, -14], [3.8, -14], [-3.8, 14], [3.8, 14],
+    [-16, -3.8], [-16, 3.8], [16, -3.8], [16, 3.8],
+    [-3.8, -32], [3.8, 32], [-32, 3.8], [32, -3.8],
+  ];
+  const grateInst = new THREE.InstancedMesh(grateGeo, grateMat, grateCoords.length);
+  grateCoords.forEach(([gx, gz], idx) => {
+    tmpObj.position.set(gx, 0.02, gz);
+    tmpObj.rotation.set(0, 0, 0);
+    tmpObj.scale.set(1, 1, 1);
+    tmpObj.updateMatrix();
+    grateInst.setMatrixAt(idx, tmpObj.matrix);
+  });
+  grateInst.instanceMatrix.needsUpdate = true;
+  details.add(grateInst);
+
+  // 5. Overhead steel industrial pipe-bridge gantries (walkable underneath, dramatic silhouettes!)
+  const gantrySteel = new THREE.MeshStandardMaterial({
+    color: 0x2b3440,
+    roughness: 0.44,
+    metalness: 0.72,
+  });
+  const rustPipe = new THREE.MeshStandardMaterial({
+    color: 0x5c3d2e,
+    roughness: 0.65,
+    metalness: 0.48,
+  });
+  const beaconAmber = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+
+  const gantrySpecs: { x: number; z: number; rotY: number; span: number }[] = [
+    { x: 0, z: -18, rotY: 0, span: 11.5 },
+    { x: 0, z: 18, rotY: 0, span: 11.5 },
+    { x: -19, z: 0, rotY: Math.PI / 2, span: 11.5 },
+    { x: 19, z: 0, rotY: Math.PI / 2, span: 11.5 },
+  ];
+  for (const g of gantrySpecs) {
+    const arch = new THREE.Group();
+    arch.position.set(g.x, 0, g.z);
+    arch.rotation.y = g.rotY;
+
+    const legGeo = new THREE.BoxGeometry(0.42, 5.2, 0.42);
+    const legL = new THREE.Mesh(legGeo, gantrySteel);
+    legL.position.set(-g.span / 2, 2.6, 0);
+    const legR = new THREE.Mesh(legGeo, gantrySteel);
+    legR.position.set(g.span / 2, 2.6, 0);
+
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(g.span + 0.6, 0.48, 0.55), gantrySteel);
+    beam.position.set(0, 5.1, 0);
+
+    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, g.span + 0.4, 8), rustPipe);
+    pipe.rotation.z = Math.PI / 2;
+    pipe.position.set(0, 5.52, 0.12);
+
+    // Subtle amber industrial clearance beacons on gantry top
+    const lampL = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 6), beaconAmber);
+    lampL.position.set(-g.span / 2, 5.42, 0);
+    const lampR = lampL.clone();
+    lampR.position.x = g.span / 2;
+
+    arch.add(legL, legR, beam, pipe, lampL, lampR);
+    details.add(arch);
+  }
+
+  return details;
 }

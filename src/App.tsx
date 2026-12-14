@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { TacticalGameEngine } from './game/engine';
 import { loadRecords } from './game/records';
 import { loadQuaterniusAssets } from './game/quaterniusAssets';
-import type { ClassKey, HudSnapshot, SavedRecords, ScopeLevel } from './game/types';
+import type { ClassKey, HudSnapshot, MapKey, SavedRecords, ScopeLevel, TimeOfDay } from './game/types';
 import { TitleScreen } from './components/TitleScreen';
 import { GameHUD } from './components/GameHUD';
 import { LoadingScreen } from './components/LoadingScreen';
@@ -40,6 +40,8 @@ export default function App() {
   const matchLoadGenRef = useRef(0);
 
   const [selectedClass, setSelectedClass] = useState<ClassKey>('assault');
+  const [selectedMap, setSelectedMap] = useState<MapKey>('yard');
+  const [selectedTimeOfDay, setSelectedTimeOfDay] = useState<TimeOfDay>('night');
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [records, setRecords] = useState<SavedRecords>(() => loadRecords());
   /** Covers match rebuild gap so TitleScreen does not freeze without feedback */
@@ -100,8 +102,18 @@ export default function App() {
       engineRef.current = engine;
 
       const params = new URLSearchParams(window.location.search);
+      const paramMap = params.get('map') === 'dov' ? 'dov' : 'yard';
+      const paramTime: TimeOfDay = params.get('time') === 'day' ? 'day' : 'night';
+      if (paramMap === 'dov') {
+        setSelectedMap('dov');
+        engine.setSelectedMap('dov');
+      }
+      if (paramTime === 'day') {
+        setSelectedTimeOfDay('day');
+        engine.setTimeOfDay('day');
+      }
       if (params.get('autostart') === '1') {
-        engine.startMatch('assault');
+        engine.startMatch('assault', paramMap, paramTime);
       }
     })();
 
@@ -117,6 +129,16 @@ export default function App() {
     engineRef.current?.setSelectedClass(cls);
   }, []);
 
+  const handleSelectMap = useCallback((mapKey: MapKey) => {
+    setSelectedMap(mapKey);
+    engineRef.current?.setSelectedMap(mapKey);
+  }, []);
+
+  const handleSelectTimeOfDay = useCallback((timeOfDay: TimeOfDay) => {
+    setSelectedTimeOfDay(timeOfDay);
+    engineRef.current?.setTimeOfDay(timeOfDay);
+  }, []);
+
   const handleStart = useCallback(() => {
     const engine = engineRef.current;
     if (!engine || matchLoading) return;
@@ -129,7 +151,7 @@ export default function App() {
       requestAnimationFrame(() => {
         if (matchLoadGenRef.current !== gen) return;
         try {
-          engine.startMatch(selectedClass);
+          engine.startMatch(selectedClass, selectedMap, selectedTimeOfDay);
         } finally {
           if (matchLoadGenRef.current === gen) {
             setMatchLoading(false);
@@ -137,7 +159,7 @@ export default function App() {
         }
       });
     });
-  }, [selectedClass, matchLoading]);
+  }, [selectedClass, selectedMap, selectedTimeOfDay, matchLoading]);
 
   const handleMinimapRef = useCallback((canvas: HTMLCanvasElement | null) => {
     engineRef.current?.setMinimapCanvas(canvas);
@@ -149,6 +171,16 @@ export default function App() {
   const handleReload = useCallback(() => engineRef.current?.triggerReload(), []);
   const handleMedkit = useCallback(() => engineRef.current?.triggerMedkit(), []);
   const handleGrenade = useCallback(() => engineRef.current?.triggerGrenade(), []);
+  const handleGrenadeAimPreview = useCallback(
+    (active: boolean, screenX = 0, screenY = 1, power = 0) =>
+      engineRef.current?.setGrenadeAimPreview(active, screenX, screenY, power),
+    [],
+  );
+  const handleGrenadeAimThrow = useCallback(
+    (screenX: number, screenY: number, power: number) =>
+      engineRef.current?.triggerGrenadeInScreenDir(screenX, screenY, power),
+    [],
+  );
   const handleAbility = useCallback(() => engineRef.current?.triggerAbility(), []);
   const handleSwitchWeapon = useCallback((slot?: 0 | 1) => engineRef.current?.triggerSwitchWeapon(slot), []);
   const handlePickup = useCallback(() => engineRef.current?.triggerPickup(), []);
@@ -168,8 +200,12 @@ export default function App() {
       {hud && hud.phase === 'title' && !matchLoading && (
         <TitleScreen
           selectedClass={selectedClass}
+          selectedMap={selectedMap}
+          selectedTimeOfDay={selectedTimeOfDay}
           isTouchDevice={hud.isTouchDevice}
           onSelectClass={handleSelectClass}
+          onSelectMap={handleSelectMap}
+          onSelectTimeOfDay={handleSelectTimeOfDay}
           onStart={handleStart}
           onOrbitOperator={(delta) => engineRef.current?.orbitTitleOperator(delta)}
         />
@@ -185,6 +221,8 @@ export default function App() {
           onReload={handleReload}
           onMedkit={handleMedkit}
           onGrenade={handleGrenade}
+          onGrenadeAimPreview={handleGrenadeAimPreview}
+          onGrenadeAimThrow={handleGrenadeAimThrow}
           onAbility={handleAbility}
           onSwitchWeapon={handleSwitchWeapon}
           onPickup={handlePickup}

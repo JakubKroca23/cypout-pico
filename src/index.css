@@ -320,26 +320,69 @@
 }
 
 /*
- * Landscape phones are often wider than Tailwind `sm` (640px) but short.
- * Size the combat column by viewport height so it clears the radar.
+ * Ergonomic bottom-right quarter-circle arc for combat buttons.
+ * Radius R is sized so chord distance (0.518 * R) always leaves a clear ~0.9rem gap.
  */
-.ez-combat-stack {
-  gap: 0.45rem;
+.ez-combat-arc {
+  --arc-r: 7.4rem;
+  --anchor-sz: 3.6rem;
+  --btn-sz: 2.85rem;
+  --grenade-sz: 3.1rem;
+  width: calc(var(--arc-r) + var(--btn-sz) + 0.5rem);
+  height: calc(var(--arc-r) + var(--btn-sz) + 2.6rem);
+  margin-bottom: env(safe-area-inset-bottom, 0px);
 }
 
-.ez-combat-btn {
-  width: 2.65rem;
-  height: 2.65rem;
+.ez-arc-anchor {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: var(--anchor-sz);
+  height: var(--anchor-sz);
 }
 
-.ez-combat-btn--reload {
-  width: 2.95rem;
-  height: 2.95rem;
+.ez-arc-btn {
+  position: absolute;
+  width: var(--btn-sz);
+  height: var(--btn-sz);
 }
 
-.ez-combat-auto {
-  height: 1.7rem;
-  padding-inline: 0.5rem;
+.ez-arc-btn--grenade {
+  width: var(--grenade-sz);
+  height: var(--grenade-sz);
+}
+
+/* 0° (bottom edge, left of Ability) */
+.ez-arc-pos--reload {
+  right: calc(var(--arc-r) * 1.0);
+  bottom: 0.2rem;
+}
+
+/* 30° along quarter-circle arc */
+.ez-arc-pos--grenade {
+  right: calc(var(--arc-r) * 0.866);
+  bottom: calc(var(--arc-r) * 0.5);
+}
+
+/* 60° along quarter-circle arc */
+.ez-arc-pos--medkit {
+  right: calc(var(--arc-r) * 0.5);
+  bottom: calc(var(--arc-r) * 0.866);
+}
+
+/* 90° (right edge, straight above Ability) */
+.ez-arc-pos--melee {
+  right: 0.2rem;
+  bottom: calc(var(--arc-r) * 1.0);
+}
+
+/* AUTO pill tucked cleanly above Melee along right edge */
+.ez-arc-auto {
+  position: absolute;
+  right: 0;
+  bottom: calc(var(--arc-r) * 1.0 + var(--btn-sz) + 0.65rem);
+  height: 1.75rem;
+  padding-inline: 0.6rem;
   font-size: 10px;
 }
 
@@ -349,23 +392,16 @@
 }
 
 @media (min-height: 480px) {
-  .ez-combat-stack {
-    gap: 0.6rem;
+  .ez-combat-arc {
+    --arc-r: 8.4rem;
+    --anchor-sz: 4.1rem;
+    --btn-sz: 3.25rem;
+    --grenade-sz: 3.5rem;
   }
 
-  .ez-combat-btn {
-    width: 3.25rem;
-    height: 3.25rem;
-  }
-
-  .ez-combat-btn--reload {
-    width: 3.75rem;
-    height: 3.75rem;
-  }
-
-  .ez-combat-auto {
-    height: 2.05rem;
-    padding-inline: 0.6rem;
+  .ez-arc-auto {
+    height: 1.95rem;
+    padding-inline: 0.7rem;
     font-size: 11px;
   }
 
@@ -376,18 +412,11 @@
 }
 
 @media (min-height: 700px) {
-  .ez-combat-stack {
-    gap: 0.7rem;
-  }
-
-  .ez-combat-btn {
-    width: 3.55rem;
-    height: 3.55rem;
-  }
-
-  .ez-combat-btn--reload {
-    width: 4.1rem;
-    height: 4.1rem;
+  .ez-combat-arc {
+    --arc-r: 9.2rem;
+    --anchor-sz: 4.5rem;
+    --btn-sz: 3.55rem;
+    --grenade-sz: 3.85rem;
   }
 
   .ez-minimap {

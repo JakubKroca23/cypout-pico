@@ -26,6 +26,9 @@ const LOOT_URL: Partial<Record<LootType, string>> = {
   ammo: '/assets/quaternius/loot/loot_ammo.glb',
   grenade: '/assets/quaternius/loot/loot_grenade.glb',
   scope: '/assets/quaternius/loot/loot_scope.glb',
+  stim: '/assets/quaternius/loot/loot_can.glb',
+  overcharge: '/assets/quaternius/loot/loot_battery.glb',
+  silencer: '/assets/quaternius/loot/loot_silencer.glb',
 };
 
 export interface QuaterniusCharTemplate {
@@ -101,11 +104,145 @@ function markQuaterniusMesh(mesh: THREE.Mesh, cloneGeo: boolean): void {
   }
 }
 
+function ensureBoxUVs(geo: THREE.BufferGeometry): void {
+  if (geo.getAttribute('uv')) return;
+  const pos = geo.getAttribute('position');
+  if (!pos) return;
+  const norm = geo.getAttribute('normal');
+  const uvs = new Float32Array(pos.count * 2);
+  const scale = 1.65;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const nx = norm ? Math.abs(norm.getX(i)) : 0;
+    const ny = norm ? Math.abs(norm.getY(i)) : 0;
+    const nz = norm ? Math.abs(norm.getZ(i)) : 1;
+    let u = 0;
+    let v = 0;
+    if (ny >= nx && ny >= nz) {
+      u = x * scale;
+      v = z * scale;
+    } else if (nx >= ny && nx >= nz) {
+      u = z * scale;
+      v = y * scale;
+    } else {
+      u = x * scale;
+      v = y * scale;
+    }
+    uvs[i * 2] = u;
+    uvs[i * 2 + 1] = v;
+  }
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+}
+
+interface CharPbrTextures {
+  fabricBump: THREE.CanvasTexture;
+  fabricRough: THREE.CanvasTexture;
+  kevlarBump: THREE.CanvasTexture;
+  kevlarRough: THREE.CanvasTexture;
+  metalBump: THREE.CanvasTexture;
+}
+
+let cachedCharTextures: CharPbrTextures | null = null;
+
+function getCharPbrTextures(): CharPbrTextures | null {
+  if (cachedCharTextures) return cachedCharTextures;
+  if (typeof document === 'undefined') return null;
+
+  const makeTex = (draw: (ctx: CanvasRenderingContext2D, s: number) => void, repeat = 3): THREE.CanvasTexture => {
+    const s = 128;
+    const c = document.createElement('canvas');
+    c.width = s;
+    c.height = s;
+    const ctx = c.getContext('2d')!;
+    draw(ctx, s);
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(repeat, repeat);
+    tex.needsUpdate = true;
+    return tex;
+  };
+
+  // Ripstop tactical fabric weave
+  const fabricBump = makeTex((ctx, s) => {
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, s, s);
+    for (let y = 0; y < s; y += 4) {
+      ctx.fillStyle = y % 16 === 0 ? '#a8a8a8' : '#8c8c8c';
+      ctx.fillRect(0, y, s, 1);
+    }
+    for (let x = 0; x < s; x += 4) {
+      ctx.fillStyle = x % 16 === 0 ? '#a6a6a6' : '#747474';
+      ctx.fillRect(x, 0, 1, s);
+    }
+    // Subtle organic grain
+    for (let i = 0; i < 600; i++) {
+      const v = 110 + ((i * 37) % 36);
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.fillRect((i * 53) % s, (i * 97) % s, 2, 2);
+    }
+  }, 4);
+
+  const fabricRough = makeTex((ctx, s) => {
+    ctx.fillStyle = '#b4b4b4';
+    ctx.fillRect(0, 0, s, s);
+    for (let y = 0; y < s; y += 16) {
+      ctx.fillStyle = '#9e9e9e';
+      ctx.fillRect(0, y, s, 2);
+      ctx.fillRect(y, 0, 2, s);
+    }
+  }, 4);
+
+  // Ballistic Kevlar / carbon hex weave
+  const kevlarBump = makeTex((ctx, s) => {
+    ctx.fillStyle = '#686868';
+    ctx.fillRect(0, 0, s, s);
+    for (let y = 0; y < s; y += 8) {
+      for (let x = 0; x < s; x += 8) {
+        const shift = (y / 8) % 2 === 0 ? 0 : 4;
+        ctx.fillStyle = '#a4a4a4';
+        ctx.fillRect((x + shift) % s, y, 4, 4);
+        ctx.fillStyle = '#505050';
+        ctx.fillRect((x + shift + 4) % s, y + 4, 4, 4);
+      }
+    }
+  }, 5);
+
+  const kevlarRough = makeTex((ctx, s) => {
+    ctx.fillStyle = '#7c7c7c';
+    ctx.fillRect(0, 0, s, s);
+    for (let y = 0; y < s; y += 8) {
+      for (let x = 0; x < s; x += 8) {
+        ctx.fillStyle = (x + y) % 16 === 0 ? '#5c5c5c' : '#969696';
+        ctx.fillRect(x, y, 4, 4);
+      }
+    }
+  }, 5);
+
+  // Brushed armor steel
+  const metalBump = makeTex((ctx, s) => {
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, s, s);
+    for (let i = 0; i < 180; i++) {
+      const y = (i * 29) % s;
+      const v = 100 + ((i * 19) % 55);
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.fillRect(0, y, s, 1);
+    }
+  }, 2);
+
+  cachedCharTextures = { fabricBump, fabricRough, kevlarBump, kevlarRough, metalBump };
+  return cachedCharTextures;
+}
+
 function protectTemplateGeometries(root: THREE.Object3D): void {
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh) return;
     if (mesh.geometry) {
+      ensureBoxUVs(mesh.geometry);
       protectedGeoIds.add(mesh.geometry.uuid);
       mesh.userData.fromQuaternius = true;
       mesh.frustumCulled = false;
@@ -396,38 +533,81 @@ export interface QuaterniusSoldierParts {
 
 interface ClassTintKit {
   uniform: number;
+  pants: number;
   vest: number;
   helmet: number;
   accent: number;
+  visor: number;
+  iris: number;
 }
 
-const SKIN_TONE = 0xc49a78;
-const SKIN_TONE_DEEP = 0xa87858;
+const SKIN_TONE = 0xd6a682;
+const SKIN_TONE_DEEP = 0xb88460;
 
 function classTintKit(classKey: ClassKey, isAlly: boolean, teamId: number): ClassTintKit {
   if (!isAlly) {
     const enemyUniform =
-      teamId === 1 ? 0xc45a48 : teamId === 2 ? 0xb89050 : teamId === 3 ? 0x9868a8 : 0xb89840;
+      teamId === 1 ? 0x7c3a32 : teamId === 2 ? 0x765d3c : teamId === 3 ? 0x654672 : 0x6e5b38;
     return {
       uniform: enemyUniform,
-      vest: 0x2a1e1a,
-      helmet: 0x7a4838,
-      accent: 0xff3333,
+      pants: 0x423836,
+      vest: 0x322927,
+      helmet: 0x52342c,
+      accent: 0xef4444,
+      visor: 0xff3b3b,
+      iris: 0x5a2a24,
     };
   }
   if (classKey === 'medic') {
-    return { uniform: 0x2db87a, vest: 0xe8f5ec, helmet: 0x1a5a44, accent: 0xe02020 };
+    // Socka: faded shabby tracksuit grey-green + worn sweatpants
+    return {
+      uniform: 0x62706b,
+      pants: 0x6e665c,
+      vest: 0x454c54,
+      helmet: 0x574c46,
+      accent: 0x34d399,
+      visor: 0x34d399,
+      iris: 0x4f5a4a,
+    };
   }
   if (classKey === 'tank') {
-    return { uniform: 0x4a6a90, vest: 0x0e141c, helmet: 0x1c2838, accent: 0xf0a010 };
+    // Pikožrout: grimy street hoodie + washed denim/cargo pants + glowing cyan piko energy
+    return {
+      uniform: 0x524c46,
+      pants: 0x546274,
+      vest: 0x383430,
+      helmet: 0x3e3934,
+      accent: 0x22d3ee,
+      visor: 0x22d3ee,
+      iris: 0x155e75,
+    };
   }
   if (classKey === 'sniper') {
-    return { uniform: 0x7a6238, vest: 0x18140c, helmet: 0x322818, accent: 0x8aba28 };
+    // Chachar: dark streetwear hoodie + slate pants + Baník blue/white accents
+    return {
+      uniform: 0x3a4c64,
+      pants: 0x465468,
+      vest: 0x2a3342,
+      helmet: 0x2b394f,
+      accent: 0x3b82f6,
+      visor: 0x60a5fa,
+      iris: 0x334e68,
+    };
   }
-  return { uniform: 0x4a8a38, vest: 0x141c12, helmet: 0x2e4a28, accent: 0x20b0f0 };
+  // Havíř: dark blue-slate miner overalls (montérky) + bright yellow miner hard-hat
+  return {
+    uniform: 0x36485e,
+    pants: 0x3e526a,
+    vest: 0x2c3644,
+    helmet: 0xeab308,
+    accent: 0xfacc15,
+    visor: 0xfef08a,
+    iris: 0x3b4e5c,
+  };
 }
 
 function tintClassMaterials(root: THREE.Object3D, kit: ClassTintKit): void {
+  const pbr = getCharPbrTextures();
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh) return;
@@ -438,102 +618,605 @@ function tintClassMaterials(root: THREE.Object3D, kit: ClassTintKit): void {
       const name = (mat.name || '').toLowerCase();
       if (name === 'face' || name === 'skin') {
         mat.color.setHex(name === 'face' ? SKIN_TONE : SKIN_TONE_DEEP);
-        mat.emissive.setHex(0x000000);
-        mat.emissiveIntensity = 0;
+        mat.emissive.setHex(0x28140a);
+        mat.emissiveIntensity = 0.08;
         mat.metalness = 0.02;
-        mat.roughness = 0.72;
+        mat.roughness = 0.68;
+        mat.bumpMap = null;
+        mat.roughnessMap = null;
       } else if (name === 'hair') {
-        mat.color.setHex(0x3a2818);
-        mat.roughness = 0.85;
-        mat.metalness = 0.02;
+        mat.color.setHex(0x3a2a1c);
+        mat.roughness = 0.84;
+        mat.metalness = 0.04;
       } else if (name === 'main') {
         mat.color.setHex(kit.uniform);
-        mat.emissive.setHex(kit.accent);
+        mat.emissive.setHex(kit.uniform);
         mat.emissiveIntensity = 0.14;
-        mat.roughness = 0.55;
-        mat.metalness = 0.12;
-      } else if (name === 'helmet' || name === 'darkgreen' || name === 'brown') {
+        mat.roughness = 0.72;
+        mat.metalness = 0.06;
+        if (pbr) {
+          mat.bumpMap = pbr.fabricBump;
+          mat.bumpScale = 0.032;
+          mat.roughnessMap = pbr.fabricRough;
+        }
+      } else if (name === 'helmet') {
         mat.color.setHex(kit.helmet);
-        mat.emissive.setHex(0x000000);
-        mat.emissiveIntensity = 0;
-        mat.metalness = 0.32;
-        mat.roughness = 0.42;
-      } else if (name === 'black' || name === 'grey' || name === 'gray') {
+        mat.emissive.setHex(kit.helmet);
+        mat.emissiveIntensity = 0.08;
+        mat.metalness = 0.28;
+        mat.roughness = 0.36;
+        if (pbr) {
+          mat.bumpMap = pbr.kevlarBump;
+          mat.bumpScale = 0.022;
+          mat.roughnessMap = pbr.kevlarRough;
+        }
+      } else if (name === 'darkgreen' || name === 'brown' || name === 'grey' || name === 'gray') {
+        // Leg / pants materials across Quaternius character packs — keep clearly readable matte fabric!
+        mat.color.setHex(kit.pants);
+        mat.emissive.setHex(kit.pants);
+        mat.emissiveIntensity = 0.14;
+        mat.metalness = 0.06;
+        mat.roughness = 0.78;
+        if (pbr) {
+          mat.bumpMap = pbr.fabricBump;
+          mat.bumpScale = 0.028;
+          mat.roughnessMap = pbr.fabricRough;
+        }
+      } else if (name === 'black') {
+        // Boots / belts / trim — readable charcoal leather, never invisible pitch-black
         mat.color.setHex(kit.vest);
-        mat.metalness = 0.4;
-        mat.roughness = 0.45;
-        mat.emissive.setHex(0x000000);
-        mat.emissiveIntensity = 0;
+        mat.emissive.setHex(kit.vest);
+        mat.emissiveIntensity = 0.12;
+        mat.metalness = 0.14;
+        mat.roughness = 0.62;
+        if (pbr) {
+          mat.bumpMap = pbr.kevlarBump;
+          mat.bumpScale = 0.024;
+          mat.roughnessMap = pbr.kevlarRough;
+        }
       } else if (name === 'details') {
         mat.color.setHex(kit.accent);
         mat.emissive.setHex(kit.accent);
-        mat.emissiveIntensity = 0.35;
+        mat.emissiveIntensity = 0.55;
+        mat.metalness = 0.35;
+        mat.roughness = 0.28;
       }
+      mat.envMapIntensity = 1.45;
       mat.needsUpdate = true;
     }
   });
 }
 
-function makeEye(): THREE.Group {
+function makeGearMesh(
+  geo: THREE.BufferGeometry,
+  mat: THREE.Material,
+  castShadow: boolean,
+): THREE.Mesh {
+  const m = new THREE.Mesh(geo, mat);
+  m.castShadow = castShadow;
+  m.receiveShadow = true;
+  return m;
+}
+
+function makeEye(irisColor: number, manic = false): THREE.Group {
   const eye = new THREE.Group();
   eye.name = 'ExpressiveEye';
 
-  // Mostly dark sclera + big black pupil — readable without neon glow.
-  const white = new THREE.Mesh(
-    new THREE.SphereGeometry(0.052, 12, 10),
+  const sclera = new THREE.Mesh(
+    new THREE.SphereGeometry(manic ? 0.082 : 0.048, 14, 12),
     new THREE.MeshStandardMaterial({
-      color: 0x2a2420,
-      roughness: 0.55,
-      metalness: 0.05,
-      emissive: 0x000000,
-      emissiveIntensity: 0,
+      color: manic ? 0xfee2e2 : 0xe6e0d6,
+      roughness: 0.2,
+      metalness: 0.02,
+      emissive: manic ? 0x450a0a : 0x000000,
+      emissiveIntensity: manic ? 0.16 : 0,
     }),
   );
-  const iris = new THREE.Mesh(
-    new THREE.SphereGeometry(0.036, 12, 10),
-    new THREE.MeshStandardMaterial({
-      color: 0x1a1410,
-      roughness: 0.4,
-      metalness: 0.08,
-      emissive: 0x000000,
-      emissiveIntensity: 0,
-    }),
-  );
-  iris.position.z = 0.028;
-  const pupil = new THREE.Mesh(
-    new THREE.SphereGeometry(0.024, 10, 8),
-    new THREE.MeshStandardMaterial({
-      color: 0x030304,
-      roughness: 0.35,
-      metalness: 0.05,
-    }),
-  );
-  pupil.position.z = 0.042;
-  const highlight = new THREE.Mesh(
-    new THREE.SphereGeometry(0.007, 8, 6),
-    new THREE.MeshBasicMaterial({ color: 0xd8d0c4 }),
-  );
-  highlight.position.set(0.01, 0.012, 0.055);
+  sclera.scale.set(manic ? 1.18 : 1.05, manic ? 1.16 : 0.84, manic ? 0.78 : 0.72);
 
-  eye.add(white, iris, pupil, highlight);
+  const iris = new THREE.Mesh(
+    new THREE.SphereGeometry(manic ? 0.064 : 0.032, 14, 12),
+    new THREE.MeshStandardMaterial({
+      color: irisColor,
+      roughness: 0.15,
+      metalness: 0.08,
+      emissive: manic ? 0x22d3ee : 0x000000,
+      emissiveIntensity: manic ? 0.55 : 0,
+    }),
+  );
+  iris.position.z = manic ? 0.028 : 0.02;
+
+  // Massive blown-out jet-black dilated pupil for Pikožrout!
+  const pupil = new THREE.Mesh(
+    new THREE.SphereGeometry(manic ? 0.056 : 0.019, 12, 10),
+    new THREE.MeshStandardMaterial({
+      color: 0x020305,
+      roughness: 0.08,
+      metalness: 0.05,
+    }),
+  );
+  pupil.position.z = manic ? 0.044 : 0.034;
+
+  const highlight = new THREE.Mesh(
+    new THREE.SphereGeometry(manic ? 0.013 : 0.008, 8, 6),
+    new THREE.MeshBasicMaterial({ color: 0xffffff }),
+  );
+  highlight.position.set(manic ? 0.02 : 0.012, manic ? 0.022 : 0.013, manic ? 0.088 : 0.044);
+
+  eye.add(sclera, iris, pupil, highlight);
+  if (manic) {
+    const highlight2 = new THREE.Mesh(
+      new THREE.SphereGeometry(0.007, 6, 6),
+      new THREE.MeshBasicMaterial({ color: 0x67e8f9 }),
+    );
+    highlight2.position.set(-0.018, -0.016, 0.086);
+    eye.add(highlight2);
+  }
   return eye;
 }
 
-/** Quaternius packs have blank faces — bolt expressive eyes onto the Head bone. */
-function attachExpressiveEyes(modelRoot: THREE.Object3D, classKey: ClassKey): void {
+/**
+ * Attach authentic Ostrava character faces & headgear onto the Head bone:
+ * - Havíř (assault): yellow miner hard-hat with brim + glowing warm headlamp + coal smudge
+ * - Socka (medic): shabby knit beanie (kulich) + tired eyes + lit cigarette
+ * - Perníkář (tank): wide manic bloodshot eyes + spiky messy hair + crooked cracked shades
+ * - Chachar (sniper): dark balaclava + sleek street shades
+ */
+function attachTacticalHeadgear(
+  modelRoot: THREE.Object3D,
+  classKey: ClassKey,
+  kit: ClassTintKit,
+  castShadow: boolean,
+): void {
   const head = modelRoot.getObjectByName('Head');
   if (!head) return;
 
-  // Head-local: face sits ~ (0, 0.45, 0.45); sniper hood sits slightly lower.
-  const y = classKey === 'sniper' ? 0.34 : 0.41;
-  const z = classKey === 'sniper' ? 0.42 : 0.5;
-  const x = 0.095;
+  const pbr = getCharPbrTextures();
+  const darkMetal = new THREE.MeshStandardMaterial({
+    color: 0x1b222c,
+    roughness: 0.3,
+    metalness: 0.82,
+    bumpMap: pbr?.metalBump ?? null,
+    bumpScale: 0.015,
+  });
+  const visorMat = new THREE.MeshStandardMaterial({
+    color: kit.visor,
+    emissive: kit.visor,
+    emissiveIntensity: 0.75,
+    roughness: 0.14,
+    metalness: 0.45,
+    transparent: true,
+    opacity: 0.85,
+  });
+  const browMat = new THREE.MeshStandardMaterial({ color: 0x261a12, roughness: 0.85, metalness: 0.02 });
+  const maskMat = new THREE.MeshStandardMaterial({
+    color: 0x181c22,
+    roughness: 0.82,
+    metalness: 0.04,
+    bumpMap: pbr?.fabricBump ?? null,
+    bumpScale: 0.024,
+  });
 
-  const left = makeEye();
+  const y = classKey === 'sniper' ? 0.34 : 0.41;
+  const z = classKey === 'sniper' ? 0.42 : 0.49;
+  const isManic = classKey === 'tank';
+  const x = isManic ? 0.112 : 0.098;
+
+  // Eyes & eyebrows tailored per persona
+  const left = makeEye(kit.iris, isManic);
   left.position.set(-x, y, z);
-  const right = makeEye();
+  const right = makeEye(kit.iris, isManic);
   right.position.set(x, y, z);
   head.add(left, right);
+
+  const browL = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.025, 0.032), browMat);
+  browL.position.set(-x, y + (isManic ? 0.088 : 0.062), z + 0.022);
+  browL.rotation.z = classKey === 'medic' ? 0.12 : isManic ? -0.26 : -0.14;
+  const browR = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.025, 0.032), browMat);
+  browR.position.set(x, y + (isManic ? 0.088 : 0.062), z + 0.022);
+  browR.rotation.z = classKey === 'medic' ? -0.06 : isManic ? 0.26 : 0.14;
+  head.add(browL, browR);
+
+  if (classKey === 'assault') {
+    // === HAVÍŘ: Yellow miner hard-hat (přilba) + brim + glowing miner headlamp + coal smudge ===
+    const hardHatMat = new THREE.MeshStandardMaterial({
+      color: kit.helmet,
+      roughness: 0.28,
+      metalness: 0.18,
+    });
+    const dome = makeGearMesh(
+      new THREE.SphereGeometry(0.41, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.56),
+      hardHatMat,
+      castShadow,
+    );
+    dome.position.set(0, y + 0.14, 0.02);
+    const ridge = makeGearMesh(new THREE.BoxGeometry(0.11, 0.12, 0.68), hardHatMat, castShadow);
+    ridge.position.set(0, y + 0.48, 0.02);
+    const brim = makeGearMesh(new THREE.CylinderGeometry(0.45, 0.46, 0.04, 16), hardHatMat, castShadow);
+    brim.position.set(0, y + 0.15, 0.06);
+    brim.scale.set(0.95, 1, 1.15);
+
+    // Glowing miner headlamp mounted right on front of hard-hat
+    const lampBody = makeGearMesh(new THREE.CylinderGeometry(0.085, 0.095, 0.13, 12), darkMetal, castShadow);
+    lampBody.rotation.x = Math.PI / 2;
+    lampBody.position.set(0, y + 0.28, z + 0.04);
+    const lampGlow = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.068, 0.068, 0.03, 12),
+      new THREE.MeshStandardMaterial({
+        color: 0xfffbeb,
+        emissive: 0xfef08a,
+        emissiveIntensity: 1.8,
+        roughness: 0.08,
+      }),
+    );
+    lampGlow.rotation.x = Math.PI / 2;
+    lampGlow.position.set(0, y + 0.28, z + 0.11);
+
+    // Coal soot smudges on cheeks
+    const sootMat = new THREE.MeshStandardMaterial({ color: 0x1c1917, roughness: 0.95, transparent: true, opacity: 0.65 });
+    const smudgeL = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.055, 0.02), sootMat);
+    smudgeL.position.set(-0.14, y - 0.09, z + 0.01);
+    smudgeL.rotation.z = 0.22;
+    const smudgeR = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.045, 0.02), sootMat);
+    smudgeR.position.set(0.13, y - 0.11, z + 0.01);
+    smudgeR.rotation.z = -0.18;
+
+    head.add(dome, ridge, brim, lampBody, lampGlow, smudgeL, smudgeR);
+  } else if (classKey === 'medic') {
+    // === SOCKA: Worn knit beanie (kulich) + lit cigarette in mouth ===
+    const beanieMat = new THREE.MeshStandardMaterial({
+      color: 0x57534e,
+      roughness: 0.94,
+      metalness: 0.02,
+      bumpMap: pbr?.fabricBump ?? null,
+      bumpScale: 0.045,
+    });
+    const stripeMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.9 });
+    const beanieTop = makeGearMesh(
+      new THREE.SphereGeometry(0.39, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.58),
+      beanieMat,
+      castShadow,
+    );
+    beanieTop.position.set(0, y + 0.15, 0.0);
+    beanieTop.scale.set(1, 1.18, 1);
+    const beanieCuff = makeGearMesh(new THREE.TorusGeometry(0.37, 0.068, 8, 16), beanieMat, castShadow);
+    beanieCuff.rotation.x = Math.PI / 2;
+    beanieCuff.position.set(0, y + 0.16, 0.01);
+    const beanieStripe = makeGearMesh(new THREE.TorusGeometry(0.38, 0.024, 6, 16), stripeMat, false);
+    beanieStripe.rotation.x = Math.PI / 2;
+    beanieStripe.position.set(0, y + 0.23, 0.01);
+    const pom = makeGearMesh(new THREE.SphereGeometry(0.08, 8, 6), beanieMat, castShadow);
+    pom.position.set(0, y + 0.62, -0.04);
+
+    // Lit cigarette sticking out of mouth corner
+    const cigPaper = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.014, 0.014, 0.14, 6),
+      new THREE.MeshStandardMaterial({ color: 0xf5f5f4, roughness: 0.85 }),
+    );
+    cigPaper.rotation.x = Math.PI / 2;
+    cigPaper.rotation.z = -0.22;
+    cigPaper.position.set(0.09, y - 0.17, z + 0.06);
+    const cigEmber = new THREE.Mesh(
+      new THREE.SphereGeometry(0.018, 6, 6),
+      new THREE.MeshStandardMaterial({ color: 0xff4500, emissive: 0xf97316, emissiveIntensity: 2.0 }),
+    );
+    cigEmber.position.set(0.11, y - 0.17, z + 0.13);
+
+    head.add(beanieTop, beanieCuff, beanieStripe, pom, cigPaper, cigEmber);
+  } else if (classKey === 'tank') {
+    // === PERNÍKÁŘ (NA PIKU): Spiky manic hair tufts + crooked dark street shades pushed up + jaw gritted ===
+    const hairMat = new THREE.MeshStandardMaterial({ color: 0x261d15, roughness: 0.9 });
+    const spikes: [number, number, number, number, number][] = [
+      [-0.14, y + 0.36, 0.12, 0.2, 0.35],
+      [0.0, y + 0.42, 0.16, -0.1, 0.0],
+      [0.16, y + 0.35, 0.1, 0.15, -0.35],
+      [-0.22, y + 0.28, -0.04, -0.2, 0.5],
+      [0.21, y + 0.27, -0.05, -0.15, -0.5],
+    ];
+    for (const [sx, sy, sz, rx, rz] of spikes) {
+      const tuft = makeGearMesh(new THREE.ConeGeometry(0.085, 0.24, 6), hairMat, castShadow);
+      tuft.position.set(sx, sy, sz);
+      tuft.rotation.set(rx, 0, rz);
+      head.add(tuft);
+    }
+
+    // Crooked cheap dark shades perched on forehead so manic eyes stay visible
+    const shadesBar = makeGearMesh(new THREE.BoxGeometry(0.36, 0.03, 0.05), darkMetal, false);
+    shadesBar.position.set(0, y + 0.18, z + 0.03);
+    shadesBar.rotation.z = 0.09;
+    const lensL = makeGearMesh(new THREE.BoxGeometry(0.13, 0.075, 0.025), visorMat, false);
+    lensL.position.set(-0.095, y + 0.17, z + 0.045);
+    lensL.rotation.z = 0.09;
+    const lensR = lensL.clone();
+    lensR.position.set(0.095, y + 0.19, z + 0.045);
+    head.add(shadesBar, lensL, lensR);
+  } else if (classKey === 'sniper') {
+    // === CHACHAR: Street balaclava + sleek dark sunglasses ===
+    const balaclava = makeGearMesh(new THREE.BoxGeometry(0.34, 0.17, 0.14), maskMat, castShadow);
+    balaclava.position.set(0, y - 0.13, z - 0.01);
+    const shades = makeGearMesh(new THREE.BoxGeometry(0.35, 0.08, 0.06), darkMetal, false);
+    shades.position.set(0, y + 0.01, z + 0.045);
+    const lens = makeGearMesh(new THREE.BoxGeometry(0.31, 0.052, 0.03), visorMat, false);
+    lens.position.set(0, y + 0.01, z + 0.072);
+    head.add(balaclava, shades, lens);
+  }
+}
+
+/**
+ * Attach authentic Ostrava character gear onto skeleton bones (Torso, ShoulderL, ShoulderR):
+ * - Havíř (assault): hi-vis reflective workwear stripes + hip battery + miner's pickaxe on back (NO soldier vest!)
+ * - Socka (medic): plastic shopping bag (igelitka) on back + 2L green PET bottle + bandage wrap
+ * - Perníkář (tank): duct-taped scrap road-sign chest armor + glowing cyan "piko" crystal vials
+ * - Chachar (sniper): blue/white Ostrava scarf + street sling pack
+ */
+function attachTacticalGear(
+  modelRoot: THREE.Object3D,
+  classKey: ClassKey,
+  kit: ClassTintKit,
+  castShadow: boolean,
+): void {
+  const torso = modelRoot.getObjectByName('Torso');
+  if (!torso) return;
+
+  const pbr = getCharPbrTextures();
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: 0x4b5563,
+    roughness: 0.34,
+    metalness: 0.78,
+    bumpMap: pbr?.metalBump ?? null,
+    bumpScale: 0.022,
+  });
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x7c4a26, roughness: 0.82, metalness: 0.04 });
+
+  if (classKey === 'assault') {
+    // === HAVÍŘ: Hi-vis reflective miner stripes + belt headlamp battery + PICKAXE (krumpáč) on back ===
+    const hiVisMat = new THREE.MeshStandardMaterial({
+      color: 0xfef08a,
+      emissive: 0xfacc15,
+      emissiveIntensity: 0.45,
+      roughness: 0.35,
+      metalness: 0.25,
+    });
+    const strapMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.78,
+      bumpMap: pbr?.fabricBump ?? null,
+      bumpScale: 0.025,
+    });
+
+    // Overall bib suspenders & hi-vis safety bands across chest & back
+    const chestBand = makeGearMesh(new THREE.BoxGeometry(0.66, 0.09, 0.56), hiVisMat, false);
+    chestBand.position.set(0, 0.14, 0.02);
+    const waistBand = makeGearMesh(new THREE.BoxGeometry(0.64, 0.08, 0.54), hiVisMat, false);
+    waistBand.position.set(0, -0.04, 0.02);
+    const suspL = makeGearMesh(new THREE.BoxGeometry(0.09, 0.52, 0.56), strapMat, false);
+    suspL.position.set(-0.2, 0.26, 0.02);
+    const suspR = suspL.clone();
+    suspR.position.x = 0.2;
+    torso.add(chestBand, waistBand, suspL, suspR);
+
+    // Belt headlamp battery box on right hip
+    const battery = makeGearMesh(new THREE.BoxGeometry(0.18, 0.22, 0.14), steelMat, castShadow);
+    battery.position.set(-0.36, -0.06, -0.06);
+    torso.add(battery);
+
+    // Iconic Ostrava miner's PICKAXE (krumpáč) strapped diagonally across back!
+    const pickGroup = new THREE.Group();
+    pickGroup.position.set(0.04, 0.26, -0.34);
+    pickGroup.rotation.z = -0.52;
+    const handle = makeGearMesh(new THREE.CylinderGeometry(0.036, 0.04, 1.38, 8), woodMat, castShadow);
+    const headIron = makeGearMesh(new THREE.BoxGeometry(0.76, 0.11, 0.08), steelMat, castShadow);
+    headIron.position.set(0, 0.58, 0);
+    const tipL = makeGearMesh(new THREE.ConeGeometry(0.055, 0.26, 6), steelMat, castShadow);
+    tipL.rotation.z = Math.PI / 2 + 0.18;
+    tipL.position.set(-0.46, 0.55, 0);
+    const tipR = makeGearMesh(new THREE.ConeGeometry(0.055, 0.26, 6), steelMat, castShadow);
+    tipR.rotation.z = -Math.PI / 2 - 0.18;
+    tipR.position.set(0.46, 0.55, 0);
+    pickGroup.add(handle, headIron, tipL, tipR);
+    torso.add(pickGroup);
+  } else if (classKey === 'medic') {
+    // === SOCKA: Plastic igelitka shopping bag on back + 2L green PET bottle + bandage wrap ===
+    const bagMat = new THREE.MeshStandardMaterial({
+      color: 0xe5e7eb,
+      roughness: 0.32,
+      metalness: 0.06,
+    });
+    const bagStripeMat = new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.35 });
+    const bagRedMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.35 });
+
+    // Crumpled plastic igelitka slung on back
+    const bagBody = makeGearMesh(new THREE.BoxGeometry(0.54, 0.58, 0.26), bagMat, castShadow);
+    bagBody.position.set(0.02, 0.16, -0.4);
+    bagBody.rotation.z = 0.08;
+    const stripe1 = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.1, 0.27), bagStripeMat);
+    stripe1.position.set(0.02, 0.22, -0.4);
+    stripe1.rotation.z = 0.08;
+    const stripe2 = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.07, 0.27), bagRedMat);
+    stripe2.position.set(0.02, 0.11, -0.4);
+    stripe2.rotation.z = 0.08;
+    // Bag loop handles
+    const handleL = makeGearMesh(new THREE.TorusGeometry(0.09, 0.02, 6, 10, Math.PI), bagMat, false);
+    handleL.position.set(-0.14, 0.46, -0.4);
+    const handleR = handleL.clone();
+    handleR.position.x = 0.18;
+
+    // 2L green PET bottle (Braník vibe) sticking out of the igelitka
+    const bottleMat = new THREE.MeshStandardMaterial({
+      color: 0x16a34a,
+      emissive: 0x15803d,
+      emissiveIntensity: 0.22,
+      roughness: 0.18,
+      transparent: true,
+      opacity: 0.9,
+    });
+    const bottle = makeGearMesh(new THREE.CylinderGeometry(0.085, 0.095, 0.42, 10), bottleMat, castShadow);
+    bottle.position.set(0.22, 0.5, -0.38);
+    bottle.rotation.z = -0.25;
+    const cap = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.036, 0.036, 0.05, 8),
+      new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.4 }),
+    );
+    cap.position.set(0.27, 0.72, -0.38);
+    cap.rotation.z = -0.25;
+
+    // Simple white bandage cross-strap on chest
+    const bandageMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.85 });
+    const bandage = makeGearMesh(new THREE.BoxGeometry(0.14, 0.62, 0.54), bandageMat, false);
+    bandage.position.set(0, 0.2, 0.02);
+    bandage.rotation.z = 0.62;
+
+    torso.add(bagBody, stripe1, stripe2, handleL, handleR, bottle, cap, bandage);
+  } else if (classKey === 'tank') {
+    // === PERNÍKÁŘ (NA PIKU): Duct-taped scrap metal chest sign + glowing cyan PIKO crystal vials! ===
+    const scrapMat = new THREE.MeshStandardMaterial({
+      color: 0x6b7280,
+      roughness: 0.55,
+      metalness: 0.72,
+      bumpMap: pbr?.metalBump ?? null,
+      bumpScale: 0.03,
+    });
+    const tapeMat = new THREE.MeshStandardMaterial({ color: 0xb8c0cc, roughness: 0.35, metalness: 0.35 });
+    const pikoMat = new THREE.MeshStandardMaterial({
+      color: 0x67e8f9,
+      emissive: 0x06b6d4,
+      emissiveIntensity: 1.6,
+      roughness: 0.12,
+      metalness: 0.2,
+    });
+
+    // Crooked scrap metal sheet strapped to chest with silver duct tape
+    const scrapPlate = makeGearMesh(new THREE.BoxGeometry(0.64, 0.52, 0.1), scrapMat, castShadow);
+    scrapPlate.position.set(0.02, 0.2, 0.32);
+    scrapPlate.rotation.z = -0.07;
+    const tape1 = makeGearMesh(new THREE.BoxGeometry(0.7, 0.08, 0.58), tapeMat, false);
+    tape1.position.set(0, 0.32, 0.04);
+    tape1.rotation.z = 0.12;
+    const tape2 = makeGearMesh(new THREE.BoxGeometry(0.7, 0.08, 0.58), tapeMat, false);
+    tape2.position.set(0, 0.06, 0.04);
+    tape2.rotation.z = -0.1;
+
+    // Glowing neon-cyan "piko" crystal vials taped to chest & back
+    const chestVial = makeGearMesh(new THREE.CylinderGeometry(0.06, 0.06, 0.3, 8), pikoMat, false);
+    chestVial.position.set(-0.2, 0.22, 0.4);
+    chestVial.rotation.z = 0.22;
+
+    // Improvised backpack canister feeding glowing cyan piko energy
+    const backTank = makeGearMesh(new THREE.CylinderGeometry(0.14, 0.14, 0.56, 10), pikoMat, castShadow);
+    backTank.position.set(0, 0.22, -0.4);
+    const backTape = makeGearMesh(new THREE.BoxGeometry(0.42, 0.1, 0.34), tapeMat, false);
+    backTape.position.set(0, 0.22, -0.36);
+
+    torso.add(scrapPlate, tape1, tape2, chestVial, backTank, backTape);
+
+    // Improvised scrap shoulder guard on left shoulder only (asymmetric street tweaker silhouette)
+    const shoulderL = modelRoot.getObjectByName('ShoulderL');
+    if (shoulderL) {
+      const scrapPad = makeGearMesh(new THREE.BoxGeometry(0.3, 0.2, 0.34), scrapMat, castShadow);
+      scrapPad.position.set(0.17, 0.08, 0);
+      scrapPad.rotation.z = 0.18;
+      const padTape = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.06, 0.36), tapeMat);
+      padTape.position.set(0.17, 0.08, 0);
+      shoulderL.add(scrapPad, padTape);
+    }
+  } else if (classKey === 'sniper') {
+    // === CHACHAR: Blue & white Ostrava ultras scarf + sleek street sling bag ===
+    const blueMat = new THREE.MeshStandardMaterial({
+      color: 0x1d4ed8,
+      roughness: 0.82,
+      bumpMap: pbr?.fabricBump ?? null,
+      bumpScale: 0.03,
+    });
+    const whiteMat = new THREE.MeshStandardMaterial({
+      color: 0xf1f5f9,
+      roughness: 0.82,
+      bumpMap: pbr?.fabricBump ?? null,
+      bumpScale: 0.03,
+    });
+    const bagMat = new THREE.MeshStandardMaterial({
+      color: 0x141923,
+      roughness: 0.55,
+      metalness: 0.2,
+      bumpMap: pbr?.kevlarBump ?? null,
+      bumpScale: 0.025,
+    });
+
+    // Blue/white scarf collar + hanging tail
+    const scarfRing = makeGearMesh(new THREE.TorusGeometry(0.28, 0.085, 8, 16), blueMat, castShadow);
+    scarfRing.rotation.x = Math.PI / 2;
+    scarfRing.position.set(0, 0.48, 0.04);
+    const scarfTailB = makeGearMesh(new THREE.BoxGeometry(0.15, 0.42, 0.05), blueMat, castShadow);
+    scarfTailB.position.set(-0.12, 0.24, 0.33);
+    scarfTailB.rotation.z = 0.08;
+    const scarfTailW = makeGearMesh(new THREE.BoxGeometry(0.15, 0.14, 0.055), whiteMat, false);
+    scarfTailW.position.set(-0.13, 0.16, 0.335);
+    scarfTailW.rotation.z = 0.08;
+
+    // Compact dark street sling backpack
+    const sling = makeGearMesh(new THREE.BoxGeometry(0.42, 0.5, 0.2), bagMat, castShadow);
+    sling.position.set(0.05, 0.2, -0.38);
+    sling.rotation.z = -0.12;
+    const slingAccent = new THREE.Mesh(
+      new THREE.BoxGeometry(0.26, 0.05, 0.03),
+      new THREE.MeshStandardMaterial({ color: kit.accent, emissive: kit.accent, emissiveIntensity: 0.5 }),
+    );
+    slingAccent.position.set(0.05, 0.3, -0.49);
+    slingAccent.rotation.z = -0.12;
+
+    torso.add(scarfRing, scarfTailB, scarfTailW, sling, slingAccent);
+  }
+
+  // === CHUNKY 3D BOOTS / SNEAKERS ON FootL & FootR (clearly visible in lobby & gameplay) ===
+  const footL = modelRoot.getObjectByName('FootL');
+  const footR = modelRoot.getObjectByName('FootR');
+  const bootUpperColor =
+    classKey === 'assault'
+      ? 0x3b352c
+      : classKey === 'medic'
+        ? 0x4b5563
+        : classKey === 'tank'
+          ? 0x2d2a28
+          : 0x1e293b;
+  const bootSoleColor =
+    classKey === 'assault'
+      ? 0xd97706
+      : classKey === 'medic'
+        ? 0xe2e8f0
+        : classKey === 'tank'
+          ? 0x0891b2
+          : 0x334155;
+  const bootUpperMat = new THREE.MeshStandardMaterial({
+    color: bootUpperColor,
+    emissive: bootUpperColor,
+    emissiveIntensity: 0.16,
+    roughness: 0.65,
+    metalness: 0.15,
+  });
+  const bootSoleMat = new THREE.MeshStandardMaterial({
+    color: bootSoleColor,
+    emissive: bootSoleColor,
+    emissiveIntensity: 0.18,
+    roughness: 0.55,
+    metalness: 0.12,
+  });
+
+  const buildBoot = (): THREE.Group => {
+    // FootL/FootR bone axes in Quaternius GLB: X = width, +Y = forward (toes), +Z = up (ankle)
+    const g = new THREE.Group();
+    const sole = makeGearMesh(new THREE.BoxGeometry(0.28, 0.46, 0.07), bootSoleMat, false);
+    sole.position.set(0, 0.12, 0.02);
+    const upper = makeGearMesh(new THREE.BoxGeometry(0.25, 0.40, 0.18), bootUpperMat, castShadow);
+    upper.position.set(0, 0.10, 0.13);
+    const toeCap = makeGearMesh(new THREE.BoxGeometry(0.23, 0.15, 0.13), bootSoleMat, false);
+    toeCap.position.set(0, 0.28, 0.11);
+    const ankle = makeGearMesh(new THREE.CylinderGeometry(0.135, 0.145, 0.22, 10), bootUpperMat, castShadow);
+    ankle.rotation.x = Math.PI / 2;
+    ankle.position.set(0, -0.02, 0.24);
+    g.add(sole, upper, toeCap, ankle);
+    return g;
+  };
+  if (footL) footL.add(buildBoot());
+  if (footR) footR.add(buildBoot());
 }
 
 export function createQuaterniusSoldierParts(
@@ -568,11 +1251,13 @@ export function createQuaterniusSoldierParts(
   brightenMaterials(modelRoot, 0.04);
   const kit = classTintKit(classKey, teamId === 0, teamId);
   tintClassMaterials(modelRoot, kit);
-  attachExpressiveEyes(modelRoot, classKey);
+  attachTacticalHeadgear(modelRoot, classKey, kit, castShadow);
+  attachTacticalGear(modelRoot, classKey, kit, castShadow);
 
-  // Never scale the skinned root — wrap it.
+  // Never scale the skinned root — wrap it. Class-tuned silhouette scale.
   const scaleWrap = new THREE.Group();
-  scaleWrap.scale.setScalar(0.55);
+  const classScale = classKey === 'tank' ? 0.59 : classKey === 'sniper' ? 0.535 : 0.555;
+  scaleWrap.scale.setScalar(classScale);
   scaleWrap.add(modelRoot);
   bodyPivot.add(scaleWrap);
 

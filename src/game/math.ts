@@ -386,11 +386,13 @@ export function calculateDamageImpact(params: {
   armor: number;
   incomingDamage: number;
   shieldActive: boolean;
+  shieldReduction?: number;
   ignoreArmor?: boolean;
 }): DamageResult {
   let dmg = Math.max(0, params.incomingDamage);
   if (params.shieldActive && !params.ignoreArmor) {
-    dmg *= 0.25;
+    const reduction = clamp(params.shieldReduction ?? 0.55, 0, 0.9);
+    dmg *= 1 - reduction;
   }
 
   let armorAfter = params.armor;
@@ -454,6 +456,9 @@ export function makeRectObstacle(
     destructible: boolean;
     hp: number;
     explosive?: boolean;
+    reinforced?: boolean;
+    bulletDmgMult?: number;
+    blastDmgMult?: number;
     styleIndex?: number;
     serial?: string;
   },
@@ -477,6 +482,9 @@ export function makeRectObstacle(
     blocksVision: opts.blocksVision,
     destructible: opts.destructible,
     explosive: opts.explosive,
+    reinforced: opts.reinforced,
+    bulletDmgMult: opts.bulletDmgMult,
+    blastDmgMult: opts.blastDmgMult,
     hp: opts.hp,
     maxHp: opts.hp,
     destroyed: false,

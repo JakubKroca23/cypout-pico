@@ -23,6 +23,8 @@ interface GameHUDProps {
   onReload: () => void;
   onMedkit: () => void;
   onGrenade: () => void;
+  onGrenadeAimPreview: (active: boolean, screenX?: number, screenY?: number, power?: number) => void;
+  onGrenadeAimThrow: (screenX: number, screenY: number, power: number) => void;
   onAbility: () => void;
   onSwitchWeapon: (slot?: 0 | 1) => void;
   onPickup: () => void;
@@ -46,6 +48,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onReload,
   onMedkit,
   onGrenade,
+  onGrenadeAimPreview,
+  onGrenadeAimThrow,
   onAbility,
   onSwitchWeapon,
   onPickup,
@@ -54,6 +58,68 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 }) => {
   const minimapCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [hpGhostPct, setHpGhostPct] = useState(100);
+  const [grenadeDrag, setGrenadeDrag] = useState<{
+    pointerId: number;
+    originX: number;
+    originY: number;
+    curX: number;
+    curY: number;
+  } | null>(null);
+
+  const GRENADE_DRAG_MAX = 110;
+  const GRENADE_DRAG_THRESHOLD = 14;
+
+  const handleGrenadePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (hud.grenades <= 0) return;
+    e.stopPropagation();
+    e.preventDefault();
+    const rect = e.currentTarget.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setGrenadeDrag({ pointerId: e.pointerId, originX: cx, originY: cy, curX: e.clientX, curY: e.clientY });
+    onGrenadeAimPreview(true, 0, 1, 0.55);
+  };
+
+  const handleGrenadePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!grenadeDrag || grenadeDrag.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    const dx = e.clientX - grenadeDrag.originX;
+    const dy = e.clientY - grenadeDrag.originY;
+    const dist = Math.hypot(dx, dy);
+    const power = Math.min(1, dist / GRENADE_DRAG_MAX);
+    setGrenadeDrag({ ...grenadeDrag, curX: e.clientX, curY: e.clientY });
+    if (dist >= GRENADE_DRAG_THRESHOLD) {
+      // Screen-up is +Y for screenDirToWorldXZ, so negate client dy
+      onGrenadeAimPreview(true, dx / dist, -dy / dist, power);
+    } else {
+      onGrenadeAimPreview(true, 0, 1, 0.55);
+    }
+  };
+
+  const handleGrenadePointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!grenadeDrag || grenadeDrag.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    const dx = e.clientX - grenadeDrag.originX;
+    const dy = e.clientY - grenadeDrag.originY;
+    const dist = Math.hypot(dx, dy);
+    setGrenadeDrag(null);
+    onGrenadeAimPreview(false);
+    if (dist >= GRENADE_DRAG_THRESHOLD) {
+      const power = Math.min(1, dist / GRENADE_DRAG_MAX);
+      onGrenadeAimThrow(dx / dist, -dy / dist, power);
+    } else {
+      onGrenade();
+    }
+    e.currentTarget.blur();
+  };
+
+  const handleGrenadePointerCancel = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!grenadeDrag || grenadeDrag.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    setGrenadeDrag(null);
+    onGrenadeAimPreview(false);
+  };
 
   useEffect(() => {
     onMinimapRef(minimapCanvasRef.current);
@@ -461,31 +527,97 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       )}
 
-      {hud.rightStick.active && (
-        <div className="fixed inset-0 pointer-events-none">
-          <div
-            className="absolute w-36 h-36 -ml-[72px] -mt-[72px] rounded-full"
-            style={{
-              left: hud.rightStick.originX,
-              top: hud.rightStick.originY,
-              border: `1.5px solid ${hud.rightStick.firing ? 'rgba(249, 115, 22, 0.85)' : 'rgba(186, 214, 242, 0.6)'}`,
-              background: hud.rightStick.firing ? 'rgba(124, 45, 18, 0.24)' : 'rgba(12, 22, 34, 0.3)',
-            }}
-          />
-          <div
-            className="absolute w-14 h-14 -ml-7 -mt-7 rounded-full"
-            style={{
-              left: hud.rightStick.knobX,
-              top: hud.rightStick.knobY,
-              background: hud.rightStick.firing
-                ? 'radial-gradient(circle at 35% 35%, rgba(254,215,170,0.96), rgba(249,115,22,0.82))'
-                : 'radial-gradient(circle at 35% 35%, rgba(226,232,240,0.9), rgba(148,163,184,0.65))',
-              border: '1.5px solid rgba(255,255,255,0.85)',
-              boxShadow: hud.rightStick.firing ? '0 0 16px rgba(249,115,22,0.75)' : 'none',
-            }}
-          />
-        </div>
-      )}
+      {/* Minimal vertical slide-up fire guide above right thumb (NO joystick circle) */}
+      {hud.isTouchDevice && hud.rightStick.active && (() => {
+        const trackH = 82;
+        const ratio = Math.max(0, Math.min(1, hud.rightStick.pushUpRatio ?? 0));
+        const firing = !!hud.rightStick.firing;
+        const x = hud.rightStick.originX;
+        const baseY = hud.rightStick.originY;
+        const topY = baseY - trackH;
+        const fillH = Math.round(ratio * trackH);
+        return (
+          <div className="fixed inset-0 pointer-events-none z-30" aria-hidden="true">
+            {/* Vertical guide rail */}
+            <div
+              className="absolute w-1.5 -ml-[3px] rounded-full overflow-hidden"
+              style={{
+                left: x,
+                top: topY,
+                height: trackH,
+                background: 'rgba(148, 186, 224, 0.22)',
+                border: '1px solid rgba(148, 186, 224, 0.32)',
+              }}
+            >
+              <div
+                className="absolute bottom-0 inset-x-0 rounded-full"
+                style={{
+                  height: fillH,
+                  background: firing
+                    ? 'linear-gradient(0deg, #f97316, #fde047)'
+                    : 'linear-gradient(0deg, rgba(56,189,248,0.5), rgba(251,146,60,0.9))',
+                }}
+              />
+            </div>
+            {/* Top fire target chevron/pill */}
+            <div
+              className="absolute -translate-x-1/2 -translate-y-full px-2 py-0.5 rounded-full font-mono-num text-[9px] font-bold tracking-wider uppercase flex items-center gap-1"
+              style={{
+                left: x,
+                top: topY - 4,
+                background: firing ? 'rgba(234, 88, 12, 0.92)' : 'rgba(11, 17, 25, 0.78)',
+                border: `1px solid ${firing ? '#fde047' : 'rgba(251, 146, 60, 0.55)'}`,
+                color: firing ? '#fffbeb' : '#fdba74',
+                boxShadow: firing ? '0 0 14px rgba(249, 115, 22, 0.85)' : 'none',
+              }}
+            >
+              <span>▲</span>
+              <span>{firing ? 'PALBA' : 'STŘELBA'}</span>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Grenade hold-and-drag directional aim overlay */}
+      {grenadeDrag && (() => {
+        const dx = grenadeDrag.curX - grenadeDrag.originX;
+        const dy = grenadeDrag.curY - grenadeDrag.originY;
+        const dist = Math.hypot(dx, dy);
+        const clampedDist = Math.min(dist, GRENADE_DRAG_MAX);
+        const angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
+        const endX = dist > 1 ? grenadeDrag.originX + (dx / dist) * clampedDist : grenadeDrag.originX;
+        const endY = dist > 1 ? grenadeDrag.originY + (dy / dist) * clampedDist : grenadeDrag.originY;
+        const activeDir = dist >= GRENADE_DRAG_THRESHOLD;
+        return (
+          <svg className="fixed inset-0 w-full h-full pointer-events-none z-40" aria-hidden="true">
+            <circle
+              cx={grenadeDrag.originX}
+              cy={grenadeDrag.originY}
+              r={GRENADE_DRAG_MAX}
+              fill="rgba(245, 158, 11, 0.06)"
+              stroke="rgba(251, 191, 36, 0.4)"
+              strokeWidth="1.5"
+              strokeDasharray="6 5"
+            />
+            {activeDir && (
+              <>
+                <line
+                  x1={grenadeDrag.originX}
+                  y1={grenadeDrag.originY}
+                  x2={endX}
+                  y2={endY}
+                  stroke="#fbbf24"
+                  strokeWidth="4"
+                  strokeLinecap="round"
+                />
+                <g transform={`translate(${endX}, ${endY}) rotate(${angleDeg})`}>
+                  <polygon points="10,0 -8,-7 -5,0 -8,7" fill="#fef08a" stroke="#d97706" strokeWidth="1" />
+                </g>
+              </>
+            )}
+          </svg>
+        );
+      })()}
 
       {/* ================================================================ */}
       {/* BOTTOM-CENTER: weapon card (primary + secondary)                 */}
@@ -545,79 +677,26 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       </div>
 
       {/* ================================================================ */}
-      {/* RIGHT: AUTO → grenade → medkit → melee → shield → reload         */}
-      {/* Sized by viewport height (not width) for short landscape phones. */}
+      {/* RIGHT: Ergonomic bottom-right quarter-circle arc (mobile shooter) */}
+      {/* Container is pointer-events-none so empty space passes to aim!    */}
       {/* ================================================================ */}
-      <div className="pointer-events-auto ez-combat-stack fixed right-2 sm:right-4 bottom-3 sm:bottom-5 flex flex-col items-end pb-[env(safe-area-inset-bottom,0px)]">
-        <button
-          type="button"
-          tabIndex={-1}
-          onClick={blurAfterClick(onToggleAutoFire)}
-          aria-label={hud.autoFire ? 'Vypnout auto-střelbu' : 'Zapnout auto-střelbu'}
-          title={hud.autoFire ? 'Auto-střelba: ZAP (F)' : 'Auto-střelba: VYP (F)'}
-          className="ez-combat-auto rounded flex items-center gap-1 font-mono-num font-semibold cursor-pointer transition-colors shrink-0"
-          style={{
-            background: hud.autoFire ? 'rgba(14, 165, 233, 0.28)' : 'rgba(11, 17, 25, 0.86)',
-            border: `1px solid ${hud.autoFire ? 'rgba(56, 189, 248, 0.7)' : 'rgba(148, 186, 224, 0.24)'}`,
-            color: hud.autoFire ? '#7dd3fc' : '#94a3b8',
-          }}
-        >
-          <AutoFireIcon className="w-3 h-3" />
-          <span>AUTO</span>
-        </button>
-
-        <button
-          type="button"
-          tabIndex={-1}
-          onClick={blurAfterClick(onGrenade)}
-          aria-label={`Hodit granát, zbývá ${hud.grenades}`}
-          title="Granát (G)"
-          disabled={hud.grenades <= 0}
-          className="tac-touch-btn ez-combat-btn relative rounded-full flex items-center justify-center text-amber-300 disabled:opacity-40 cursor-pointer shrink-0"
-        >
-          <GrenadeIcon className="w-[55%] h-[55%]" />
-          <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-slate-950 border border-amber-400/70 text-[10px] font-mono-num font-bold text-amber-200 flex items-center justify-center">
-            {hud.grenades}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          tabIndex={-1}
-          onClick={blurAfterClick(onMedkit)}
-          aria-label={`Použít lékárničku, zbývá ${hud.medkits}`}
-          title="Lékárnička (Q)"
-          disabled={hud.medkits <= 0}
-          className="tac-touch-btn ez-combat-btn relative rounded-full flex items-center justify-center text-emerald-300 disabled:opacity-40 cursor-pointer shrink-0"
-        >
-          <MedkitIcon className="w-[55%] h-[55%]" />
-          <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-slate-950 border border-emerald-400/70 text-[10px] font-mono-num font-bold text-emerald-200 flex items-center justify-center">
-            {hud.medkits}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          tabIndex={-1}
-          onClick={blurAfterClick(onFirePulse)}
-          aria-label="Útok zblízka"
-          title="Melee"
-          className="tac-touch-btn ez-combat-btn rounded-full flex items-center justify-center text-orange-300 cursor-pointer shrink-0"
-          style={{ borderColor: 'rgba(249, 115, 22, 0.55)' }}
-        >
-          <MeleeIcon className="w-[55%] h-[55%]" />
-        </button>
-
+      <div className="pointer-events-none ez-combat-arc fixed right-6 sm:right-9 bottom-5 sm:bottom-8">
+        {/* Corner anchor: Primary Ability button */}
         <button
           type="button"
           tabIndex={-1}
           onClick={blurAfterClick(onAbility)}
           aria-label={`Aktivovat schopnost ${hud.abilityName}`}
           title={`${hud.abilityName} (Mezerník)`}
-          className="tac-touch-btn ez-combat-btn relative rounded-full flex items-center justify-center overflow-hidden cursor-pointer shrink-0"
+          className="pointer-events-auto tac-touch-btn ez-arc-anchor relative rounded-full flex items-center justify-center overflow-hidden cursor-pointer"
           style={{
-            borderColor: abilityActive ? '#34d399' : abilityReady ? '#38bdf8' : 'rgba(148, 186, 224, 0.25)',
+            borderColor: abilityActive ? '#34d399' : abilityReady ? '#38bdf8' : 'rgba(148, 186, 224, 0.28)',
             color: abilityActive ? '#6ee7b7' : abilityReady ? '#7dd3fc' : '#64748b',
+            boxShadow: abilityActive
+              ? '0 0 22px rgba(52, 211, 153, 0.5)'
+              : abilityReady
+                ? '0 0 18px rgba(56, 189, 248, 0.35)'
+                : undefined,
           }}
         >
           {!abilityReady && !abilityActive && (
@@ -626,31 +705,105 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               style={{ height: `${abilityCdPct}%` }}
             />
           )}
-          <span className="relative z-10 flex flex-col items-center">
-            <ShieldIcon className="w-[55%] h-[55%]" />
+          <span className="relative z-10 flex flex-col items-center justify-center gap-0.5">
+            <ShieldIcon className="w-6 h-6 sm:w-7 sm:h-7" />
             {!abilityReady && !abilityActive && (
-              <span className="font-mono-num text-[7px] font-bold text-slate-200 leading-none">
-                {Math.ceil(hud.abilityCd)}
+              <span className="font-mono-num text-[10px] font-bold text-slate-100 leading-none">
+                {Math.ceil(hud.abilityCd)}s
               </span>
             )}
             {abilityActive && (
-              <span className="font-mono-num text-[7px] font-bold text-emerald-300 leading-none">
+              <span className="font-mono-num text-[10px] font-bold text-emerald-300 leading-none">
                 {hud.abilityTimer.toFixed(1)}s
               </span>
             )}
           </span>
         </button>
 
+        {/* Arc slot 1 (bottom edge, left of Ability): Reload */}
         <button
           type="button"
           tabIndex={-1}
           onClick={blurAfterClick(onReload)}
           aria-label="Přebít zbraň"
           title="Přebít (R)"
-          className="tac-touch-btn ez-combat-btn--reload relative rounded-full flex items-center justify-center text-slate-200 cursor-pointer shrink-0"
+          className="pointer-events-auto tac-touch-btn ez-arc-btn ez-arc-pos--reload rounded-full flex items-center justify-center text-slate-100 cursor-pointer"
         >
-          <ReloadIcon className={`w-[55%] h-[55%] ${hud.reloading ? 'animate-spin text-sky-300' : ''}`} />
-          <span className="absolute -bottom-0.5 right-0.5 text-[8px] font-mono-num text-slate-400">R</span>
+          <ReloadIcon className={`w-[54%] h-[54%] ${hud.reloading ? 'animate-spin text-sky-300' : ''}`} />
+          <span className="absolute bottom-0.5 right-1.5 text-[9px] font-mono-num font-bold text-slate-400">R</span>
+        </button>
+
+        {/* Arc slot 2 (lower-mid arc): Hold-and-drag Grenade */}
+        <button
+          type="button"
+          tabIndex={-1}
+          onPointerDown={handleGrenadePointerDown}
+          onPointerMove={handleGrenadePointerMove}
+          onPointerUp={handleGrenadePointerUp}
+          onPointerCancel={handleGrenadePointerCancel}
+          aria-label={`Podrž a táhni pro hod granátu, zbývá ${hud.grenades}`}
+          title="Granát (G) — podrž a táhni směrem hodu"
+          disabled={hud.grenades <= 0}
+          className="pointer-events-auto tac-touch-btn ez-arc-btn ez-arc-btn--grenade ez-arc-pos--grenade rounded-full flex items-center justify-center text-amber-300 disabled:opacity-40 cursor-pointer touch-none"
+          style={{
+            borderColor: grenadeDrag ? '#fbbf24' : 'rgba(245, 158, 11, 0.72)',
+            boxShadow: grenadeDrag
+              ? '0 0 22px rgba(245, 158, 11, 0.7), inset 0 1px 2px rgba(255,255,255,0.25)'
+              : undefined,
+          }}
+        >
+          <GrenadeIcon className="w-[56%] h-[56%]" />
+          <span className="absolute -top-1 -right-1 min-w-[20px] h-[20px] px-1 rounded-full bg-slate-950 border border-amber-400/85 text-[10px] font-mono-num font-bold text-amber-200 flex items-center justify-center">
+            {hud.grenades}
+          </span>
+        </button>
+
+        {/* Arc slot 3 (upper-mid arc): Medkit */}
+        <button
+          type="button"
+          tabIndex={-1}
+          onClick={blurAfterClick(onMedkit)}
+          aria-label={`Použít lékárničku, zbývá ${hud.medkits}`}
+          title="Lékárnička (Q)"
+          disabled={hud.medkits <= 0}
+          className="pointer-events-auto tac-touch-btn ez-arc-btn ez-arc-pos--medkit rounded-full flex items-center justify-center text-emerald-300 disabled:opacity-40 cursor-pointer"
+          style={{ borderColor: 'rgba(52, 211, 153, 0.6)' }}
+        >
+          <MedkitIcon className="w-[54%] h-[54%]" />
+          <span className="absolute -top-1 -right-1 min-w-[20px] h-[20px] px-1 rounded-full bg-slate-950 border border-emerald-400/80 text-[10px] font-mono-num font-bold text-emerald-200 flex items-center justify-center">
+            {hud.medkits}
+          </span>
+        </button>
+
+        {/* Arc slot 4 (right edge, straight above Ability): Melee */}
+        <button
+          type="button"
+          tabIndex={-1}
+          onClick={blurAfterClick(onFirePulse)}
+          aria-label="Útok zblízka"
+          title="Melee"
+          className="pointer-events-auto tac-touch-btn ez-arc-btn ez-arc-pos--melee rounded-full flex items-center justify-center text-orange-300 cursor-pointer"
+          style={{ borderColor: 'rgba(249, 115, 22, 0.6)' }}
+        >
+          <MeleeIcon className="w-[54%] h-[54%]" />
+        </button>
+
+        {/* Utility pill tucked neatly along right edge above arc: AUTO */}
+        <button
+          type="button"
+          tabIndex={-1}
+          onClick={blurAfterClick(onToggleAutoFire)}
+          aria-label={hud.autoFire ? 'Vypnout auto-střelbu' : 'Zapnout auto-střelbu'}
+          title={hud.autoFire ? 'Auto-střelba: ZAP (F)' : 'Auto-střelba: VYP (F)'}
+          className="pointer-events-auto ez-arc-auto rounded-md flex items-center gap-1 font-mono-num font-bold cursor-pointer transition-colors"
+          style={{
+            background: hud.autoFire ? 'rgba(14, 165, 233, 0.28)' : 'rgba(11, 17, 25, 0.86)',
+            border: `1px solid ${hud.autoFire ? 'rgba(56, 189, 248, 0.72)' : 'rgba(148, 186, 224, 0.28)'}`,
+            color: hud.autoFire ? '#7dd3fc' : '#94a3b8',
+          }}
+        >
+          <AutoFireIcon className="w-3 h-3" />
+          <span>AUTO</span>
         </button>
       </div>
     </div>

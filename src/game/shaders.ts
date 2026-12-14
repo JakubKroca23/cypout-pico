@@ -84,22 +84,26 @@ export function applyWetAsphaltShader(material: THREE.MeshStandardMaterial): Wet
         vec2 fragDir = fragDist > 0.001 ? toFrag / fragDist : uAimDir;
         float aimDot = dot(fragDir, normalize(uAimDir));
 
-        float nearVis = 1.0 - smoothstep(uNearRadius * 0.55, uNearRadius * 1.15, fragDist);
-        float coneAngMask = smoothstep(uConeCos - 0.085, uConeCos + 0.045, aimDot);
-        float coneRangeMask = 1.0 - smoothstep(uConeRange * 0.62, uConeRange * 1.04, fragDist);
+        float nearVis = 1.0 - smoothstep(uNearRadius * 0.48, uNearRadius * 1.05, fragDist);
+        float coneAngMask = smoothstep(uConeCos - 0.06, uConeCos + 0.055, aimDot);
+        float coneRangeMask = 1.0 - smoothstep(uConeRange * 0.62, uConeRange * 1.02, fragDist);
         float coneVis = coneAngMask * coneRangeMask;
-        float visFactor = clamp(max(max(nearVis, coneVis), uUavActive * 0.62), 0.0, 1.0);
-        float lightMask = mix(1.0, mix(0.11, 1.0, visFactor), uDarknessStrength);
+        float coneCore = smoothstep(uConeCos + 0.02, min(0.995, uConeCos + 0.14), aimDot) * (1.0 - smoothstep(uConeRange * 0.25, uConeRange * 0.88, fragDist));
+        float visFactor = clamp(max(nearVis, coneVis), 0.0, 1.0);
+        float lightMask = mix(1.0, mix(0.012, 1.0, visFactor), uDarknessStrength);
 
-        // Darken unlit asphalt outside flashlight & personal radius
+        // True Bullet Echo pitch-darkness outside player radius & flashlight beam
         diffuseColor.rgb *= lightMask;
 
-        float wetness = smoothstep(0.48, 0.14, roughnessFactor) * 0.35;
+        // Wet puddle specular & asphalt micro-grain glint strictly inside lit zones
+        float wetness = smoothstep(0.52, 0.12, roughnessFactor);
+        float microGrain = fract(sin(dot(floor(vWorldPos.xz * 7.5), vec2(12.9898, 78.233))) * 43758.5453);
+        float glint = smoothstep(0.86, 0.99, microGrain) * (0.35 + wetness * 0.65);
 
-        // Warm flashlight sheen & cool personal radius reflection on wet puddles
-        totalEmissiveRadiance += vec3(0.04, 0.07, 0.11) * wetness * 0.55 * lightMask;
-        totalEmissiveRadiance += vec3(0.24, 0.22, 0.16) * coneVis * (0.14 + wetness * 0.45) * uDarknessStrength;
-        totalEmissiveRadiance += vec3(0.06, 0.11, 0.16) * nearVis * (0.18 + wetness * 0.35) * uDarknessStrength;
+        // Physically-motivated warm flashlight core + crisp personal light pool
+        totalEmissiveRadiance += vec3(0.025, 0.045, 0.075) * wetness * 0.4 * visFactor * uDarknessStrength;
+        totalEmissiveRadiance += (vec3(0.32, 0.26, 0.18) * coneCore + vec3(0.12, 0.16, 0.21) * coneVis) * (0.18 + wetness * 0.58 + glint * 0.28) * uDarknessStrength;
+        totalEmissiveRadiance += vec3(0.11, 0.16, 0.22) * nearVis * (0.24 + wetness * 0.45 + glint * 0.18) * uDarknessStrength;
 
         // Fiery red-orange electrical storm reflection on wet asphalt (visible even through darkness!)
         float stormDist = length(vWorldPos.xz - uStormCenter);
@@ -107,11 +111,11 @@ export function applyWetAsphaltShader(material: THREE.MeshStandardMaterial): Wet
         float stormEdgeGlow = exp(-abs(edgeDelta) * 0.34);
         float outsideGlow = smoothstep(-0.3, 2.2, edgeDelta) * 0.38;
         float pulse = 0.85 + 0.15 * sin(uTime * 5.0 + vWorldPos.x * 0.4);
-        vec3 stormCol = mix(vec3(1.0, 0.2, 0.1), vec3(1.0, 0.62, 0.3), stormEdgeGlow);
-        totalEmissiveRadiance += stormCol * (stormEdgeGlow * (0.52 + wetness * 0.85) + outsideGlow) * pulse;`,
+        vec3 stormCol = mix(vec3(1.0, 0.18, 0.08), vec3(1.0, 0.62, 0.28), stormEdgeGlow);
+        totalEmissiveRadiance += stormCol * (stormEdgeGlow * (0.55 + wetness * 0.95) + outsideGlow) * pulse;`,
       );
   };
-  material.customProgramCacheKey = () => 'wet_asphalt_pbr_fow_v3_norain';
+  material.customProgramCacheKey = () => 'wet_asphalt_pbr_fow_v4_dark';
   return uniforms;
 }
 
@@ -158,7 +162,7 @@ export function createStormWallMaterial(): THREE.ShaderMaterial {
       float fbm(vec2 p) {
         float v = 0.0;
         float a = 0.5;
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 3; i++) {
           v += a * noise(p);
           p *= 2.05;
           a *= 0.5;
@@ -216,10 +220,11 @@ export function createFlashlightConeMaterial(): THREE.ShaderMaterial {
       void main() {
         float d = length(vLocalPos);
         float t = clamp(d / max(1.0, uRange), 0.0, 1.0);
-        float radial = pow(1.0 - t, 1.35);
-        float dust = 0.92 + 0.08 * sin(vLocalPos.x * 1.7 + uTime * 2.2) * cos(vLocalPos.y * 1.7 - uTime * 1.6);
-        vec3 col = mix(uColorNear, uColorFar, smoothstep(0.08, 0.78, t));
-        float alpha = radial * 0.46 * dust;
+        float radial = pow(1.0 - t, 1.45);
+        float nearBoost = smoothstep(0.0, 0.12, t);
+        float dust = 0.90 + 0.10 * sin(vLocalPos.x * 1.4 + uTime * 1.8) * cos(vLocalPos.y * 1.5 - uTime * 1.3);
+        vec3 col = mix(uColorNear, uColorFar, smoothstep(0.12, 0.82, t));
+        float alpha = radial * nearBoost * 0.44 * dust;
         gl_FragColor = vec4(col, alpha);
       }
     `,
