@@ -4,7 +4,7 @@ export type WeaponKey = 'fists' | 'm4a1' | 'ak74' | 'shotgun' | 'smg' | 'dmr' | 
 
 export type ClassKey = 'assault' | 'medic' | 'tank' | 'sniper';
 
-export type MapKey = 'yard' | 'dov' | 'stodolni' | 'bazaly';
+export type MapKey = 'yard' | 'dov' | 'stodolni' | 'bazaly' | 'svinov';
 
 export type TimeOfDay = 'night' | 'day';
 
@@ -567,6 +567,15 @@ export const MAPS: Record<MapKey, MapDef> = {
     badge: 'OSTRAVA · ARÉNA',
     desc: 'Legendární stadion: otevřený trávník s Kontrabandem na středovém kruhu, 4 stožáry osvětlení, střídačky, tribuny a tunely pro přepady.',
     accentColor: '#3b82f6',
+  },
+  svinov: {
+    key: 'svinov',
+    name: 'Svinov nádraží',
+    subtitle: 'Ostrava · Přednádraží & koleje',
+    location: '49.823°N, 18.210°E',
+    badge: 'OSTRAVA · ČD',
+    desc: 'Celé nádraží Ostrava-Svinov: hala, taxi, autobusák, náměstí, podchod i lávka přes koleje a nástupiště vzadu.',
+    accentColor: '#ea580c',
   },
 };
 

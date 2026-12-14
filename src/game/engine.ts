@@ -86,6 +86,13 @@ import {
   createBazalyPropMesh,
 } from './maps/bazalyBuilder';
 import {
+  SVINOV_MAP_DATA,
+  createSvinovArchitectureGroup,
+  createSvinovGroundTexture,
+  createSvinovPropMesh,
+  sampleSvinovGroundY,
+} from './maps/svinovBuilder';
+import {
   resetQuaterniusSpeechPose,
   safeDisposeQuaterniusObject,
   updateQuaterniusLocomotion,
@@ -354,10 +361,12 @@ export class TacticalGameEngine {
   private dovStaticGroup: THREE.Group | null = null;
   private stodolniStaticGroup: THREE.Group | null = null;
   private bazalyStaticGroup: THREE.Group | null = null;
+  private svinovStaticGroup: THREE.Group | null = null;
   private groundMat!: THREE.MeshStandardMaterial;
   private dovGroundTexture: THREE.CanvasTexture | null = null;
   private stodolniGroundTexture: THREE.CanvasTexture | null = null;
   private bazalyGroundTexture: THREE.CanvasTexture | null = null;
+  private svinovGroundTexture: THREE.CanvasTexture | null = null;
   private selectedMap: MapKey = 'dov';
   private titleStep: 'class' | 'map' = 'class';
   private builtLobbyMap: MapKey | null = null;
@@ -713,6 +722,12 @@ export class TacticalGameEngine {
       this.mapPreviewYaw = 0.72;
       this.mapPreviewPitch = 0.62;
       this.mapPreviewDist = 72;
+    } else if (this.selectedMap === 'svinov') {
+      this.mapPreviewYaw = 0.58;
+      this.mapPreviewPitch = 0.58;
+      this.mapPreviewDist = 78;
+      this.mapPreviewTargetX = 0;
+      this.mapPreviewTargetZ = -8;
     } else {
       this.mapPreviewYaw = 0.75;
       this.mapPreviewPitch = 0.66;
@@ -1288,6 +1303,7 @@ export class TacticalGameEngine {
     this.dovGroundTexture?.dispose();
     this.stodolniGroundTexture?.dispose();
     this.bazalyGroundTexture?.dispose();
+    this.svinovGroundTexture?.dispose();
     this.textures.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.mountEl) {
@@ -1379,6 +1395,7 @@ export class TacticalGameEngine {
     if (this.dovStaticGroup) this.dovStaticGroup.visible = false;
     if (this.stodolniStaticGroup) this.stodolniStaticGroup.visible = false;
     if (this.bazalyStaticGroup) this.bazalyStaticGroup.visible = false;
+    if (this.svinovStaticGroup) this.svinovStaticGroup.visible = false;
 
     if (mapKey === 'dov') {
       if (!this.dovGroundTexture) {
@@ -1417,6 +1434,19 @@ export class TacticalGameEngine {
       this.bazalyStaticGroup.visible = true;
       if (this.groundMat.map !== this.bazalyGroundTexture) {
         this.groundMat.map = this.bazalyGroundTexture;
+        this.groundMat.needsUpdate = true;
+      }
+    } else if (mapKey === 'svinov') {
+      if (!this.svinovGroundTexture) {
+        this.svinovGroundTexture = createSvinovGroundTexture(this.renderer.capabilities.getMaxAnisotropy());
+      }
+      if (!this.svinovStaticGroup) {
+        this.svinovStaticGroup = createSvinovArchitectureGroup(!this.isSoftwareGl);
+        this.arenaPivot.add(this.svinovStaticGroup);
+      }
+      this.svinovStaticGroup.visible = true;
+      if (this.groundMat.map !== this.svinovGroundTexture) {
+        this.groundMat.map = this.svinovGroundTexture;
         this.groundMat.needsUpdate = true;
       }
     } else {
@@ -2068,6 +2098,89 @@ export class TacticalGameEngine {
         phase: 0,
         collected: false,
         bundle: centerSupply,
+      });
+    } else if (activeMap === 'svinov') {
+      // Station hall, wings, shelters, underpass walls, bridge pillars as indestructible cover
+      for (const b of SVINOV_MAP_DATA.buildings) {
+        // Canopies are visual-only thin roofs — skip solid full-footprint blockers on platforms
+        if (b.kind === 'canopy') continue;
+        const obs = makeRectObstacle(obsId++, 'building', b.cx, b.cz, b.w, b.d, b.height, {
+          blocksVision: true,
+          destructible: false,
+          hp: 999999,
+          serial: b.name,
+        });
+        this.obstacles.push(obs);
+      }
+
+      // Parked trains as heavy cover (outside footbridge walk strip)
+      for (const tr of SVINOV_MAP_DATA.trains) {
+        const obs = makeRectObstacle(obsId++, 'building', tr.cx, tr.cz, tr.w, tr.d, tr.h, {
+          blocksVision: true,
+          destructible: false,
+          hp: 999999,
+          serial: tr.label,
+        });
+        this.obstacles.push(obs);
+      }
+
+      // Forecourt props: taxis, buses, cars, kiosks, benches, carts…
+      for (const prop of SVINOV_MAP_DATA.props) {
+        const obsType =
+          prop.kind === 'kiosk' || prop.kind === 'dumpster' || prop.kind === 'bus'
+            ? 'crate'
+            : prop.kind === 'bollard' || prop.kind === 'bench' || prop.kind === 'cart' || prop.kind === 'signpost'
+              ? 'barrier'
+              : 'barrier';
+        const obs = makeRectObstacle(obsId++, obsType, prop.x, prop.z, prop.w, prop.d, prop.h, {
+          blocksVision: prop.blocksVision,
+          destructible: prop.destructible,
+          explosive: prop.explosive,
+          hp: prop.hp,
+          bulletDmgMult: prop.kind === 'planter' || prop.kind === 'bollard' ? 0.55 : 0.85,
+          blastDmgMult: prop.explosive ? 1.4 : 1.1,
+        });
+        this.obstacles.push(obs);
+        const bundle = createSvinovPropMesh(prop.kind, obs, !this.isSoftwareGl, prop.color);
+        this.worldGroup.add(bundle.group);
+        this.obstacleMeshes.set(obs.id, bundle);
+      }
+
+      // Fuel / gas bottles near bus terminal & parking
+      const gasSpots: [number, number][] = [
+        [-44, -10],
+        [-44, 8],
+        [42, -8],
+        [42, 6],
+        [-30, -36],
+        [30, -36],
+        [-16, 10],
+        [16, 12],
+      ];
+      for (const [gx, gz] of gasSpots) {
+        if (canPlace(gx, gz, 1.15, 1.15, 0.8)) {
+          addObs('barrel', gx, gz, 1.15, 1.15, 1.35, {
+            blocksVision: false,
+            destructible: true,
+            hp: 40,
+            explosive: true,
+            blastDmgMult: 1.45,
+          });
+        }
+      }
+
+      // Signature supply drop on the station clock plaza
+      const plazaSupply = createLootMesh('supply');
+      plazaSupply.group.position.set(0, 0, -16);
+      this.worldGroup.add(plazaSupply.group);
+      this.loots.push({
+        id: ++this.lootSeq,
+        x: 0,
+        z: -16,
+        type: 'supply',
+        phase: 0,
+        collected: false,
+        bundle: plazaSupply,
       });
     } else {
       // Heroic central container yard composition (2 reinforced anchors + 2 standard containers)
@@ -4560,7 +4673,8 @@ export class TacticalGameEngine {
 
   private syncSoldierRigPose(s: SoldierEntity, dt: number): void {
     const rig = s.rig;
-    rig.root.position.set(s.x, 0, s.z);
+    const groundY = this.selectedMap === 'svinov' ? sampleSvinovGroundY(s.x, s.z) : 0;
+    rig.root.position.set(s.x, groundY, s.z);
 
     // Early-out visibility culling for 60 FPS: skip skinning/animation updates on enemies hidden in darkness
     if (!s.isPlayer && s.teamId !== 0 && this.player && this.phase === 'playing') {
@@ -5253,7 +5367,8 @@ export class TacticalGameEngine {
       const adsDist = (4.6 + scope.zoomMult * 3.4) * portraitPad;
       const adsHeight = (2.15 + scope.zoomMult * 2.6) * portraitPad;
       const camDist = lerp(hipDist, adsDist, ads);
-      const camHeight = lerp(hipHeight, adsHeight, ads);
+      const groundY = this.selectedMap === 'svinov' ? sampleSvinovGroundY(p.x, p.z) : 0;
+      const camHeight = lerp(hipHeight, adsHeight, ads) + groundY;
 
       const hipLead = 1.95 * 1.45;
       const adsLead = 5.2 + scope.visionMult * 4.2;
@@ -5273,7 +5388,7 @@ export class TacticalGameEngine {
       const backX = this.camFocusX - Math.cos(this.camYaw) * camDist + sx;
       const backZ = this.camFocusZ - Math.sin(this.camYaw) * camDist + sz;
       this.camera.position.set(backX, camHeight, backZ);
-      const lookY = lerp(1.35, 1.05, ads);
+      const lookY = lerp(1.35, 1.05, ads) + groundY;
       this.camera.lookAt(this.camFocusX + sx * 0.28, lookY, this.camFocusZ + sz * 0.28);
 
       const hipFov = 36;
@@ -5419,6 +5534,53 @@ export class TacticalGameEngine {
         ctx.lineWidth = 1.1;
         ctx.fillRect(bx, bz, st.w * sc, st.d * sc);
         ctx.strokeRect(bx, bz, st.w * sc, st.d * sc);
+      }
+    }
+
+    // On Svinov, render forecourt roads, hall footprint, rails & footbridge strip
+    if (this.selectedMap === 'svinov') {
+      for (const r of SVINOV_MAP_DATA.roads) {
+        ctx.strokeStyle =
+          r.kind === 'plaza'
+            ? 'rgba(234, 88, 12, 0.18)'
+            : r.kind === 'buslane'
+              ? 'rgba(56, 189, 248, 0.2)'
+              : 'rgba(148, 163, 184, 0.16)';
+        ctx.lineWidth = Math.max(2, r.width * sc * 0.55);
+        ctx.beginPath();
+        r.points.forEach(([rx, rz], idx) => {
+          const px = (rx - originX) * sc;
+          const pz = (rz - originZ) * sc;
+          if (idx === 0) ctx.moveTo(px, pz);
+          else ctx.lineTo(px, pz);
+        });
+        ctx.stroke();
+      }
+      for (const t of SVINOV_MAP_DATA.tracks) {
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo((t.x0 - originX) * sc, (t.z - originZ) * sc);
+        ctx.lineTo((t.x1 - originX) * sc, (t.z - originZ) * sc);
+        ctx.stroke();
+      }
+      const deck = SVINOV_MAP_DATA.bridgeDeck;
+      ctx.fillStyle = 'rgba(234, 88, 12, 0.28)';
+      ctx.fillRect(
+        (deck.minX - originX) * sc,
+        (deck.minZ - originZ) * sc,
+        (deck.maxX - deck.minX) * sc,
+        (deck.maxZ - deck.minZ) * sc,
+      );
+      for (const b of SVINOV_MAP_DATA.buildings) {
+        if (b.kind === 'canopy' || b.kind === 'bridge_pillar') continue;
+        const bx = (b.cx - b.w * 0.5 - originX) * sc;
+        const bz = (b.cz - b.d * 0.5 - originZ) * sc;
+        ctx.fillStyle = 'rgba(30, 41, 59, 0.85)';
+        ctx.strokeStyle = '#fb923c';
+        ctx.lineWidth = 1.1;
+        ctx.fillRect(bx, bz, b.w * sc, b.d * sc);
+        ctx.strokeRect(bx, bz, b.w * sc, b.d * sc);
       }
     }
 

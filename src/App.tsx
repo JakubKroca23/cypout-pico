@@ -110,7 +110,9 @@ export default function App() {
             ? 'stodolni'
             : rawMap === 'bazaly'
               ? 'bazaly'
-              : 'dov';
+              : rawMap === 'svinov'
+                ? 'svinov'
+                : 'dov';
       const paramTime: TimeOfDay = params.get('time') === 'day' ? 'day' : 'night';
       if (rawMap) {
         setSelectedMap(paramMap);

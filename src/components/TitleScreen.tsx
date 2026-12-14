@@ -20,7 +20,7 @@ interface TitleScreenProps {
 }
 
 const CLASS_ORDER: ClassKey[] = ['assault', 'medic', 'tank', 'sniper'];
-const MAP_ORDER: MapKey[] = ['dov', 'yard', 'stodolni', 'bazaly'];
+const MAP_ORDER: MapKey[] = ['dov', 'yard', 'stodolni', 'bazaly', 'svinov'];
 
 const Chevron: React.FC<{ dir: 'left' | 'right' }> = ({ dir }) => (
   <svg viewBox="0 0 24 24" className="w-8 h-8 sm:w-11 sm:h-11" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true">
@@ -569,7 +569,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                         ? 'linear-gradient(135deg, #f472b6 0%, #ec4899 55%, #db2777 100%)'
                         : selectedMap === 'bazaly'
                           ? 'linear-gradient(135deg, #60a5fa 0%, #3b82f6 55%, #2563eb 100%)'
-                          : 'linear-gradient(135deg, #38bdf8 0%, #0ea5e9 55%, #0284c7 100%)',
+                          : selectedMap === 'svinov'
+                            ? 'linear-gradient(135deg, #fb923c 0%, #ea580c 55%, #c2410c 100%)'
+                            : 'linear-gradient(135deg, #38bdf8 0%, #0ea5e9 55%, #0284c7 100%)',
                   boxShadow:
                     selectedMap === 'dov'
                       ? '0 6px 20px rgba(249, 115, 22, 0.38), inset 0 1px 0 rgba(255,255,255,0.45)'
@@ -577,7 +579,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                         ? '0 6px 20px rgba(236, 72, 153, 0.38), inset 0 1px 0 rgba(255,255,255,0.45)'
                         : selectedMap === 'bazaly'
                           ? '0 6px 20px rgba(59, 130, 246, 0.42), inset 0 1px 0 rgba(255,255,255,0.45)'
-                          : '0 6px 20px rgba(14, 165, 233, 0.38), inset 0 1px 0 rgba(255,255,255,0.45)',
+                          : selectedMap === 'svinov'
+                            ? '0 6px 20px rgba(234, 88, 12, 0.42), inset 0 1px 0 rgba(255,255,255,0.45)'
+                            : '0 6px 20px rgba(14, 165, 233, 0.38), inset 0 1px 0 rgba(255,255,255,0.45)',
                 }}
               >
                 JDEM DO PIČI · {activeMapDef.name.toUpperCase()} ({selectedTimeOfDay === 'day' ? 'DEN' : 'NOC'})
