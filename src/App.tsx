@@ -189,6 +189,7 @@ export default function App() {
     [],
   );
   const handleAbility = useCallback(() => engineRef.current?.triggerAbility(), []);
+  const handleFireHold = useCallback((held: boolean) => engineRef.current?.setHudFireHeld(held), []);
   const handleSwitchWeapon = useCallback((slot?: 0 | 1) => engineRef.current?.triggerSwitchWeapon(slot), []);
   const handlePickup = useCallback(() => engineRef.current?.triggerPickup(), []);
   const handleSelectScope = useCallback((lvl: ScopeLevel) => engineRef.current?.setScope(lvl), []);
@@ -235,6 +236,7 @@ export default function App() {
           onGrenadeAimPreview={handleGrenadeAimPreview}
           onGrenadeAimThrow={handleGrenadeAimThrow}
           onAbility={handleAbility}
+          onFireHold={handleFireHold}
           onSwitchWeapon={handleSwitchWeapon}
           onPickup={handlePickup}
           onSelectScope={handleSelectScope}

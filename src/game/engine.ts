@@ -481,6 +481,8 @@ export class TacticalGameEngine {
   private hitmarkerTimer = 0;
   private hitmarkerKind: HitmarkerHud['kind'] = 'hp';
   private rightTapFireTimer = 0;
+  /** Touch/UI fire button held — replaces auto-fire. */
+  private hudFireHeld = false;
   private desktopGrenadeHeld = false;
   private lastMouseMoveTime = -10;
 
@@ -993,6 +995,7 @@ export class TacticalGameEngine {
     this.meleeCd = 0;
     this.hitmarkerTimer = 0;
     this.rightTapFireTimer = 0;
+    this.hudFireHeld = false;
     this.desktopGrenadeHeld = false;
     this.grenadeAimState.active = false;
     this.grenadeAimState.useWorldTarget = false;
@@ -1170,6 +1173,11 @@ export class TacticalGameEngine {
   public triggerPickup(): void {
     if (this.phase !== 'playing' || !this.player || !this.nearbyPickup) return;
     this.collectManualPickup(this.player, this.nearbyPickup);
+  }
+
+  /** Hold/release the on-screen fire button (touch). */
+  public setHudFireHeld(held: boolean): void {
+    this.hudFireHeld = held && this.phase === 'playing';
   }
 
   public setScope(level: ScopeLevel): void {
@@ -3965,22 +3973,9 @@ export class TacticalGameEngine {
           p.angle = dampAngle(p.angle, p.targetAngle, 16, dt);
         }
 
-        // Auto-fire when an enemy is in weapon cone + range + LOS.
-        // Snap facing toward the target so the character points where shots go.
-        const wDef = WEAPONS[p.slots[p.activeSlot].weaponKey];
-        const halfCone = Math.max(0.22, wDef.coneAngle * 0.55 + p.currentSpread * 1.05);
-        const aimTarget =
-          wDef.key !== 'fists'
-            ? this.findAutoAimTarget(p, p.angle, halfCone, wDef.range)
-            : null;
-        if (aimTarget !== null) {
-          p.targetAngle = aimTarget;
-          // Snappy turn so the body clearly faces the enemy being shot.
-          p.angle = dampAngle(p.angle, aimTarget, this.isTouchDevice ? 48 : 36, dt);
-          if (this.isTouchDevice) this.camYaw = touchCameraYawFromFacing(p.angle);
-        }
+        // Manual fire only: HUD fire button / mouse hold. Aim stays player-controlled (no auto-aim).
         const wantFire =
-          aimTarget !== null ||
+          this.hudFireHeld ||
           (!this.isTouchDevice && this.mouse.down) ||
           this.rightTapFireTimer > 0;
         if (wantFire) {
@@ -5607,7 +5602,7 @@ export class TacticalGameEngine {
       originY: this.rightStick.originY,
       knobX: this.rightStick.lastX,
       knobY: this.rightStick.lastY,
-      firing: this.rightStick.firing || this.rightTapFireTimer > 0,
+      firing: this.hudFireHeld || this.rightStick.firing || this.rightTapFireTimer > 0,
       pushUpRatio: this.rightStick.pushUpRatio,
     };
 
@@ -5698,6 +5693,7 @@ export class TacticalGameEngine {
     this.rightStick.firing = false;
     this.rightStick.pushUpRatio = 0;
     this.rightStick.lookDeltaX = 0;
+    this.hudFireHeld = false;
   }
 
   private handleResize(): void {

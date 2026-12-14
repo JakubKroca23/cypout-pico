@@ -320,28 +320,39 @@
 }
 
 /*
- * Bottom-right combat cluster: vertical stack + ability.
- * Flex layout (no absolute arc) so buttons never overlap.
+ * Bottom-right combat: 2×2 utility grid + fire + ability.
+ * Reserved strip on the right so weapon cards never collide.
  */
 .ez-combat-arc {
-  --anchor-sz: 4.6rem;
-  --btn-sz: 3.85rem;
-  --grenade-sz: 4.15rem;
-  --combat-gap: 0.55rem;
+  --anchor-sz: 4.1rem;
+  --btn-sz: 3.55rem;
+  --grenade-sz: 3.55rem;
+  --fire-sz: 5.25rem;
+  --combat-gap: 0.5rem;
+  --combat-width: calc(var(--btn-sz) * 2 + var(--combat-gap));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--combat-gap);
+  width: var(--combat-width);
+  margin-bottom: env(safe-area-inset-bottom, 0px);
+  z-index: 40;
+}
+
+.ez-combat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, var(--btn-sz));
+  grid-auto-rows: var(--btn-sz);
+  gap: var(--combat-gap);
+}
+
+.ez-combat-fire-row {
   display: flex;
   flex-direction: row;
   align-items: flex-end;
+  justify-content: flex-end;
   gap: var(--combat-gap);
-  width: auto;
-  height: auto;
-  margin-bottom: env(safe-area-inset-bottom, 0px);
-}
-
-.ez-combat-stack {
-  display: flex;
-  flex-direction: column-reverse;
-  align-items: center;
-  gap: var(--combat-gap);
+  width: 100%;
 }
 
 .ez-arc-anchor {
@@ -363,6 +374,18 @@
   height: var(--grenade-sz);
 }
 
+.ez-fire-btn {
+  position: relative;
+  flex-shrink: 0;
+  width: var(--fire-sz);
+  height: var(--fire-sz);
+}
+
+.ez-weapon-strip {
+  /* Clear lane for the combat cluster on the right */
+  right: 9.75rem;
+}
+
 .ez-minimap {
   width: 5.4rem;
   height: 5.4rem;
@@ -370,10 +393,15 @@
 
 @media (min-height: 480px) {
   .ez-combat-arc {
-    --anchor-sz: 5.1rem;
-    --btn-sz: 4.25rem;
-    --grenade-sz: 4.55rem;
-    --combat-gap: 0.65rem;
+    --anchor-sz: 4.45rem;
+    --btn-sz: 3.85rem;
+    --grenade-sz: 3.85rem;
+    --fire-sz: 5.75rem;
+    --combat-gap: 0.55rem;
+  }
+
+  .ez-weapon-strip {
+    right: 10.5rem;
   }
 
   .ez-minimap {
@@ -384,10 +412,15 @@
 
 @media (min-height: 700px) {
   .ez-combat-arc {
-    --anchor-sz: 5.5rem;
-    --btn-sz: 4.55rem;
-    --grenade-sz: 4.9rem;
-    --combat-gap: 0.7rem;
+    --anchor-sz: 4.75rem;
+    --btn-sz: 4.1rem;
+    --grenade-sz: 4.1rem;
+    --fire-sz: 6.15rem;
+    --combat-gap: 0.6rem;
+  }
+
+  .ez-weapon-strip {
+    right: 11.25rem;
   }
 
   .ez-minimap {

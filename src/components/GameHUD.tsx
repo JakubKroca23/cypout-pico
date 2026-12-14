@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { SCOPES, WEAPONS, type HudSnapshot, type ScopeLevel } from '../game/types';
 import {
   AbilityIcon,
+  FireBurstIcon,
   GrenadeIcon,
   MedkitIcon,
   MeleeIcon,
@@ -23,6 +24,7 @@ interface GameHUDProps {
   onGrenadeAimPreview: (active: boolean, screenX?: number, screenY?: number, power?: number) => void;
   onGrenadeAimThrow: (screenX: number, screenY: number, power: number) => void;
   onAbility: () => void;
+  onFireHold: (held: boolean) => void;
   onSwitchWeapon: (slot?: 0 | 1) => void;
   onPickup: () => void;
   onSelectScope: (level: ScopeLevel) => void;
@@ -47,6 +49,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onGrenadeAimPreview,
   onGrenadeAimThrow,
   onAbility,
+  onFireHold,
   onSwitchWeapon,
   onPickup,
   onSelectScope,
@@ -54,6 +57,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 }) => {
   const minimapCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [hpGhostPct, setHpGhostPct] = useState(100);
+  const [fireHeld, setFireHeld] = useState(false);
   const [grenadeDrag, setGrenadeDrag] = useState<{
     pointerId: number;
     originX: number;
@@ -117,10 +121,30 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     onGrenadeAimPreview(false);
   };
 
+  const handleFirePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (hud.downed) return;
+    e.stopPropagation();
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setFireHeld(true);
+    onFireHold(true);
+  };
+
+  const handleFirePointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    setFireHeld(false);
+    onFireHold(false);
+    e.currentTarget.blur();
+  };
+
   useEffect(() => {
     onMinimapRef(minimapCanvasRef.current);
     return () => onMinimapRef(null);
   }, [onMinimapRef]);
+
+  useEffect(() => {
+    return () => onFireHold(false);
+  }, [onFireHold]);
 
   const hpPct = hud.maxHp > 0 ? Math.max(0, Math.min(100, (hud.hp / hud.maxHp) * 100)) : 0;
   const armorPct = hud.maxArmor > 0 ? Math.max(0, Math.min(100, (hud.armor / hud.maxArmor) * 100)) : 0;
@@ -136,12 +160,6 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     }, 260);
     return () => window.clearTimeout(timer);
   }, [hpPct, hpGhostPct]);
-
-  const activeSlot = hud.slots[hud.activeSlot];
-  const secondarySlotIdx: 0 | 1 = hud.activeSlot === 0 ? 1 : 0;
-  const secondarySlot = hud.slots[secondarySlotIdx];
-  const activeWeapon = WEAPONS[activeSlot.weaponKey];
-  const secondaryWeapon = WEAPONS[secondarySlot.weaponKey];
 
   const abilityReady = hud.abilityCd <= 0.05 && hud.abilityTimer <= 0;
   const abilityActive = hud.abilityTimer > 0;
@@ -710,9 +728,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       })()}
 
       {/* ================================================================ */}
-      {/* BOTTOM-CENTER: reload bar + weapon card (primary + secondary)    */}
+      {/* BOTTOM: weapons side-by-side (left of combat lane)               */}
       {/* ================================================================ */}
-      <div className="pointer-events-auto fixed bottom-4 left-1/2 -translate-x-1/2 flex flex-col items-stretch gap-1 min-w-[196px] sm:min-w-[240px]">
+      <div className="pointer-events-auto ez-weapon-strip fixed bottom-3 left-3 flex flex-col gap-1 min-w-0">
         {hud.reloading && !hud.downed && (
           <div className="px-2.5 py-1 rounded-sm tac-hud-surface flex flex-col gap-1">
             <div className="flex items-center justify-between text-[10px] font-mono-num font-bold tracking-wider text-sky-300 uppercase">
@@ -727,70 +745,52 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             </div>
           </div>
         )}
-        <button
-          type="button"
-          tabIndex={-1}
-          onClick={blurAfterClick(() => onSwitchWeapon())}
-          aria-label={`Aktivní zbraň ${activeWeapon.name}, náboje ${activeSlot.ammo} z ${activeSlot.reserve}`}
-          className="relative px-3 sm:px-3.5 py-2 rounded-sm tac-hud-surface flex items-center gap-2 sm:gap-3 cursor-pointer overflow-hidden"
-          style={{ borderColor: `${activeWeapon.tierColor}66` }}
-        >
-          <div className="flex flex-col items-start min-w-0">
-            <span className="font-display font-bold text-xs sm:text-base tracking-wide text-slate-100 leading-tight truncate">
-              {activeWeapon.name}
-            </span>
-            <div className="font-mono-num text-xs sm:text-base font-bold leading-tight">
-              {activeSlot.weaponKey === 'fists' ? (
-                <span className="text-slate-400">HOLÉ RUCE</span>
-              ) : (
-                <>
-                  <span
-                    className={
-                      activeSlot.ammo <= Math.max(2, activeWeapon.mag * 0.2) ? 'text-red-400' : 'text-slate-50'
-                    }
-                  >
-                    {activeSlot.ammo}
+        <div className="flex flex-row items-stretch gap-2 w-full">
+          {([0, 1] as const).map((slotIdx) => {
+            const slot = hud.slots[slotIdx];
+            const wpn = WEAPONS[slot.weaponKey];
+            const active = hud.activeSlot === slotIdx;
+            return (
+              <button
+                key={slotIdx}
+                type="button"
+                tabIndex={-1}
+                onPointerDown={tapAction(() => onSwitchWeapon(slotIdx))}
+                aria-label={`Slot ${slotIdx + 1} ${wpn.name}`}
+                className="relative flex-1 min-w-0 px-2.5 sm:px-3 py-2 rounded-sm tac-hud-surface flex items-center gap-2 cursor-pointer overflow-hidden touch-none"
+                style={{
+                  borderColor: active ? `${wpn.tierColor}aa` : 'rgba(148,186,224,0.24)',
+                  boxShadow: active ? '0 0 14px rgba(56,189,248,0.25)' : undefined,
+                  opacity: active ? 1 : 0.88,
+                }}
+              >
+                <div className="flex flex-col items-start min-w-0">
+                  <span className="font-display font-bold text-[11px] sm:text-sm tracking-wide text-slate-100 leading-tight truncate max-w-full">
+                    {wpn.name}
                   </span>
-                  <span className="text-slate-400 text-[10px] sm:text-sm">/{activeSlot.reserve}</span>
-                </>
-              )}
-            </div>
-          </div>
-
-          <WeaponSilhouette
-            weapon={activeSlot.weaponKey}
-            className="w-14 sm:w-[4.5rem] h-5 sm:h-6 text-slate-200 ml-auto shrink-0"
-          />
-
-          {hud.reloading && (
-            <div
-              className="absolute bottom-0 left-0 h-1 bg-sky-400"
-              style={{ width: `${Math.max(4, hud.reloadProgress * 100)}%` }}
-            />
-          )}
-        </button>
-
-        <button
-          type="button"
-          tabIndex={-1}
-          onClick={blurAfterClick(() => onSwitchWeapon(secondarySlotIdx))}
-          aria-label={`Přepnout na ${secondaryWeapon.name}`}
-          className="px-3 py-1.5 rounded-sm tac-hud-surface flex items-center justify-between gap-2 opacity-85 hover:opacity-100 cursor-pointer"
-        >
-          <span className="text-[11px] sm:text-xs font-mono-num font-bold text-sky-300 truncate">
-            {secondaryWeapon.name}
-          </span>
-          <span className="text-[11px] sm:text-xs font-mono-num font-bold text-slate-300 shrink-0">
-            {secondarySlot.ammo}/{secondarySlot.reserve}
-          </span>
-        </button>
+                  <div className="font-mono-num text-[11px] sm:text-sm font-bold leading-tight">
+                    {slot.weaponKey === 'fists' ? (
+                      <span className="text-slate-400">RUCE</span>
+                    ) : (
+                      <>
+                        <span className={slot.ammo <= 2 ? 'text-red-400' : 'text-slate-50'}>{slot.ammo}</span>
+                        <span className="text-slate-400 text-[10px]">/{slot.reserve}</span>
+                      </>
+                    )}
+                  </div>
+                </div>
+                <WeaponSilhouette weapon={slot.weaponKey} className="w-10 sm:w-12 h-4 sm:h-5 text-slate-200 ml-auto shrink-0" />
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* ================================================================ */}
-      {/* RIGHT: Vertical stack + ability — flex, no overlapping arcs      */}
+      {/* RIGHT: 2×2 utils + fire + ability — own lane, no overlap         */}
       {/* ================================================================ */}
-      <div className="pointer-events-none ez-combat-arc fixed right-2 sm:right-4 bottom-2 sm:bottom-4">
-        <div className="ez-combat-stack pointer-events-none">
+      <div className="pointer-events-none ez-combat-arc fixed right-2 sm:right-3 bottom-2 sm:bottom-3">
+        <div className="ez-combat-grid pointer-events-none">
           <button
             type="button"
             tabIndex={-1}
@@ -800,7 +800,6 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             className="pointer-events-auto tac-touch-btn ez-arc-btn rounded-full flex items-center justify-center text-slate-100 cursor-pointer touch-none"
           >
             <ReloadIcon className={`w-[54%] h-[54%] ${hud.reloading ? 'animate-spin text-sky-300' : ''}`} />
-            <span className="absolute bottom-0.5 right-1.5 text-[9px] font-mono-num font-bold text-slate-400">R</span>
           </button>
 
           <button
@@ -811,18 +810,16 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             onPointerUp={handleGrenadePointerUp}
             onPointerCancel={handleGrenadePointerCancel}
             aria-label={`Podrž a táhni pro hod granátu, zbývá ${hud.grenades}`}
-            title="Granát (G) — podrž a táhni směrem hodu"
+            title="Granát (G)"
             disabled={hud.grenades <= 0}
             className="pointer-events-auto tac-touch-btn ez-arc-btn ez-arc-btn--grenade rounded-full flex items-center justify-center text-amber-300 disabled:opacity-40 cursor-pointer touch-none"
             style={{
               borderColor: grenadeDrag ? '#fbbf24' : 'rgba(245, 158, 11, 0.72)',
-              boxShadow: grenadeDrag
-                ? '0 0 22px rgba(245, 158, 11, 0.7), inset 0 1px 2px rgba(255,255,255,0.25)'
-                : undefined,
+              boxShadow: grenadeDrag ? '0 0 22px rgba(245, 158, 11, 0.7)' : undefined,
             }}
           >
             <GrenadeIcon className="w-[56%] h-[56%]" />
-            <span className="absolute -top-1 -right-1 min-w-[20px] h-[20px] px-1 rounded-full bg-slate-950 border border-amber-400/85 text-[10px] font-mono-num font-bold text-amber-200 flex items-center justify-center">
+            <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-slate-950 border border-amber-400/85 text-[9px] font-mono-num font-bold text-amber-200 flex items-center justify-center">
               {hud.grenades}
             </span>
           </button>
@@ -831,28 +828,17 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             type="button"
             tabIndex={-1}
             onPointerDown={tapAction(onMedkit)}
-            aria-label={
-              hud.medkits <= 0
-                ? 'Nemáš lékárničku'
-                : hud.hp >= hud.maxHp
-                  ? 'Lékárnička — máš plné HP'
-                  : `Použít lékárničku, zbývá ${hud.medkits}`
-            }
-            title={
-              hud.hp >= hud.maxHp && hud.medkits > 0
-                ? 'Lékárnička (Q) — funguje jen když nemáš full HP'
-                : 'Lékárnička (Q)'
-            }
+            aria-label={`Lékárnička, zbývá ${hud.medkits}`}
+            title="Lékárnička (Q)"
             disabled={hud.medkits <= 0}
             className="pointer-events-auto tac-touch-btn ez-arc-btn rounded-full flex items-center justify-center text-emerald-300 disabled:opacity-40 cursor-pointer touch-none"
             style={{
               borderColor: medkitUsable ? 'rgba(52, 211, 153, 0.85)' : 'rgba(52, 211, 153, 0.35)',
               opacity: hud.medkits > 0 && !medkitUsable ? 0.55 : undefined,
-              boxShadow: medkitUsable ? '0 0 16px rgba(52, 211, 153, 0.35)' : undefined,
             }}
           >
             <MedkitIcon className="w-[54%] h-[54%]" />
-            <span className="absolute -top-1 -right-1 min-w-[20px] h-[20px] px-1 rounded-full bg-slate-950 border border-emerald-400/80 text-[10px] font-mono-num font-bold text-emerald-200 flex items-center justify-center">
+            <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-slate-950 border border-emerald-400/80 text-[9px] font-mono-num font-bold text-emerald-200 flex items-center justify-center">
               {hud.medkits}
             </span>
           </button>
@@ -874,49 +860,78 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               />
             )}
             <MeleeIcon className="relative z-10 w-[54%] h-[54%]" />
-            {!hud.isTouchDevice && (
-              <span className="absolute bottom-0.5 right-1.5 text-[9px] font-mono-num font-bold text-orange-200/80">V</span>
-            )}
           </button>
         </div>
 
-        <button
-          type="button"
-          tabIndex={-1}
-          onPointerDown={tapAction(onAbility)}
-          aria-label={`Aktivovat schopnost ${hud.abilityName}`}
-          title={`${hud.abilityName} (Mezerník)`}
-          className="pointer-events-auto tac-touch-btn ez-arc-anchor relative rounded-full flex items-center justify-center overflow-hidden cursor-pointer touch-none"
-          style={{
-            borderColor: abilityActive ? '#fbbf24' : abilityReady ? '#c084fc' : 'rgba(192, 132, 252, 0.35)',
-            color: abilityActive ? '#fde68a' : abilityReady ? '#e9d5ff' : '#64748b',
-            boxShadow: abilityActive
-              ? '0 0 26px rgba(251, 191, 36, 0.55)'
-              : abilityReady
-                ? '0 0 20px rgba(192, 132, 252, 0.45)'
+        <div className="ez-combat-fire-row pointer-events-none">
+          <button
+            type="button"
+            tabIndex={-1}
+            onPointerDown={tapAction(onAbility)}
+            aria-label={`Schopnost ${hud.abilityName}`}
+            title={`${hud.abilityName} (Mezerník)`}
+            className="pointer-events-auto tac-touch-btn ez-arc-anchor relative rounded-full flex items-center justify-center overflow-hidden cursor-pointer touch-none"
+            style={{
+              borderColor: abilityActive ? '#fbbf24' : abilityReady ? '#c084fc' : 'rgba(192, 132, 252, 0.35)',
+              color: abilityActive ? '#fde68a' : abilityReady ? '#e9d5ff' : '#64748b',
+              boxShadow: abilityActive
+                ? '0 0 22px rgba(251, 191, 36, 0.5)'
+                : abilityReady
+                  ? '0 0 16px rgba(192, 132, 252, 0.4)'
+                  : undefined,
+              background: abilityReady || abilityActive
+                ? 'radial-gradient(circle at 35% 28%, rgba(88, 28, 135, 0.88), rgba(15, 10, 28, 0.96))'
                 : undefined,
-            background: abilityReady || abilityActive
-              ? 'radial-gradient(circle at 35% 28%, rgba(88, 28, 135, 0.88), rgba(15, 10, 28, 0.96))'
-              : undefined,
-          }}
-        >
-          {!abilityReady && !abilityActive && (
-            <div
-              className="absolute inset-x-0 bottom-0 bg-slate-950/75 pointer-events-none"
-              style={{ height: `${abilityCdPct}%` }}
-            />
-          )}
-          <span className="relative z-10 flex flex-col items-center justify-center gap-0.5">
-            <AbilityIcon className="w-7 h-7 sm:w-8 sm:h-8" />
-            <span className="font-mono-num text-[9px] font-bold leading-none tracking-wide uppercase opacity-90">
-              {abilityActive
-                ? `${hud.abilityTimer.toFixed(1)}s`
-                : !abilityReady
-                  ? `${Math.ceil(hud.abilityCd)}s`
-                  : hud.abilityName.slice(0, 6)}
+            }}
+          >
+            {!abilityReady && !abilityActive && (
+              <div
+                className="absolute inset-x-0 bottom-0 bg-slate-950/75 pointer-events-none"
+                style={{ height: `${abilityCdPct}%` }}
+              />
+            )}
+            <span className="relative z-10 flex flex-col items-center justify-center gap-0.5">
+              <AbilityIcon className="w-6 h-6" />
+              <span className="font-mono-num text-[8px] font-bold leading-none tracking-wide uppercase opacity-90">
+                {abilityActive
+                  ? `${hud.abilityTimer.toFixed(1)}s`
+                  : !abilityReady
+                    ? `${Math.ceil(hud.abilityCd)}s`
+                    : hud.abilityName.slice(0, 5)}
+              </span>
             </span>
-          </span>
-        </button>
+          </button>
+
+          <button
+            type="button"
+            tabIndex={-1}
+            onPointerDown={handleFirePointerDown}
+            onPointerUp={handleFirePointerUp}
+            onPointerCancel={handleFirePointerUp}
+            onPointerLeave={(e) => {
+              if (fireHeld) handleFirePointerUp(e);
+            }}
+            disabled={hud.downed}
+            aria-label="Střílet — podrž"
+            title="Střílej (podrž)"
+            className="pointer-events-auto tac-touch-btn ez-fire-btn rounded-full flex flex-col items-center justify-center text-orange-100 cursor-pointer touch-none disabled:opacity-40"
+            style={{
+              borderColor: fireHeld || hud.rightStick.firing ? '#fdba74' : 'rgba(249, 115, 22, 0.85)',
+              background: fireHeld || hud.rightStick.firing
+                ? 'radial-gradient(circle at 35% 28%, rgba(234, 88, 12, 0.95), rgba(67, 20, 7, 0.98))'
+                : 'radial-gradient(circle at 35% 28%, rgba(154, 52, 18, 0.92), rgba(28, 12, 8, 0.96))',
+              boxShadow: fireHeld || hud.rightStick.firing
+                ? '0 0 28px rgba(249, 115, 22, 0.75)'
+                : '0 0 16px rgba(249, 115, 22, 0.35)',
+              transform: fireHeld ? 'scale(0.94)' : undefined,
+            }}
+          >
+            <FireBurstIcon className="w-[42%] h-[42%]" />
+            <span className="font-display font-bold text-[10px] sm:text-xs tracking-[0.14em] uppercase mt-0.5">
+              {fireHeld || hud.rightStick.firing ? 'PALBA' : 'STŘELBA'}
+            </span>
+          </button>
+        </div>
       </div>
     </div>
   );
