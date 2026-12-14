@@ -535,7 +535,7 @@ export class TacticalGameEngine {
   private rightTapFireTimer = 0;
   /** Touch/UI fire button held — replaces auto-fire. */
   private hudFireHeld = false;
-  /** Fire-button look stick (−1…1) while firing — yaw + pitch. */
+  /** Fire-button look stick (−1…1) while firing — yaw aim + mild view pitch. */
   private hudFireLookDx = 0;
   private hudFireLookDy = 0;
   /** Touch/UI ADS toggle — behind-shoulder optic zoom. */
@@ -1278,7 +1278,7 @@ export class TacticalGameEngine {
     }
   }
 
-  /** Fire-button look stick (−1…1): yaw (dx) + pitch (dy), same as the right pad. */
+  /** Fire-button look stick (−1…1): yaw aim (dx) + mild view pitch (dy). */
   public setHudFireLookStick(dx: number, dy = 0): void {
     if (this.phase !== 'playing' || !this.hudFireHeld) {
       this.hudFireLookDx = 0;

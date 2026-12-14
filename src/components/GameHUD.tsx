@@ -28,7 +28,7 @@ interface GameHUDProps {
   onGrenadeAimThrow: (screenX: number, screenY: number, power: number) => void;
   onAbility: () => void;
   onFireHold: (held: boolean) => void;
-  /** Fire-button look stick (−1…1): dx = yaw, dy = pitch (finger down = look down). */
+  /** Fire-button look stick (−1…1): dx = yaw aim, dy = mild view pitch flavor. */
   onFireLookStick: (dx: number, dy: number) => void;
   /** Tap to toggle ADS (optic 2x+). */
   onAdsToggle: () => void;
@@ -789,7 +789,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       )}
 
-      {/* Right look stick — yaw + pitch camera orbit (PUBG-style) */}
+      {/* Right look stick — yaw aim + mild view pitch */}
       {hud.rightStick.active && (
         <div className="fixed inset-0 pointer-events-none z-30">
           <div
@@ -926,8 +926,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           onPointerUp={handleFirePointerUp}
           onPointerCancel={handleFirePointerUp}
           disabled={hud.downed}
-          aria-label="Střílet — podrž a táhni: vlevo/vpravo míříš, nahoru/dolů kamera"
-          title="Podrž = palba · táhni L/R = yaw · nahoru/dolů = pitch"
+          aria-label="Střílet — podrž a táhni vlevo/vpravo míříš"
+          title="Podrž = palba · táhni L/R = míření · nahoru/dolů = mírný pohled"
           className="pointer-events-auto tac-touch-btn ez-fire-btn rounded-full flex flex-col items-center justify-center text-orange-100 cursor-pointer touch-none disabled:opacity-40"
           style={{
             borderColor: fireHeld || hud.rightStick.firing ? '#fdba74' : 'rgba(249, 115, 22, 0.85)',
