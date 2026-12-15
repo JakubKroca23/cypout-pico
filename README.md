@@ -9,7 +9,7 @@ Izometrická 3D taktická battle-royale střílečka zasazená do Ostravy, běž
 - **5 map** inspirovaných Ostravou: Kontejnerák (`yard`), Dolní Vítkovice (`dov`, půdorys z OpenStreetMap), Stodolní (`stodolni`), Bazaly (`bazaly`) a Svinov nádraží (`svinov`).
 - **Zbraně a vybavení** – 2 sloty zbraní, přebíjení, granáty, medkity, vesty, optiky, stimy, overcharge a tlumiče.
 - **Zničitelný a výbušný terén** – kontejnery, bariéry, bedny, sudy a budovy.
-- **Boj** – míření myší s pointer lockem nebo dotykovými gesty, autostřelba, zbraně na dálku i na blízko, schopnosti tříd a oživování parťáků.
+- **Boj** – míření myší s pointer lockem nebo dotykovými gesty, plně manuální střelba (bez auto-aimu), zbraně na dálku i na blízko, schopnosti tříd a oživování parťáků.
 - **Zóna (storm)** se zužující se safe zónou a náhodným počasím/osvětlením (noc/den).
 - **Zvuk** – generované hlasové hlášky postav, lobby hudba a SFX; nastavení hlasitosti, citlivosti a kvality grafiky.
 - **Dotykové ovládání** – virtuální joystick vlevo, míření tahem vpravo, HUD tlačítka; výzva k otočení do landscape.
@@ -18,7 +18,7 @@ Izometrická 3D taktická battle-royale střílečka zasazená do Ostravy, běž
 ## Ovládání (desktop)
 
 - **WASD / šipky** – pohyb relativně ke kameře.
-- **Myš** – míření (kliknutím se aktivuje pointer lock), **levé tlačítko** střelba, **pravé tlačítko** míření přes mířidla (ADS).
+- **Myš** – otáčí pohled (kliknutím se aktivuje pointer lock); hráč zůstává otočený dopředu a okolí se otáčí kolem něj. **Levé tlačítko** střelba, **pravé tlačítko** míření přes mířidla (ADS).
 - **Kolečko myši** – přepnutí zbraně.
 - **1 / 2 / Tab / Q** – přepnutí slotu zbraně (1 = primární, 2 = sekundární, Tab/Q = přepnout).
 - **R** – přebít.

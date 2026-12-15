@@ -78,6 +78,7 @@ import { TacticalAudio, triggerHaptic, type QuipKind } from './audio';
 import { createProceduralTextures, type ProceduralTextureSet } from './textures';
 import {
   applyWetAsphaltShader,
+  createAimConeMaterial,
   createFlashlightConeMaterial,
   createSonarRippleMaterial,
   createStormWallMaterial,
@@ -440,9 +441,8 @@ export class TacticalGameEngine {
   private blastLight!: THREE.PointLight;
   private flashlightMesh!: THREE.Mesh;
   private flashlightMat!: THREE.ShaderMaterial;
-  private aimArcLine!: THREE.Line;
-  private aimTickLine!: THREE.LineSegments;
-  private laserLine!: THREE.Line;
+  private aimConeMesh!: THREE.Mesh;
+  private aimConeMat!: THREE.ShaderMaterial;
   private grenadeAimRing!: THREE.Mesh;
   private grenadeAimLine!: THREE.Line;
   private grenadeAimState = {
@@ -1760,52 +1760,34 @@ export class TacticalGameEngine {
     this.flashlightMesh.frustumCulled = false;
     this.arenaPivot.add(this.flashlightMesh);
 
-    // Bullet Echo cyan glowing aiming arc
-    const arcGeo = new THREE.BufferGeometry();
-    arcGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(25 * 3), 3));
-    this.aimArcLine = new THREE.Line(
-      arcGeo,
-      new THREE.LineBasicMaterial({
-        color: 0x67e8f9,
-        transparent: true,
-        opacity: 0.88,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      }),
-    );
-    this.aimArcLine.frustumCulled = false;
-    this.arenaPivot.add(this.aimArcLine);
-
-    const tickGeo = new THREE.BufferGeometry();
-    tickGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(4 * 3), 3));
-    this.aimTickLine = new THREE.LineSegments(
-      tickGeo,
-      new THREE.LineBasicMaterial({
-        color: 0x67e8f9,
-        transparent: true,
-        opacity: 0.65,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      }),
-    );
-    this.aimTickLine.frustumCulled = false;
-    this.arenaPivot.add(this.aimTickLine);
-
-    // Raycasted red laser sight
-    const laserGeo = new THREE.BufferGeometry();
-    laserGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
-    this.laserLine = new THREE.Line(
-      laserGeo,
-      new THREE.LineBasicMaterial({
-        color: 0xff3b3b,
-        transparent: true,
-        opacity: 0.65,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      }),
-    );
-    this.laserLine.frustumCulled = false;
-    this.arenaPivot.add(this.laserLine);
+    // Subtle firing-direction cone on the ground (replaces the old aim arc / laser / crosshair)
+    const aimSegs = 32;
+    const aimPos = new Float32Array((aimSegs + 2) * 3);
+    const aimUv = new Float32Array((aimSegs + 2) * 2);
+    const aimIdx: number[] = [];
+    aimUv[0] = 0;
+    aimUv[1] = 0.5;
+    for (let i = 0; i <= aimSegs; i++) {
+      const t = i / aimSegs;
+      const phi = -0.5 + t;
+      const vi = i + 1;
+      aimPos[vi * 3] = Math.cos(phi);
+      aimPos[vi * 3 + 1] = 0;
+      aimPos[vi * 3 + 2] = Math.sin(phi);
+      aimUv[vi * 2] = 1;
+      aimUv[vi * 2 + 1] = t;
+      if (i < aimSegs) aimIdx.push(0, vi, vi + 1);
+    }
+    const aimGeo = new THREE.BufferGeometry();
+    aimGeo.setAttribute('position', new THREE.BufferAttribute(aimPos, 3));
+    aimGeo.setAttribute('uv', new THREE.BufferAttribute(aimUv, 2));
+    aimGeo.setIndex(aimIdx);
+    this.aimConeMat = createAimConeMaterial();
+    this.aimConeMesh = new THREE.Mesh(aimGeo, this.aimConeMat);
+    this.aimConeMesh.position.y = 0.048;
+    this.aimConeMesh.renderOrder = 4;
+    this.aimConeMesh.frustumCulled = false;
+    this.arenaPivot.add(this.aimConeMesh);
 
     // Live grenade drag-to-aim ground target ring & arc preview
     this.grenadeAimRing = new THREE.Mesh(
@@ -5467,9 +5449,9 @@ export class TacticalGameEngine {
     this.keyLight.color.setHex(isPlayingDay || isLobbyDay ? 0xfff3dd : 0x9bc0ea);
     this.rimLight.color.setHex(isPlayingDay || isLobbyDay ? 0x9ec5e8 : 0x5c8dc4);
 
-    const targetHemi = isPlayingDay ? 1.05 : isLobbyDay ? 0.95 : isLobbyNight ? 0.44 : 0.04;
-    const targetKey = isPlayingDay ? 1.85 : isLobbyDay ? 1.65 : isLobbyNight ? 0.68 : 0.055;
-    const targetRim = isPlayingDay ? 0.55 : isLobbyDay ? 0.48 : isLobbyNight ? 0.30 : 0.04;
+    const targetHemi = isPlayingDay ? 1.05 : isLobbyDay ? 0.95 : isLobbyNight ? 0.44 : 0.03;
+    const targetKey = isPlayingDay ? 1.85 : isLobbyDay ? 1.65 : isLobbyNight ? 0.68 : 0.04;
+    const targetRim = isPlayingDay ? 0.55 : isLobbyDay ? 0.48 : isLobbyNight ? 0.30 : 0.03;
     this.hemiLight.intensity = damp(this.hemiLight.intensity, targetHemi, 5, dt);
     this.keyLight.intensity = damp(this.keyLight.intensity, targetKey, 5, dt);
     this.rimLight.intensity = damp(this.rimLight.intensity, targetRim, 5, dt);
@@ -5534,8 +5516,8 @@ export class TacticalGameEngine {
         this.flashlightSpot.visible = true;
         this.flashlightSpot.angle = clamp(halfCone * 1.18, 0.32, 1.05);
         this.flashlightSpot.penumbra = 0.9;
-        this.flashlightSpot.distance = visRange * 1.28;
-        this.flashlightSpot.intensity = isPlayingNight ? 190 : 38;
+        this.flashlightSpot.distance = visRange * 1.42;
+        this.flashlightSpot.intensity = isPlayingNight ? 320 : 44;
         this.flashlightSpot.position.set(
           p.x + Math.cos(p.angle) * 0.42,
           2.2,
@@ -5550,9 +5532,9 @@ export class TacticalGameEngine {
 
         // Smooth personal awareness pool — matches NEAR_VISION_RADIUS (no harsh ring)
         this.playerNearLight.visible = true;
-        this.playerNearLight.distance = vis.nearRadius * 2.05;
-        this.playerNearLight.decay = 1.45;
-        this.playerNearLight.intensity = isPlayingNight ? 12.8 : 4.0;
+        this.playerNearLight.distance = vis.nearRadius * 2.3;
+        this.playerNearLight.decay = 1.35;
+        this.playerNearLight.intensity = isPlayingNight ? 24 : 4.0;
         this.playerNearLight.position.set(p.x, 2.55, p.z);
 
         // Raycasted volumetric flashlight cone with hotspot + rain/mist shafts
@@ -5566,50 +5548,22 @@ export class TacticalGameEngine {
         this.flashlightMat.uniforms.uRange.value = visRange;
         this.flashlightMat.uniforms.uAimDir.value.set(Math.cos(p.angle), Math.sin(p.angle));
         this.flashlightMat.uniforms.uHalfCone.value = halfCone;
+        this.flashlightMat.uniforms.uIntensity.value = isPlayingNight ? 1.75 : 1.15;
         this.flashlightMesh.visible = true;
       }
 
-      // Exact Effective Weapon Range Arc (turns bright orange when a target is in range & LOS!)
+      // Subtle firing-direction cone on the ground; turns warmer when a target sits in range & LOS.
       const hasTargetInRange =
         this.findAutoAimTarget(p, p.angle, halfCone, wDef.range) !== null;
-      const arcR = wDef.range;
-      const halfArc = Math.max(0.24, wDef.coneAngle * 0.52 + p.currentSpread * 1.1);
-      const arcPos = this.aimArcLine.geometry.getAttribute('position') as THREE.BufferAttribute;
-      for (let i = 0; i <= 24; i++) {
-        const a = p.angle - halfArc + (halfArc * 2 * i) / 24;
-        arcPos.setXYZ(i, p.x + Math.cos(a) * arcR, 0.09, p.z + Math.sin(a) * arcR);
-      }
-      arcPos.needsUpdate = true;
-      (this.aimArcLine.material as THREE.LineBasicMaterial).color.setHex(
-        hasTargetInRange ? 0xf97316 : 0x38bdf8,
-      );
-      (this.aimArcLine.material as THREE.LineBasicMaterial).opacity = hasTargetInRange ? 0.96 : 0.72;
-      this.aimArcLine.visible = true;
-
-      const tickPos = this.aimTickLine.geometry.getAttribute('position') as THREE.BufferAttribute;
-      const a1 = p.angle - halfArc;
-      const a2 = p.angle + halfArc;
-      tickPos.setXYZ(0, p.x + Math.cos(a1) * Math.max(2, arcR - 3.2), 0.09, p.z + Math.sin(a1) * Math.max(2, arcR - 3.2));
-      tickPos.setXYZ(1, p.x + Math.cos(a1) * (arcR + 0.5), 0.09, p.z + Math.sin(a1) * (arcR + 0.5));
-      tickPos.setXYZ(2, p.x + Math.cos(a2) * Math.max(2, arcR - 3.2), 0.09, p.z + Math.sin(a2) * Math.max(2, arcR - 3.2));
-      tickPos.setXYZ(3, p.x + Math.cos(a2) * (arcR + 0.5), 0.09, p.z + Math.sin(a2) * (arcR + 0.5));
-      tickPos.needsUpdate = true;
-      (this.aimTickLine.material as THREE.LineBasicMaterial).color.setHex(
-        hasTargetInRange ? 0xf97316 : 0x38bdf8,
-      );
-      this.aimTickLine.visible = true;
-
-      // Raycasted red laser sight
-      const lx1 = p.x + Math.cos(p.angle) * 1.1;
-      const lz1 = p.z + Math.sin(p.angle) * 1.1;
-      const lx2 = p.x + Math.cos(p.angle) * wDef.range;
-      const lz2 = p.z + Math.sin(p.angle) * wDef.range;
-      const lHit = raycastObstaclesXZ(lx1, lz1, lx2, lz2, this.obstacles, false);
-      const lPos = this.laserLine.geometry.getAttribute('position') as THREE.BufferAttribute;
-      lPos.setXYZ(0, lx1, 1.06, lz1);
-      lPos.setXYZ(1, lHit ? lHit.x : lx2, 1.06, lHit ? lHit.z : lz2);
-      lPos.needsUpdate = true;
-      this.laserLine.visible = true;
+      const coneHalf = clamp(wDef.coneAngle * 0.5 + p.currentSpread * 1.4, 0.12, 1.15);
+      const coneZScale = Math.tan(coneHalf) / Math.tan(0.5);
+      this.aimConeMesh.position.set(p.x, 0.048, p.z);
+      this.aimConeMesh.rotation.y = -p.angle;
+      this.aimConeMesh.scale.set(wDef.range, 1, wDef.range * coneZScale);
+      this.aimConeMat.uniforms.uTime.value = this.elapsedTime;
+      this.aimConeMat.uniforms.uHot.value = hasTargetInRange ? 1 : 0;
+      this.aimConeMat.uniforms.uOpacity.value = isPlayingNight ? 0.26 : 0.20;
+      this.aimConeMesh.visible = true;
 
       // Live grenade drag-to-aim (touch) or G-hold cursor-aim (desktop) 3D preview arc & landing ring
       if (this.grenadeAimState.active && p.grenades > 0) {
@@ -5663,9 +5617,7 @@ export class TacticalGameEngine {
         this.wetGroundUniforms.uConeRange.value = 0.1;
       }
       this.flashlightMesh.visible = false;
-      this.aimArcLine.visible = false;
-      this.aimTickLine.visible = false;
-      this.laserLine.visible = false;
+      this.aimConeMesh.visible = false;
       this.grenadeAimRing.visible = false;
       this.grenadeAimLine.visible = false;
     }

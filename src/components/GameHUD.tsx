@@ -81,47 +81,6 @@ const ScreenVignettes = React.memo(function ScreenVignettes({
   );
 });
 
-const CenterReticle = React.memo(function CenterReticle({
-  downed,
-  aimLock,
-}: {
-  downed: boolean;
-  aimLock: boolean;
-}) {
-  if (downed) return null;
-  return (
-    <div className="fixed inset-0 flex items-center justify-center pointer-events-none z-[5]">
-      <div
-        className="relative flex items-center justify-center"
-        style={{
-          width: aimLock ? 28 : 22,
-          height: aimLock ? 28 : 22,
-          transition: 'width 80ms ease-out, height 80ms ease-out',
-        }}
-        aria-hidden="true"
-      >
-        <div
-          className="absolute rounded-full border"
-          style={{
-            inset: 0,
-            borderColor: aimLock ? 'rgba(251, 146, 60, 0.95)' : 'rgba(226, 232, 240, 0.45)',
-            boxShadow: aimLock ? '0 0 10px rgba(249, 115, 22, 0.65)' : undefined,
-            background: aimLock ? 'rgba(249, 115, 22, 0.12)' : 'transparent',
-          }}
-        />
-        <div
-          className="absolute rounded-full"
-          style={{
-            width: 3,
-            height: 3,
-            background: aimLock ? '#fdba74' : 'rgba(248, 250, 252, 0.85)',
-          }}
-        />
-      </div>
-    </div>
-  );
-});
-
 const HitDirectionArc = React.memo(function HitDirectionArc({
   angle,
   alpha,
@@ -1080,8 +1039,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {/* Screen-edge atmospheric feedback vignettes */}
       <ScreenVignettes inStorm={hud.inStorm} isLowHp={isLowHp} damageFlash={hud.damageFlash} />
 
-      {/* Centre aim reticle — brightens when soft autofire lock is on an enemy */}
-      <CenterReticle downed={hud.downed} aimLock={hud.aimLock} />
+      {/* No center crosshair — aim direction is shown as a soft ground cone in 3D. */}
 
       {/* Directional damage hit arcs around screen center */}
       {hud.hitIndicators.length > 0 && (
@@ -1400,8 +1358,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         style={{
           right: 'max(10px, env(safe-area-inset-right, 0px))',
           bottom: 'max(10px, env(safe-area-inset-bottom, 0px))',
-          width: '14.6rem',
-          height: '14.6rem',
+          width: '15.2rem',
+          height: '13rem',
         }}
         data-testid="combat-cluster"
       >
@@ -1432,8 +1390,13 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
         )}
 
-        {/* Ability — upper-left of the cluster */}
-        <div className="absolute" style={{ right: '7.2rem', bottom: '8.6rem' }}>
+        {/* Melee — upper-left column */}
+        <div className="absolute" style={{ right: '11.2rem', bottom: '9.1rem' }}>
+          <MeleeButton meleeCd={hud.meleeCd} meleeMaxCd={hud.meleeMaxCd} onMelee={onMelee} />
+        </div>
+
+        {/* Ability — mid-left column, beside grenade */}
+        <div className="absolute" style={{ right: '11.2rem', bottom: '5.2rem' }}>
           <AbilityButton
             abilityName={hud.abilityName}
             abilityTimer={hud.abilityTimer}
@@ -1443,8 +1406,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           />
         </div>
 
-        {/* Medkit — upper-middle */}
-        <div className="absolute" style={{ right: '3.15rem', bottom: '9.85rem' }}>
+        {/* Medkit — lower-left column, beside reload */}
+        <div className="absolute" style={{ right: '11.2rem', bottom: '1.2rem' }}>
           <MedkitButton
             medkits={hud.medkits}
             hp={hud.hp}
@@ -1454,8 +1417,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           />
         </div>
 
-        {/* Grenade — mid-left, hold & drag to aim */}
-        <div className="absolute" style={{ right: '7.2rem', bottom: '4.4rem' }}>
+        {/* Grenade — left of the fire button, hold & drag to aim */}
+        <div className="absolute" style={{ right: '6.9rem', bottom: '5.2rem' }}>
           <button
             type="button"
             tabIndex={-1}
@@ -1479,8 +1442,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </button>
         </div>
 
-        {/* ADS / Scope — directly above the fire button */}
-        <div className="absolute" style={{ right: '0.3rem', bottom: '6.45rem' }}>
+        {/* ADS / Scope — small square in the bottom-right corner */}
+        <div className="absolute" style={{ right: '0.3rem', bottom: '0.4rem' }}>
           <button
             type="button"
             tabIndex={-1}
@@ -1493,7 +1456,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 : `Optika ${SCOPES[hud.activeScope].label}`
             }
             title={hud.adsAvailable ? `ADS ${SCOPES[hud.activeScope].label}` : 'Optika 1x (najdi 2x+ pro ADS)'}
-            className="pointer-events-auto tac-touch-btn w-[3.45rem] h-[3rem] rounded-full flex items-center justify-center font-mono-num font-bold text-sm cursor-pointer touch-none"
+            className="pointer-events-auto tac-touch-btn w-[3.3rem] h-[3rem] rounded-lg flex items-center justify-center font-mono-num font-bold text-sm cursor-pointer touch-none"
             style={{
               borderColor: hud.adsActive ? SCOPES[hud.activeScope].color : 'rgba(56, 189, 248, 0.72)',
               color: hud.adsActive ? SCOPES[hud.activeScope].color : '#e0f2fe',
@@ -1509,18 +1472,13 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </button>
         </div>
 
-        {/* Bottom row, far left: Melee */}
-        <div className="absolute" style={{ right: '11.15rem', bottom: '0.35rem' }}>
-          <MeleeButton meleeCd={hud.meleeCd} meleeMaxCd={hud.meleeMaxCd} onMelee={onMelee} />
-        </div>
-
-        {/* Bottom row, left of fire: Reload */}
-        <div className="absolute" style={{ right: '6.9rem', bottom: '0.35rem' }}>
+        {/* Reload — below grenade, left of the scope button */}
+        <div className="absolute" style={{ right: '6.9rem', bottom: '1.2rem' }}>
           <ReloadButton reloading={hud.reloading} onReload={onReload} />
         </div>
 
-        {/* Bottom-right corner: big primary FIRE button */}
-        <div className="absolute" style={{ right: 0, bottom: 0 }}>
+        {/* Big primary FIRE button — right side, above the scope button */}
+        <div className="absolute" style={{ right: '0.2rem', bottom: '5.4rem' }}>
           <button
             type="button"
             tabIndex={-1}

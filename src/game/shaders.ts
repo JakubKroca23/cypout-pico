@@ -130,11 +130,16 @@ export function applyWetAsphaltShader(material: THREE.MeshStandardMaterial): Wet
         vec3 hotCol = vec3(1.0, 0.94, 0.80);
         vec3 beamCol = vec3(0.45, 0.68, 0.92);
         vec3 nearCol = vec3(0.20, 0.30, 0.42);
+        float beamAng = atan(fragDir.y * aimNorm.x - fragDir.x * aimNorm.y, aimDot);
+        float beamRay = 0.78 + 0.22 * sin(beamAng * 34.0 + uTime * 1.5) * cos(beamAng * 13.0 - uTime * 0.9);
+        float beamWave = 0.86 + 0.14 * sin(fragDist * 1.9 - uTime * 3.1);
+        float hotBoost = 1.0 + 0.06 * sin(uTime * 13.0);
         totalEmissiveRadiance += vec3(0.03, 0.055, 0.09) * wetness * 0.45 * visFactor * uDarknessStrength;
         totalEmissiveRadiance += vec3(0.55, 0.72, 0.85) * mirrorSheen * (0.55 + 0.45 * uDarknessStrength);
-        totalEmissiveRadiance += hotCol * coneHotspot * (0.34 + wetness * 0.92 + glint * 0.55) * uDarknessStrength;
-        totalEmissiveRadiance += beamCol * coneMain * (0.14 + wetness * 0.42 + glint * 0.22) * uDarknessStrength;
-        totalEmissiveRadiance += nearCol * nearVis * (0.20 + wetness * 0.36 + glint * 0.14) * uDarknessStrength;
+        totalEmissiveRadiance += hotCol * coneHotspot * (0.72 + wetness * 1.55 + glint * 0.95) * beamWave * hotBoost * uDarknessStrength;
+        totalEmissiveRadiance += beamCol * coneMain * (0.34 + wetness * 0.85 + glint * 0.55) * beamRay * uDarknessStrength;
+        totalEmissiveRadiance += vec3(0.55, 0.72, 0.95) * coneSpill * (0.12 + wetness * 0.36) * uDarknessStrength;
+        totalEmissiveRadiance += nearCol * nearVis * (0.22 + wetness * 0.40 + glint * 0.16) * uDarknessStrength;
 
         // Fiery red-orange electrical storm reflection on wet asphalt (visible even through darkness!)
         float stormDist = length(vWorldPos.xz - uStormCenter);
@@ -220,6 +225,58 @@ export function createStormWallMaterial(): THREE.ShaderMaterial {
 }
 
 /**
+ * Subtle firing-direction cone drawn on the ground instead of a crosshair.
+ * Soft cyan fan that heats up to orange when a target sits in the firing range.
+ */
+export function createAimConeMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+    uniforms: {
+      uTime: { value: 0 },
+      uColor: { value: new THREE.Color('#67e8f9') },
+      uHot: { value: 0 },
+      uOpacity: { value: 0.17 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uColor;
+      uniform float uHot;
+      uniform float uOpacity;
+      varying vec2 vUv;
+
+      void main() {
+        // vUv.x = radial 0..1, vUv.y = angular 0..1 across the firing cone.
+        float radialFade = smoothstep(0.0, 0.10, vUv.x) * pow(1.0 - vUv.x, 1.22);
+        float edgeFade = smoothstep(0.0, 0.12, vUv.y) * smoothstep(1.0, 0.88, vUv.y);
+        float rim = smoothstep(0.38, 0.48, abs(vUv.y - 0.5)) * edgeFade * 0.85;
+
+        float scan = 0.78 + 0.22 * sin(vUv.x * 24.0 - uTime * 5.2 + vUv.y * 4.0);
+        float stripe = 0.72 + 0.28 * pow(max(0.0, sin(vUv.y * 78.0 + uTime * 1.8)), 8.0);
+        float dust = 0.86 + 0.14 * sin(vUv.x * 9.0 + uTime * 2.4) * cos(vUv.y * 17.0 - uTime * 1.6);
+
+        float base = (radialFade * edgeFade * 0.52 + rim * radialFade * 0.72) * scan * stripe * dust;
+        vec3 col = mix(uColor, vec3(1.0, 0.55, 0.18), uHot * 0.9);
+        float alpha = base * uOpacity * (0.85 + uHot * 1.0);
+        gl_FragColor = vec4(col * (1.0 + uHot * 0.55), alpha);
+      }
+    `,
+  });
+}
+
+/**
  * Volumetric raycast-clipped dazzling tactical flashlight cone shader
  * Features incandescent LED hotspot, soft optical spill, chromatic rim & drifting rain/mist shafts
  */
@@ -237,6 +294,7 @@ export function createFlashlightConeMaterial(): THREE.ShaderMaterial {
       uColorHot: { value: new THREE.Color('#fffdf2') },
       uColorNear: { value: new THREE.Color('#ffefc4') },
       uColorFar: { value: new THREE.Color('#7dd3fc') },
+      uIntensity: { value: 1.4 },
     },
     vertexShader: `
       varying vec2 vLocalPos;
@@ -253,6 +311,7 @@ export function createFlashlightConeMaterial(): THREE.ShaderMaterial {
       uniform vec3 uColorHot;
       uniform vec3 uColorNear;
       uniform vec3 uColorFar;
+      uniform float uIntensity;
       varying vec2 vLocalPos;
 
       float hash(vec2 p) {
@@ -290,18 +349,37 @@ export function createFlashlightConeMaterial(): THREE.ShaderMaterial {
         // Dazzling bright emitter lens glare right in front of the weapon
         float lensGlare = exp(-d * 1.15) * smoothstep(1.05, 0.0, angNorm) * 0.85;
 
-        // Volumetric drifting mist & rain-shaft god-rays inside the beam
+        // Volumetric drifting mist, twin god-ray shafts and suspended dust motes
         float shaftWave = 0.84 + 0.16 * sin(ang * 26.0 + uTime * 1.4) * cos(ang * 11.0 - uTime * 0.9);
-        float mist = 0.80 + 0.28 * noise(vLocalPos * 0.48 + vec2(uTime * 0.65, -uTime * 0.95));
-        float rainSpark = smoothstep(0.76, 0.98, noise(vLocalPos * 2.6 + vec2(uTime * 2.2, uTime * 4.4))) * 0.16 * (1.0 - t);
+        float fineShaft = 0.80 + 0.20 * sin(ang * 48.0 - uTime * 2.3) * cos(ang * 17.0 + uTime * 1.1);
+        float mist = 0.76 + 0.30 * noise(vLocalPos * 0.48 + vec2(uTime * 0.65, -uTime * 0.95));
+        float fineMist = 0.82 + 0.24 * noise(vLocalPos * 1.15 + vec2(-uTime * 1.1, uTime * 0.8));
+        float swirl = 0.86 + 0.18 * noise(vLocalPos * 0.24 + vec2(uTime * 0.35, -uTime * 0.5));
+        float rainSpark = smoothstep(0.76, 0.98, noise(vLocalPos * 2.6 + vec2(uTime * 2.2, uTime * 4.4))) * 0.24 * (1.0 - t);
+        float motes = smoothstep(0.86, 0.99, noise(vLocalPos * 3.8 + vec2(uTime * 1.7, -uTime * 2.9))) * 0.38 * (1.0 - t);
 
         // Optical LED color gradient: blinding white core -> warm beam -> subtle cool cyan edge
         vec3 baseCol = mix(uColorNear, uColorFar, smoothstep(0.18, 0.86, t) * 0.7 + smoothstep(0.45, 0.98, angNorm) * 0.35);
-        vec3 col = mix(baseCol, uColorHot, clamp(hotspot * 0.75 + lensGlare * 0.85, 0.0, 1.0));
+        vec3 col = mix(baseCol, uColorHot, clamp(hotspot * 0.78 + lensGlare * 0.9, 0.0, 1.0));
+        // Chromatic fringe leaning violet/cyan on the outer rim (real lens aberration feel).
+        vec3 fringeCol = mix(vec3(0.24, 0.66, 1.0), vec3(1.0, 0.36, 0.78), 0.35 + 0.25 * sin(uTime * 1.7));
+        col = mix(col, fringeCol, smoothstep(0.74, 1.06, angNorm) * 0.36);
 
-        float bodyAlpha = (hotspot * 0.56 + spill * 0.24) * radial * edgeFeather * shaftWave * mist;
-        float alpha = clamp(bodyAlpha + lensGlare * 0.62 + rainSpark * spill, 0.0, 0.88);
-        gl_FragColor = vec4(col * (1.0 + hotspot * 0.45 + lensGlare * 0.6), alpha);
+        float bodyAlpha =
+          (hotspot * 0.70 + spill * 0.34) *
+          radial *
+          edgeFeather *
+          shaftWave *
+          fineShaft *
+          mist *
+          fineMist *
+          swirl;
+        float alpha = clamp(
+          (bodyAlpha + lensGlare * 0.74 + rainSpark * spill + motes * spill) * uIntensity,
+          0.0,
+          0.98
+        );
+        gl_FragColor = vec4(col * (1.15 + hotspot * 0.8 + lensGlare * 0.95), alpha);
       }
     `,
   });
