@@ -11,6 +11,8 @@ export interface WetGroundUniforms {
   uNearRadius: { value: number };
   uDarknessStrength: { value: number };
   uUavActive: { value: number };
+  /** World-space camera position for wet-asphalt Fresnel reflections. */
+  uCameraPos: { value: THREE.Vector3 };
   /** 1 = default wet look; >1 boosts puddle shimmer (Svinov station). */
   uWetBoost: { value: number };
 }
@@ -33,6 +35,7 @@ export function applyWetAsphaltShader(material: THREE.MeshStandardMaterial): Wet
     uNearRadius: { value: 6.35 },
     uDarknessStrength: { value: 0.0 },
     uUavActive: { value: 0.0 },
+    uCameraPos: { value: new THREE.Vector3(0, 20, 20) },
     uWetBoost: { value: 1.0 },
   };
 
@@ -47,6 +50,7 @@ export function applyWetAsphaltShader(material: THREE.MeshStandardMaterial): Wet
     shader.uniforms.uNearRadius = uniforms.uNearRadius;
     shader.uniforms.uDarknessStrength = uniforms.uDarknessStrength;
     shader.uniforms.uUavActive = uniforms.uUavActive;
+    shader.uniforms.uCameraPos = uniforms.uCameraPos;
     shader.uniforms.uWetBoost = uniforms.uWetBoost;
 
     shader.vertexShader = shader.vertexShader
@@ -75,6 +79,7 @@ export function applyWetAsphaltShader(material: THREE.MeshStandardMaterial): Wet
         uniform float uNearRadius;
         uniform float uDarknessStrength;
         uniform float uUavActive;
+        uniform vec3 uCameraPos;
         uniform float uWetBoost;
         varying vec3 vWorldPos;
 
@@ -126,16 +131,39 @@ export function applyWetAsphaltShader(material: THREE.MeshStandardMaterial): Wet
         float glint = smoothstep(0.84, 0.99, microGrain) * (0.35 + wetness * 0.75) * shimmer;
         float mirrorSheen = puddleMask * wetness * (0.08 + 0.14 * shimmer) * visFactor;
 
+        // Realistic wet-asphalt Fresnel sheen + rain-drop ripple reflections.
+        vec3 viewDir = normalize(uCameraPos - vWorldPos);
+        float grazing = pow(1.0 - clamp(abs(viewDir.y), 0.0, 1.0), 3.0);
+        float fresnelSheen = grazing * wetness * (0.22 + 0.78 * puddleMask);
+        float beamAng = atan(fragDir.y * aimNorm.x - fragDir.x * aimNorm.y, aimDot);
+        vec2 rainCell = floor(vWorldPos.xz * 7.0);
+        vec2 rainLocal = fract(vWorldPos.xz * 7.0) - 0.5;
+        float cellSeed = fract(sin(dot(rainCell, vec2(12.9898, 78.233))) * 43758.5453);
+        float ringWave = sin(length(rainLocal) * 36.0 - uTime * 7.2 + cellSeed * 6.2831) * 0.5 + 0.5;
+        float dropGate = smoothstep(0.70, 0.94, cellSeed);
+        float rippleRefl =
+          ringWave *
+          smoothstep(0.34, 0.06, length(rainLocal)) *
+          dropGate *
+          puddleMask *
+          wetness *
+          visFactor;
+        // Long anisotropic specular streak that follows the flashlight beam on wet ground.
+        float streakMask = pow(max(0.0, 1.0 - abs(beamAng) * 2.2), 18.0);
+        float beamRefl = streakMask * smoothstep(0.25, 0.9, wetness) * coneMain * (0.45 + grazing * 0.8);
+
         // Dazzling warm-white incandescent LED hotspot + cool optical spill + soft personal light pool
         vec3 hotCol = vec3(1.0, 0.94, 0.80);
         vec3 beamCol = vec3(0.45, 0.68, 0.92);
         vec3 nearCol = vec3(0.20, 0.30, 0.42);
-        float beamAng = atan(fragDir.y * aimNorm.x - fragDir.x * aimNorm.y, aimDot);
         float beamRay = 0.78 + 0.22 * sin(beamAng * 34.0 + uTime * 1.5) * cos(beamAng * 13.0 - uTime * 0.9);
         float beamWave = 0.86 + 0.14 * sin(fragDist * 1.9 - uTime * 3.1);
         float hotBoost = 1.0 + 0.06 * sin(uTime * 13.0);
         totalEmissiveRadiance += vec3(0.03, 0.055, 0.09) * wetness * 0.45 * visFactor * uDarknessStrength;
         totalEmissiveRadiance += vec3(0.55, 0.72, 0.85) * mirrorSheen * (0.55 + 0.45 * uDarknessStrength);
+        totalEmissiveRadiance += vec3(0.48, 0.66, 0.88) * fresnelSheen * (0.22 + coneVis * 0.55) * uDarknessStrength;
+        totalEmissiveRadiance += vec3(0.60, 0.78, 1.0) * rippleRefl * (0.18 + coneVis * 0.55);
+        totalEmissiveRadiance += vec3(0.72, 0.86, 1.0) * beamRefl * uDarknessStrength;
         totalEmissiveRadiance += hotCol * coneHotspot * (0.72 + wetness * 1.55 + glint * 0.95) * beamWave * hotBoost * uDarknessStrength;
         totalEmissiveRadiance += beamCol * coneMain * (0.34 + wetness * 0.85 + glint * 0.55) * beamRay * uDarknessStrength;
         totalEmissiveRadiance += vec3(0.55, 0.72, 0.95) * coneSpill * (0.12 + wetness * 0.36) * uDarknessStrength;
@@ -151,7 +179,7 @@ export function applyWetAsphaltShader(material: THREE.MeshStandardMaterial): Wet
         totalEmissiveRadiance += stormCol * (stormEdgeGlow * (0.55 + wetness * 0.95) + outsideGlow) * pulse;`,
       );
   };
-  material.customProgramCacheKey = () => 'wet_asphalt_pbr_fow_v6_station';
+  material.customProgramCacheKey = () => 'wet_asphalt_pbr_fow_v8_reflections';
   return uniforms;
 }
 

@@ -19,6 +19,7 @@ import {
   type KillFeedItem,
   type LootType,
   type MapKey,
+  type ObstacleType,
   type OffscreenMarkerHud,
   type RectObstacle,
   type ScopeLevel,
@@ -154,6 +155,25 @@ const ISO_CAMERA_FOV_ADS = 28;
 const ARCADE_PLAYER_SPEED_MULT = 1.12;
 const ARCADE_PLAYER_SPREAD_MULT = 0.75;
 const ARCADE_PLAYER_RELOAD_MULT = 1.15;
+
+function createSoftDustTexture(): THREE.CanvasTexture {
+  const size = 96;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return new THREE.CanvasTexture(canvas);
+  const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  g.addColorStop(0, 'rgba(255,255,255,0.92)');
+  g.addColorStop(0.32, 'rgba(255,255,255,0.55)');
+  g.addColorStop(0.66, 'rgba(255,255,255,0.20)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
 
 interface SoldierEntity {
   id: number;
@@ -311,11 +331,26 @@ interface DebrisItem {
   rz: number;
   vrx: number;
   vry: number;
+  vrz: number;
   sx: number;
   sy: number;
   sz: number;
   life: number;
   color: THREE.Color;
+}
+
+interface DustCloudItem {
+  active: boolean;
+  sprite: THREE.Sprite;
+  vx: number;
+  vy: number;
+  vz: number;
+  life: number;
+  maxLife: number;
+  startScale: number;
+  growth: number;
+  spin: number;
+  baseOpacity: number;
 }
 
 interface SonarRippleItem {
@@ -454,8 +489,8 @@ export class TacticalGameEngine {
     worldX: 0,
     worldZ: 0,
   };
-  /** Close omnidirectional awareness bubble (night FoW) — dark outside, flashlights matter. */
-  private readonly NEAR_VISION_RADIUS = 7.5;
+  /** Close omnidirectional awareness bubble (night FoW) — tiny; the flashlight is the real light. */
+  private readonly NEAR_VISION_RADIUS = 2.4;
 
   // Pooled GPU InstancedMeshes (zero-GC render loop!)
   private readonly MAX_PARTICLES = 320;
@@ -463,10 +498,12 @@ export class TacticalGameEngine {
   private particles: ParticleItem[] = [];
   private particleCursor = 0;
 
-  private readonly MAX_DEBRIS = 140;
+  private readonly MAX_DEBRIS = 320;
   private debrisInst!: THREE.InstancedMesh;
   private debrisList: DebrisItem[] = [];
   private debrisCursor = 0;
+  /** Pooled soft dust / smoke sprites for Battlefield-style destruction clouds. */
+  private dustClouds: DustCloudItem[] = [];
 
   private readonly MAX_TRACERS = 70;
   private tracerInst!: THREE.InstancedMesh;
@@ -1877,6 +1914,7 @@ export class TacticalGameEngine {
         rz: 0,
         vrx: 0,
         vry: 0,
+        vrz: 0,
         sx: 0.1,
         sy: 0.1,
         sz: 0.1,
@@ -1889,6 +1927,37 @@ export class TacticalGameEngine {
     }
     this.debrisInst.instanceMatrix.needsUpdate = true;
     this.arenaPivot.add(this.debrisInst);
+
+    // 2b. Pooled soft dust/smoke sprites for Battlefield-style destruction clouds
+    const dustTex = createSoftDustTexture();
+    for (let i = 0; i < 30; i++) {
+      const mat = new THREE.SpriteMaterial({
+        map: dustTex,
+        color: 0x8b8f96,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.NormalBlending,
+        fog: true,
+      });
+      const sprite = new THREE.Sprite(mat);
+      sprite.visible = false;
+      sprite.position.set(0, -50, 0);
+      this.arenaPivot.add(sprite);
+      this.dustClouds.push({
+        active: false,
+        sprite,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        life: 0,
+        maxLife: 1,
+        startScale: 1,
+        growth: 1,
+        spin: 0,
+        baseOpacity: 0.5,
+      });
+    }
 
   // 3. Pooled incandescent bullet tracers — bigger, brighter arcade projectiles
     const tGeo = new THREE.BoxGeometry(3.0, 0.18, 0.18);
@@ -2041,6 +2110,10 @@ export class TacticalGameEngine {
     for (const b of this.bullets) b.active = false;
     for (const p of this.particles) p.active = false;
     for (const d of this.debrisList) d.active = false;
+    for (const dust of this.dustClouds) {
+      dust.active = false;
+      dust.sprite.visible = false;
+    }
     for (const r of this.ripples) {
       r.active = false;
       r.mesh.visible = false;
@@ -2877,11 +2950,49 @@ export class TacticalGameEngine {
     d.rz = Math.random() * Math.PI;
     d.vrx = (Math.random() - 0.5) * 14;
     d.vry = (Math.random() - 0.5) * 14;
+    d.vrz = (Math.random() - 0.5) * 10;
     d.sx = sx;
     d.sy = sy;
     d.sz = sz;
     d.life = life;
     d.color.set(colorHex);
+  }
+
+  private spawnDustCloud(
+    x: number,
+    y: number,
+    z: number,
+    radius: number,
+    colorHex: string,
+    count = 10,
+  ): void {
+    if (this.dustClouds.length === 0) return;
+    const safeRadius = Math.max(0.6, radius);
+    for (let n = 0; n < count; n++) {
+      const item =
+        this.dustClouds.find((d) => !d.active) ??
+        this.dustClouds[Math.floor(Math.random() * this.dustClouds.length)];
+      if (!item) continue;
+      const ang = Math.random() * Math.PI * 2;
+      const r = Math.sqrt(Math.random()) * safeRadius * 0.85;
+      const speed = 0.4 + Math.random() * 1.7;
+      item.active = true;
+      item.life = item.maxLife = 1.3 + Math.random() * 1.8;
+      item.vx = Math.cos(ang) * speed;
+      item.vz = Math.sin(ang) * speed;
+      item.vy = 0.25 + Math.random() * 1.05;
+      item.startScale = safeRadius * (0.45 + Math.random() * 0.75);
+      item.growth = 0.9 + Math.random() * 1.0;
+      item.spin = (Math.random() - 0.5) * 0.7;
+      item.baseOpacity = 0.30 + Math.random() * 0.30;
+      item.sprite.visible = true;
+      item.sprite.position.set(x + Math.cos(ang) * r, y + Math.random() * 0.9, z + Math.sin(ang) * r);
+      item.sprite.scale.setScalar(item.startScale);
+      const mat = item.sprite.material as THREE.SpriteMaterial;
+      mat.color.set(colorHex);
+      mat.opacity = item.baseOpacity;
+      mat.rotation = Math.random() * Math.PI * 2;
+    }
   }
 
   private spawnSonarRipple(x: number, z: number, maxR: number, isEnemy: boolean): void {
@@ -3488,6 +3599,85 @@ export class TacticalGameEngine {
     if (s.isPlayer) this.showToast('SELF-REZ — VSTÁVEJ CYPU!');
   }
 
+  /** Battlefield-style particle destruction: dozens of physical chunks + dust cloud + sparks. */
+  private spawnDestructionBurst(obs: RectObstacle): void {
+    const palettes: Record<ObstacleType, string[]> = {
+      crate: ['#7a5a3a', '#8a6743', '#5e442c', '#a07a4c'],
+      barrier: ['#8d96a0', '#aab3bd', '#6b747e', '#c2cad1'],
+      container:
+        obs.styleIndex % 2 === 0
+          ? ['#7a3528', '#8f4331', '#a34f38', '#5d2a20', '#9aa1a8']
+          : ['#2b495e', '#3a5f78', '#487a94', '#1f3747', '#9aa1a8'],
+      barrel: ['#b45309', '#f97316', '#7c2d12', '#9ca3af', '#e5e7eb'],
+      building: ['#8b8175', '#a49a8d', '#6f675e', '#c3b8aa'],
+    };
+    const palette = palettes[obs.type] ?? palettes.building;
+    const dustColor =
+      obs.type === 'crate'
+        ? '#6b4f32'
+        : obs.type === 'barrier'
+          ? '#8a8f96'
+          : obs.type === 'container'
+            ? '#3c4650'
+            : obs.type === 'barrel'
+              ? '#4b5563'
+              : '#7c746a';
+    const volume = Math.max(1, obs.w * obs.d * Math.min(obs.h, 3.2));
+    const count = Math.round(clamp(volume * 4.6, 20, 72));
+    const longMax = obs.type === 'container' ? 1.6 : obs.type === 'barrier' ? 1.05 : 0.75;
+    for (let i = 0; i < count; i++) {
+      const ox = obs.x + (Math.random() - 0.5) * obs.w * 0.92;
+      const oz = obs.z + (Math.random() - 0.5) * obs.d * 0.92;
+      const oy = 0.18 + Math.random() * Math.min(obs.h, 3.1);
+      const ang = Math.atan2(oz - obs.z, ox - obs.x) + (Math.random() - 0.5) * 0.9;
+      const speed = 2.2 + Math.random() * 10.5;
+      const up = 2.4 + Math.random() * 8.7;
+      const long = 0.16 + Math.random() * longMax;
+      const flat = 0.06 + Math.random() * 0.30;
+      const other = 0.12 + Math.random() * 0.72;
+      const color = palette[Math.floor(Math.random() * palette.length)];
+      this.spawnDebris(
+        ox,
+        oy,
+        oz,
+        Math.cos(ang) * speed,
+        up,
+        Math.sin(ang) * speed,
+        long,
+        flat,
+        other,
+        color,
+        4.5 + Math.random() * 4.5,
+      );
+    }
+    this.spawnDustCloud(
+      obs.x,
+      Math.min(1.6, obs.h * 0.5 + 0.35),
+      obs.z,
+      Math.max(obs.w, obs.d) * 0.82,
+      dustColor,
+      12,
+    );
+    // Hot metal / wood splinter sparks in the destruction cloud
+    for (let i = 0; i < 8; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = 4 + Math.random() * 12;
+      const col = i % 3 === 0 ? '#fff3b0' : palette[i % palette.length];
+      this.spawnParticle(
+        obs.x + (Math.random() - 0.5) * obs.w * 0.6,
+        0.7 + Math.random() * Math.min(obs.h, 2),
+        obs.z + (Math.random() - 0.5) * obs.d * 0.6,
+        Math.cos(a) * sp,
+        3 + Math.random() * 7,
+        Math.sin(a) * sp,
+        0.4 + Math.random() * 0.4,
+        0.8 + Math.random() * 0.7,
+        col,
+        12,
+      );
+    }
+  }
+
   private damageObstacle(
     obs: RectObstacle,
     dmg: number,
@@ -3536,6 +3726,9 @@ export class TacticalGameEngine {
         this.worldGroup.remove(bundle.group);
       }
 
+      // Battlefield-style particle burst: physical chunks, dust and sparks fly from the wreck.
+      this.spawnDestructionBurst(obs);
+
       if (owner && owner.isPlayer) {
         this.destroyedCount++;
       }
@@ -3547,11 +3740,6 @@ export class TacticalGameEngine {
       } else if (obs.type === 'crate') {
         this.audio.playDestruction('wood', dCam);
         this.queueDecal(obs.x, obs.z, 2.8, 'rubble');
-        for (let i = 0; i < 7; i++) {
-          const a = Math.random() * Math.PI * 2;
-          const sp = 3.2 + Math.random() * 6.5;
-          this.spawnDebris(obs.x, 0.8, obs.z, Math.cos(a) * sp, 3 + Math.random() * 4.5, Math.sin(a) * sp, 0.55, 0.1, 0.16, '#7a5a3a', 5.0);
-        }
         // Defer loot mesh creation off the destruction frame (avoids hitch in blast chains)
         if (Math.random() < 0.8) {
           const dropList: LootType[] = ['medkit', 'armor', 'ammo', 'ammo', 'grenade', 'weapon', 'scope', 'stim'];
@@ -3571,32 +3759,11 @@ export class TacticalGameEngine {
       } else if (obs.type === 'barrier') {
         this.audio.playDestruction('concrete', dCam);
         this.queueDecal(obs.x, obs.z, 3.8, 'rubble');
-        for (let i = 0; i < 8; i++) {
-          const a = Math.random() * Math.PI * 2;
-          const sp = 2.8 + Math.random() * 6.2;
-          this.spawnDebris(obs.x, 0.7, obs.z, Math.cos(a) * sp, 3 + Math.random() * 4, Math.sin(a) * sp, 0.34, 0.24, 0.28, '#8d96a0', 6.0);
-        }
+        if (dCam < 26) this.spawnShockRing(obs.x, obs.z, 4.2, '#cbd5e1');
       } else if (obs.type === 'container') {
         this.audio.playDestruction('metal', dCam);
         this.queueDecal(obs.x, obs.z, Math.max(obs.w, obs.d) * 0.92, 'scorch');
         if (dCam < 32) this.spawnShockRing(obs.x, obs.z, 7.5, '#fb923c');
-        for (let i = 0; i < 10; i++) {
-          const a = Math.random() * Math.PI * 2;
-          const sp = 4 + Math.random() * 9;
-          this.spawnDebris(
-            obs.x + (Math.random() - 0.5) * obs.w * 0.5,
-            1.2,
-            obs.z + (Math.random() - 0.5) * obs.d * 0.5,
-            Math.cos(a) * sp,
-            4 + Math.random() * 6,
-            Math.sin(a) * sp,
-            0.75,
-            0.14,
-            0.48,
-            obs.styleIndex === 0 ? '#7a3528' : '#2b495e',
-            6.5,
-          );
-        }
         if (owner && owner.isPlayer) {
           this.trauma = Math.min(1, this.trauma + 0.65);
           this.showToast('KONTEJNER ROZBITÝ DO PIČI!');
@@ -3661,6 +3828,7 @@ export class TacticalGameEngine {
       this.spawnShockRing(x, z, radius, '#ff9f43');
       this.spawnSonarRipple(x, z, radius * 1.4, true);
     }
+    this.spawnDustCloud(x, 1.35, z, radius * 0.72, '#5f5952', dCam > 34 ? 7 : 13);
 
     const sparkCount = dCam > 40 ? 4 : dCam > 24 ? 7 : 11;
     for (let i = 0; i < sparkCount; i++) {
@@ -4529,17 +4697,12 @@ export class TacticalGameEngine {
               this.spawnSonarRipple(s.x, s.z, 2.0, false);
             } else if (this.player && this.player.alive) {
               const distToPl = dist2D(this.player.x, this.player.z, s.x, s.z);
-              const enemyVisible = this.isEnemyVisibleToPlayer(s);
-              // Unseen hostiles leave directional bootprints + sonar within hearing band
-              if (!enemyVisible && distToPl <= 34) {
+              // Hostiles leave only glowing bootprints — no sonar circles while walking.
+              // (Gunfire still emits its own sonar ring, so shooting enemies stay readable.)
+              if (distToPl <= 34) {
                 const spd = Math.hypot(s.vx, s.vz);
                 const heading = spd > 0.35 ? Math.atan2(s.vz, s.vx) : s.angle;
                 this.spawnEnemyTrack(s.x, s.z, heading, s.stepSide);
-                if (distToPl <= 22) {
-                  this.spawnSonarRipple(s.x, s.z, 3.1, true);
-                }
-              } else if (enemyVisible) {
-                this.spawnSonarRipple(s.x, s.z, 2.4, true);
               }
             }
           }
@@ -5206,16 +5369,27 @@ export class TacticalGameEngine {
       d.x += d.vx * dt;
       d.y += d.vy * dt;
       d.z += d.vz * dt;
+      // Slight air drag so chunks arc instead of flying perfectly straight.
+      d.vx *= Math.pow(0.92, dt);
+      d.vz *= Math.pow(0.92, dt);
       if (d.y < d.sy * 0.5) {
         d.y = d.sy * 0.5;
-        d.vy *= -0.32;
-        d.vx *= 0.58;
-        d.vz *= 0.58;
-        d.vrx *= 0.5;
-        d.vry *= 0.5;
+        if (d.vy < -0.65) {
+          d.vy *= -0.30;
+          d.vx *= 0.56;
+          d.vz *= 0.56;
+        } else {
+          d.vy = 0;
+          d.vx *= 0.82;
+          d.vz *= 0.82;
+        }
+        d.vrx *= 0.45;
+        d.vry *= 0.45;
+        d.vrz *= 0.45;
       }
       d.rx += d.vrx * dt;
       d.ry += d.vry * dt;
+      d.rz += d.vrz * dt;
 
       const fade = clamp(d.life, 0, 1);
       _pos.set(d.x, d.y, d.z);
@@ -5228,6 +5402,28 @@ export class TacticalGameEngine {
     }
     this.debrisInst.instanceMatrix.needsUpdate = true;
     if (this.debrisInst.instanceColor) this.debrisInst.instanceColor.needsUpdate = true;
+
+    // Pooled dust/smoke clouds expand, drift and fade
+    for (const dust of this.dustClouds) {
+      if (!dust.active) continue;
+      dust.life -= dt;
+      if (dust.life <= 0) {
+        dust.active = false;
+        dust.sprite.visible = false;
+        continue;
+      }
+      const t = 1 - dust.life / dust.maxLife;
+      dust.sprite.position.x += dust.vx * dt;
+      dust.sprite.position.y += dust.vy * dt;
+      dust.sprite.position.z += dust.vz * dt;
+      dust.vx *= Math.pow(0.32, dt);
+      dust.vz *= Math.pow(0.32, dt);
+      dust.vy += 0.22 * dt;
+      const mat = dust.sprite.material as THREE.SpriteMaterial;
+      mat.opacity = dust.baseOpacity * Math.pow(1 - t, 1.25);
+      mat.rotation += dust.spin * dt;
+      dust.sprite.scale.setScalar(dust.startScale * (0.75 + t * dust.growth * 1.9));
+    }
 
     // Sonar ripples pool
     for (const r of this.ripples) {
@@ -5449,15 +5645,16 @@ export class TacticalGameEngine {
     this.keyLight.color.setHex(isPlayingDay || isLobbyDay ? 0xfff3dd : 0x9bc0ea);
     this.rimLight.color.setHex(isPlayingDay || isLobbyDay ? 0x9ec5e8 : 0x5c8dc4);
 
-    const targetHemi = isPlayingDay ? 1.05 : isLobbyDay ? 0.95 : isLobbyNight ? 0.44 : 0.03;
-    const targetKey = isPlayingDay ? 1.85 : isLobbyDay ? 1.65 : isLobbyNight ? 0.68 : 0.04;
-    const targetRim = isPlayingDay ? 0.55 : isLobbyDay ? 0.48 : isLobbyNight ? 0.30 : 0.03;
+    const targetHemi = isPlayingDay ? 1.05 : isLobbyDay ? 0.95 : isLobbyNight ? 0.44 : 0.012;
+    const targetKey = isPlayingDay ? 1.85 : isLobbyDay ? 1.65 : isLobbyNight ? 0.68 : 0.018;
+    const targetRim = isPlayingDay ? 0.55 : isLobbyDay ? 0.48 : isLobbyNight ? 0.30 : 0.012;
     this.hemiLight.intensity = damp(this.hemiLight.intensity, targetHemi, 5, dt);
     this.keyLight.intensity = damp(this.keyLight.intensity, targetKey, 5, dt);
     this.rimLight.intensity = damp(this.rimLight.intensity, targetRim, 5, dt);
 
     // Update GLSL shader uniforms: full darkness at night, zero fog-of-war in day match & daytime lobby
     this.wetGroundUniforms.uTime.value = this.elapsedTime;
+    this.wetGroundUniforms.uCameraPos.value.copy(this.camera.position);
     this.simXZToWorld(this.zone.x, this.zone.z, this.wetGroundUniforms.uStormCenter.value);
     this.wetGroundUniforms.uStormRadius.value = this.zone.r;
     this.wetGroundUniforms.uDarknessStrength.value = damp(
@@ -5516,8 +5713,8 @@ export class TacticalGameEngine {
         this.flashlightSpot.visible = true;
         this.flashlightSpot.angle = clamp(halfCone * 1.18, 0.32, 1.05);
         this.flashlightSpot.penumbra = 0.9;
-        this.flashlightSpot.distance = visRange * 1.42;
-        this.flashlightSpot.intensity = isPlayingNight ? 320 : 44;
+        this.flashlightSpot.distance = visRange * 1.55;
+        this.flashlightSpot.intensity = isPlayingNight ? 380 : 44;
         this.flashlightSpot.position.set(
           p.x + Math.cos(p.angle) * 0.42,
           2.2,
@@ -5530,11 +5727,11 @@ export class TacticalGameEngine {
         );
         this.flashlightSpot.target.updateMatrixWorld();
 
-        // Smooth personal awareness pool — matches NEAR_VISION_RADIUS (no harsh ring)
+        // Faint personal pool so the player silhouette reads; the beam does the real work.
         this.playerNearLight.visible = true;
-        this.playerNearLight.distance = vis.nearRadius * 2.3;
-        this.playerNearLight.decay = 1.35;
-        this.playerNearLight.intensity = isPlayingNight ? 24 : 4.0;
+        this.playerNearLight.distance = vis.nearRadius * 1.9;
+        this.playerNearLight.decay = 1.7;
+        this.playerNearLight.intensity = isPlayingNight ? 2.8 : 4.0;
         this.playerNearLight.position.set(p.x, 2.55, p.z);
 
         // Raycasted volumetric flashlight cone with hotspot + rain/mist shafts
@@ -5548,7 +5745,7 @@ export class TacticalGameEngine {
         this.flashlightMat.uniforms.uRange.value = visRange;
         this.flashlightMat.uniforms.uAimDir.value.set(Math.cos(p.angle), Math.sin(p.angle));
         this.flashlightMat.uniforms.uHalfCone.value = halfCone;
-        this.flashlightMat.uniforms.uIntensity.value = isPlayingNight ? 1.75 : 1.15;
+        this.flashlightMat.uniforms.uIntensity.value = isPlayingNight ? 1.95 : 1.15;
         this.flashlightMesh.visible = true;
       }
 
