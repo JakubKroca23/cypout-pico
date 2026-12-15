@@ -5,12 +5,14 @@ interface PauseModalProps {
   onResume: () => void;
   onRestart: () => void;
   onReturnTitle: () => void;
+  onOpenSettings: () => void;
 }
 
 export const PauseModal: React.FC<PauseModalProps> = ({
   onResume,
   onRestart,
   onReturnTitle,
+  onOpenSettings,
 }) => (
   <div
     className="fixed inset-0 z-30 flex items-center justify-center p-4 pointer-events-auto"
@@ -73,6 +75,14 @@ export const PauseModal: React.FC<PauseModalProps> = ({
           className="w-full py-2.5 rounded-md font-display font-semibold text-sm tracking-[0.12em] uppercase text-slate-100 border border-slate-500/40 bg-slate-800/80 hover:bg-slate-700/80 cursor-pointer"
         >
           ZNOVA DO PIČI
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          className="w-full py-2.5 rounded-md font-display font-semibold text-sm tracking-[0.12em] uppercase text-sky-200 border border-sky-500/40 bg-sky-950/70 hover:bg-sky-900/70 cursor-pointer"
+        >
+          NASTAVENÍ
         </button>
 
         <button

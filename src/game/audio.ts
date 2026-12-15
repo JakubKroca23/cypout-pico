@@ -78,8 +78,6 @@ const QUIP_COUNTS: Record<QuipKind, number> = {
   pickup: 1,
 };
 
-const ALL_CLASSES: readonly ClassKey[] = ['assault', 'medic', 'tank', 'sniper'];
-
 function quipSampleKey(cls: ClassKey, kind: QuipKind, index: number): string {
   return `quip:${cls}:${kind}:${index}`;
 }
@@ -89,12 +87,19 @@ function assetUrl(p: string): string {
   return `${BASE_URL}${p.replace(/^\/+/, '')}`;
 }
 
+function clamp01(v: number): number {
+  if (!Number.isFinite(v)) return 1;
+  return Math.min(1, Math.max(0, v));
+}
+
 function quipSampleUrl(cls: ClassKey, kind: QuipKind, index: number): string {
   return assetUrl(`voice/${cls}/${kind}-${index + 1}.mp3`);
 }
 
 export class TacticalAudio {
   private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
+  private lifecycle = 0;
   private noiseBuf: AudioBuffer | null = null;
   private rainGain: GainNode | null = null;
   private windGain: GainNode | null = null;
@@ -111,6 +116,7 @@ export class TacticalAudio {
   private quipReqSeq = 0;
   private loading: Promise<void> | null = null;
   private muted = false;
+  private masterVolume = 0.8;
   private ambiencePaused = false;
   private inStorm = false;
   private lobbyActive = false;
@@ -147,9 +153,15 @@ export class TacticalAudio {
           window.AudioContext ||
           (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
         if (!AC) return;
-        this.ctx = new AC();
-        const sr = this.ctx.sampleRate;
-        this.noiseBuf = this.ctx.createBuffer(1, sr * 2, sr);
+        const ctx = new AC();
+        this.ctx = ctx;
+        if (!this.masterGain) {
+          this.masterGain = ctx.createGain();
+          this.masterGain.gain.value = this.muted ? 0 : this.masterVolume;
+          this.masterGain.connect(ctx.destination);
+        }
+        const sr = ctx.sampleRate;
+        this.noiseBuf = ctx.createBuffer(1, sr * 2, sr);
         const data = this.noiseBuf.getChannelData(0);
         for (let i = 0; i < data.length; i++) {
           data[i] = Math.random() * 2 - 1;
@@ -167,23 +179,45 @@ export class TacticalAudio {
     this.loadSamples();
   }
 
+  private output(): AudioNode | null {
+    const ctx = this.ctx;
+    if (!ctx) return null;
+    if (!this.masterGain) {
+      this.masterGain = ctx.createGain();
+      this.masterGain.gain.value = this.muted ? 0 : this.masterVolume;
+      this.masterGain.connect(ctx.destination);
+    }
+    return this.masterGain;
+  }
+
+  private applyMasterGain(timeConst = 0.05): void {
+    if (!this.ctx || !this.masterGain) return;
+    this.masterGain.gain.setTargetAtTime(
+      this.muted ? 0 : this.masterVolume,
+      this.ctx.currentTime,
+      timeConst,
+    );
+  }
+
   private fetchRaw(key: string, url: string): Promise<ArrayBuffer | null> {
     const existing = this.rawSamples.get(key);
     if (existing) return Promise.resolve(existing);
     const pending = this.inFlightRaw.get(key);
     if (pending) return pending;
 
-    const p = (async () => {
+    const lifecycle = this.lifecycle;
+    let p!: Promise<ArrayBuffer | null>;
+    p = (async () => {
       try {
         const res = await fetch(url.startsWith(BASE_URL) ? url : assetUrl(url));
         if (!res.ok) return null;
         const raw = await res.arrayBuffer();
-        this.rawSamples.set(key, raw);
+        if (this.lifecycle === lifecycle) this.rawSamples.set(key, raw);
         return raw;
       } catch {
         return null;
       } finally {
-        this.inFlightRaw.delete(key);
+        if (this.inFlightRaw.get(key) === p) this.inFlightRaw.delete(key);
       }
     })();
     this.inFlightRaw.set(key, p);
@@ -198,18 +232,23 @@ export class TacticalAudio {
     if (pending) return pending;
 
     const ctx = this.ctx;
-    const p = (async () => {
+    const lifecycle = this.lifecycle;
+    let p!: Promise<AudioBuffer | null>;
+    p = (async () => {
       try {
         const raw = await this.fetchRaw(key, url);
         if (!raw) return null;
         const audio = await ctx.decodeAudioData(raw.slice(0));
+        if (this.lifecycle !== lifecycle || this.ctx !== ctx) return null;
         this.samples.set(key, audio);
+        // Drop the compressed source once decoded to avoid keeping both copies in memory.
+        this.rawSamples.delete(key);
         return audio;
       } catch {
-        // Missing sample keeps the synthesised fallback
+        // Missing sample keeps the synthesised fallback; keep raw bytes for a retry.
         return null;
       } finally {
-        this.inFlightSamples.delete(key);
+        if (this.inFlightSamples.get(key) === p) this.inFlightSamples.delete(key);
       }
     })();
     this.inFlightSamples.set(key, p);
@@ -217,19 +256,19 @@ export class TacticalAudio {
   }
 
   /**
-   * Preloads all lobby, SFX, and character voice audio files into memory
-   * (and decodes them if AudioContext is already unlocked).
+   * Preloads lobby, SFX, and the current character's voice lines into memory
+   * (and decodes them if AudioContext is already unlocked). Other classes are
+   * loaded lazily when selected.
    */
   public async preloadAllAssets(onProgress?: (loaded: number, total: number) => void): Promise<void> {
     const entries: [string, string][] = [
       ...Object.entries(LOBBY_SAMPLE_URLS),
       ...Object.entries(SAMPLE_URLS),
     ];
-    for (const cls of ALL_CLASSES) {
-      for (const [kind, count] of Object.entries(QUIP_COUNTS) as [QuipKind, number][]) {
-        for (let i = 0; i < count; i++) {
-          entries.push([quipSampleKey(cls, kind, i), quipSampleUrl(cls, kind, i)]);
-        }
+    const cls = this.currentClass;
+    for (const [kind, count] of Object.entries(QUIP_COUNTS) as [QuipKind, number][]) {
+      for (let i = 0; i < count; i++) {
+        entries.push([quipSampleKey(cls, kind, i), quipSampleUrl(cls, kind, i)]);
       }
     }
 
@@ -257,10 +296,77 @@ export class TacticalAudio {
     }
   }
 
+  /**
+   * Preloads voice lines for the currently selected class only. Other classes
+   * are fetched lazily when selected or when a world quip needs them.
+   */
   public preloadAllClassQuips(): void {
     if (!this.ctx) return;
-    for (const cls of ALL_CLASSES) {
-      void this.preloadClassQuips(cls);
+    void this.preloadClassQuips(this.currentClass);
+  }
+
+  /** Stops playback, releases decoded samples, and closes the AudioContext. Idempotent. */
+  public dispose(): void {
+    const ctx = this.ctx;
+    this.lifecycle++;
+    if (this.pendingQuipTimer !== null) {
+      if (typeof window !== 'undefined') window.clearTimeout(this.pendingQuipTimer);
+      this.pendingQuipTimer = null;
+    }
+    const sources: Array<AudioBufferSourceNode | null> = [
+      this.noiseRain,
+      this.sampleRain,
+      this.sampleWind,
+      this.lobbyMusicSrc,
+      this.lobbyHumSrc,
+      this.activeQuip?.src ?? null,
+      this.activeWorldQuip?.src ?? null,
+    ];
+    for (const src of sources) {
+      if (!src) continue;
+      try {
+        src.stop();
+      } catch {
+        // already stopped
+      }
+    }
+    this.quipReqSeq++;
+    this.noiseBuf = null;
+    this.rainGain = null;
+    this.windGain = null;
+    this.noiseRain = null;
+    this.sampleRain = null;
+    this.sampleWind = null;
+    this.lobbyMusicGain = null;
+    this.lobbyHumGain = null;
+    this.lobbyMusicSrc = null;
+    this.lobbyHumSrc = null;
+    this.activeQuip = null;
+    this.activeWorldQuip = null;
+    this.voiceAnalyser = null;
+    this.samples.clear();
+    this.rawSamples.clear();
+    this.inFlightRaw.clear();
+    this.inFlightSamples.clear();
+    this.classLoadPromises.clear();
+    this.lastQuipVariant.clear();
+    this.loading = null;
+    this.lobbyActive = false;
+    this.ambiencePaused = false;
+    this.inStorm = false;
+    this.masterGain = null;
+    this.ctx = null;
+    if (ctx) {
+      try {
+        const closing = ctx.close() as unknown as Promise<void> | undefined;
+        if (closing && typeof closing.catch === 'function') {
+          void closing.catch(() => {
+            // Context was already closing or unavailable.
+          });
+        }
+      } catch {
+        // Context already closed.
+      }
     }
   }
 
@@ -290,12 +396,11 @@ export class TacticalAudio {
           if (sample) this.startLobbyBeds();
         });
       }
-      const lobbyEntries: [string, string][] = ALL_CLASSES.flatMap((cls) =>
-        Array.from({ length: QUIP_COUNTS.lobby }, (_, i) => [
-          quipSampleKey(cls, 'lobby', i),
-          quipSampleUrl(cls, 'lobby', i),
-        ]),
-      );
+      const cls = this.currentClass;
+      const lobbyEntries: [string, string][] = Array.from({ length: QUIP_COUNTS.lobby }, (_, i) => [
+        quipSampleKey(cls, 'lobby', i),
+        quipSampleUrl(cls, 'lobby', i),
+      ]);
       await Promise.all([
         ...Object.entries(SAMPLE_URLS).map(([key, url]) => this.fetchAndDecode(key, url)),
         ...lobbyEntries.map(([key, url]) => this.fetchAndDecode(key, url)),
@@ -321,7 +426,7 @@ export class TacticalAudio {
 
     src.connect(filter);
     filter.connect(this.rainGain);
-    this.rainGain.connect(this.ctx.destination);
+    this.rainGain.connect(this.output()!);
     src.start();
     this.noiseRain = src;
     this.applyAmbience(0.05);
@@ -338,7 +443,7 @@ export class TacticalAudio {
       src.buffer = wind;
       src.loop = true;
       src.connect(this.windGain);
-      this.windGain.connect(this.ctx.destination);
+      this.windGain.connect(this.output()!);
       src.start();
       this.sampleWind = src;
     }
@@ -356,12 +461,23 @@ export class TacticalAudio {
 
   public setMuted(mute: boolean): void {
     this.muted = mute;
+    this.applyMasterGain();
     this.applyAmbience();
     this.applyLobby();
   }
 
   public isMuted(): boolean {
     return this.muted;
+  }
+
+  /** Master output volume, 0..1. Non-finite values fall back to 1. */
+  public setMasterVolume(volume: number): void {
+    this.masterVolume = clamp01(volume);
+    this.applyMasterGain();
+  }
+
+  public getMasterVolume(): number {
+    return this.masterVolume;
   }
 
   public pauseAmbience(paused: boolean): void {
@@ -392,7 +508,7 @@ export class TacticalAudio {
     } else {
       src.connect(gain);
     }
-    gain.connect(this.ctx.destination);
+    gain.connect(this.output()!);
     src.start(now);
     src.stop(now + buf.duration / Math.max(0.5, rate) + 0.03);
   }
@@ -710,7 +826,7 @@ export class TacticalAudio {
           this.voiceTimeData = new Uint8Array(this.voiceAnalyser.fftSize);
         }
         gain.connect(this.voiceAnalyser);
-        gain.connect(this.ctx.destination);
+        gain.connect(this.output()!);
         src.start(now);
         src.stop(now + dur + 0.04);
 
@@ -849,7 +965,7 @@ export class TacticalAudio {
     }
 
     tail.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.output()!);
     src.start(now);
     src.stop(now + dur + 0.04);
 
@@ -870,7 +986,7 @@ export class TacticalAudio {
     if (music && !this.lobbyMusicSrc) {
       this.lobbyMusicGain = this.ctx.createGain();
       this.lobbyMusicGain.gain.value = 0;
-      this.lobbyMusicGain.connect(this.ctx.destination);
+      this.lobbyMusicGain.connect(this.output()!);
       const src = this.ctx.createBufferSource();
       src.buffer = music;
       src.loop = true;
@@ -882,7 +998,7 @@ export class TacticalAudio {
     if (hum && !this.lobbyHumSrc) {
       this.lobbyHumGain = this.ctx.createGain();
       this.lobbyHumGain.gain.value = 0;
-      this.lobbyHumGain.connect(this.ctx.destination);
+      this.lobbyHumGain.connect(this.output()!);
       const src = this.ctx.createBufferSource();
       src.buffer = hum;
       src.loop = true;
@@ -944,7 +1060,7 @@ export class TacticalAudio {
       g.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
       src.connect(bp);
       bp.connect(g);
-      g.connect(this.ctx.destination);
+      g.connect(this.output()!);
       src.start(now);
       src.stop(now + 0.4);
       return;
@@ -978,7 +1094,7 @@ export class TacticalAudio {
 
     noise.connect(flt);
     flt.connect(nGain);
-    nGain.connect(this.ctx.destination);
+    nGain.connect(this.output()!);
     noise.start(now);
     noise.stop(now + decay + 0.02);
 
@@ -991,7 +1107,7 @@ export class TacticalAudio {
       oGain.gain.setValueAtTime(vol * 0.72, now);
       oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
       osc.connect(oGain);
-      oGain.connect(this.ctx.destination);
+      oGain.connect(this.output()!);
       osc.start(now);
       osc.stop(now + 0.1);
     }
@@ -1014,7 +1130,7 @@ export class TacticalAudio {
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.78);
     noise.connect(lp);
     lp.connect(g);
-    g.connect(this.ctx.destination);
+    g.connect(this.output()!);
     noise.start(now);
     noise.stop(now + 0.8);
 
@@ -1026,7 +1142,7 @@ export class TacticalAudio {
     sg.gain.setValueAtTime(0.35 * atten, now);
     sg.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
     sub.connect(sg);
-    sg.connect(this.ctx.destination);
+    sg.connect(this.output()!);
     sub.start(now);
     sub.stop(now + 0.4);
   }
@@ -1045,7 +1161,7 @@ export class TacticalAudio {
     g.gain.setValueAtTime(0.045 * atten, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
     osc.connect(g);
-    g.connect(this.ctx.destination);
+    g.connect(this.output()!);
     osc.start(now);
     osc.stop(now + 0.09);
   }
@@ -1065,7 +1181,7 @@ export class TacticalAudio {
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
     src.connect(flt);
     flt.connect(g);
-    g.connect(this.ctx.destination);
+    g.connect(this.output()!);
     src.start(now);
     src.stop(now + 0.48);
   }
@@ -1088,7 +1204,7 @@ export class TacticalAudio {
     g.gain.setValueAtTime(vol, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + dur);
     osc.connect(g);
-    g.connect(this.ctx.destination);
+    g.connect(this.output()!);
     osc.start(now);
     osc.stop(now + dur + 0.01);
   }
@@ -1096,9 +1212,11 @@ export class TacticalAudio {
 
 export function triggerHaptic(pattern: number | number[]): void {
   try {
-    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      navigator.vibrate(pattern);
-    }
+    if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
+    // Browsers block vibration until the user has interacted with the page; skip quietly instead of spamming console errors.
+    const ua = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation;
+    if (ua && !ua.hasBeenActive) return;
+    navigator.vibrate(pattern);
   } catch {
     // Haptics not supported
   }

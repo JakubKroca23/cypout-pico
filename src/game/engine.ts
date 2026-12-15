@@ -28,6 +28,7 @@ import {
   type TimeOfDay,
   type WeaponKey,
   type WeaponSlotState,
+  type QualityLevel,
 } from './types';
 import {
   aimDirectionFromYawPitch,
@@ -384,6 +385,11 @@ export class TacticalGameEngine {
   private camera: THREE.PerspectiveCamera;
   private textures: ProceduralTextureSet;
   private audio = new TacticalAudio();
+  private qualityLevel: QualityLevel = 'medium';
+  /** Effective pixel ratio after adaptive resolution scaling, clamped to [1, quality cap]. */
+  private adaptivePixelRatio = 1;
+  private frameTimeEma = 0;
+  private adaptiveEvalTimer = 0;
 
   private worldGroup = new THREE.Group();
   private decalGroup = new THREE.Group();
@@ -578,6 +584,8 @@ export class TacticalGameEngine {
   /** World visuals parented here so a touch turn rotates the arena, not the character. */
   private arenaPivot = new THREE.Group();
   private touchViewLocked = false;
+  /** Gameplay look sensitivity multiplier (0.25..3), applied to mouse/touch aim deltas. */
+  private lookSensitivity = 1;
 
   // Unified input state
   private keys = new Set<string>();
@@ -598,6 +606,7 @@ export class TacticalGameEngine {
   private lastPerfTime = 0;
   private hudTimer = 0;
   private disposed = false;
+  private glContextLost = false;
   private resizeObserver: ResizeObserver;
   private boundCleanup: (() => void)[] = [];
 
@@ -622,9 +631,9 @@ export class TacticalGameEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.adaptivePixelRatio = this.getQualityPixelRatioCap();
+    this.applyRendererQuality();
 
     const logical = getLogicalViewportSize();
     const w = Math.max(1, this.mountEl.clientWidth || logical.width);
@@ -685,6 +694,58 @@ export class TacticalGameEngine {
 
     this.lastPerfTime = performance.now();
     this.scheduleNextFrame();
+  }
+
+  private getQualityPixelRatioCap(): number {
+    if (this.isSoftwareGl) return 1;
+    if (this.qualityLevel === 'low') return 1;
+    const dpr = (typeof window !== 'undefined' ? window.devicePixelRatio : 1) || 1;
+    const maxRatio = this.qualityLevel === 'high' ? 2 : 1.5;
+    return Math.max(1, Math.min(dpr, maxRatio));
+  }
+
+  /** Applies effective pixel ratio (quality cap + adaptive scaling) and shadow state. */
+  private applyRendererQuality(): void {
+    const cap = this.getQualityPixelRatioCap();
+    const ratio = clamp(this.adaptivePixelRatio || cap, 1, Math.max(1, cap));
+    this.adaptivePixelRatio = ratio;
+    this.renderer.setPixelRatio(ratio);
+    const shadows = !this.isSoftwareGl && this.qualityLevel !== 'low';
+    this.renderer.shadowMap.enabled = shadows;
+    if (this.keyLight) this.keyLight.castShadow = shadows;
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  public setQuality(q: QualityLevel): void {
+    if (this.qualityLevel === q) return;
+    this.qualityLevel = q;
+    this.adaptivePixelRatio = this.getQualityPixelRatioCap();
+    this.frameTimeEma = 0;
+    this.adaptiveEvalTimer = 0;
+    this.applyRendererQuality();
+    this.handleResize();
+    this.renderFrame();
+  }
+
+  public getQuality(): QualityLevel {
+    return this.qualityLevel;
+  }
+
+  public setLookSensitivity(mult: number): void {
+    const value = Number.isFinite(mult) ? mult : 1;
+    this.lookSensitivity = clamp(value, 0.25, 3);
+  }
+
+  public getLookSensitivity(): number {
+    return this.lookSensitivity;
+  }
+
+  public setMasterVolume(volume: number): void {
+    this.audio.setMasterVolume(volume);
+  }
+
+  public getMasterVolume(): number {
+    return this.audio.getMasterVolume();
   }
 
   public setMinimapCanvas(canvas: HTMLCanvasElement | null): void {
@@ -1079,6 +1140,8 @@ export class TacticalGameEngine {
 
     this.phase = 'playing';
     document.body.dataset.state = 'playing';
+    this.frameTimeEma = 0;
+    this.adaptiveEvalTimer = 0;
     this.endResult = null;
     this.pendingEnd = null;
     this.endDelayTimer = 0;
@@ -1138,6 +1201,8 @@ export class TacticalGameEngine {
       this.exitPointerLock();
       this.resetTouchSticks();
       this.audio.pauseAmbience(true);
+      this.frameTimeEma = 0;
+      this.adaptiveEvalTimer = 0;
       this.emitHud();
     } else if (this.phase === 'paused') {
       this.phase = 'playing';
@@ -1145,6 +1210,8 @@ export class TacticalGameEngine {
       resetAimCarry(this.aimCarry);
       this.audio.pauseAmbience(false);
       this.lastPerfTime = performance.now();
+      this.frameTimeEma = 0;
+      this.adaptiveEvalTimer = 0;
       this.emitHud();
     }
   }
@@ -1381,19 +1448,88 @@ export class TacticalGameEngine {
 
   public dispose(): void {
     this.disposed = true;
+    this.glContextLost = true;
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
+    this.frameId = 0;
     this.resizeObserver.disconnect();
     this.boundCleanup.forEach((fn) => fn());
     this.audio.setMuted(true);
-    if (this.titleRig) this.disposeObject3D(this.titleRig.root);
-    this.titleBgTarget?.dispose();
-    this.titleBackdropMat?.dispose();
-    this.dovGroundTexture?.dispose();
-    this.stodolniGroundTexture?.dispose();
-    this.bazalyGroundTexture?.dispose();
-    this.svinovGroundTexture?.dispose();
-    this.textures.dispose();
+    this.audio.dispose();
+
+    const geometries = new Set<THREE.BufferGeometry>();
+    const materials = new Set<THREE.Material>();
+    const textures = new Set<THREE.Texture>();
+    const renderTargets = new Set<THREE.WebGLRenderTarget>();
+    const excludedTextures = new Set<string>();
+
+    if (this.titleBgTarget) {
+      renderTargets.add(this.titleBgTarget);
+      // Disposing the render target releases its attachments; avoid a second texture dispose.
+      excludedTextures.add(this.titleBgTarget.texture.uuid);
+    }
+
+    const addTexture = (value: unknown): void => {
+      if (!value) return;
+      if (value instanceof THREE.Texture) {
+        if (!excludedTextures.has(value.uuid)) textures.add(value);
+        return;
+      }
+      if (Array.isArray(value)) {
+        for (const item of value) addTexture(item);
+      }
+    };
+
+    // Keep manually disposed textures in the same Set so nothing is disposed twice.
+    addTexture(this.titleEnvTex);
+    addTexture(this.dovGroundTexture);
+    addTexture(this.stodolniGroundTexture);
+    addTexture(this.bazalyGroundTexture);
+    addTexture(this.svinovGroundTexture);
+    for (const value of Object.values(this.textures)) addTexture(value);
+
+    const collectMaterial = (mat: THREE.Material | null | undefined): void => {
+      if (!mat || mat.userData?.sharedTemplate || materials.has(mat)) return;
+      materials.add(mat);
+      for (const key of Object.keys(mat)) {
+        addTexture((mat as unknown as Record<string, unknown>)[key]);
+      }
+      const shaderMat = mat as THREE.ShaderMaterial;
+      if (shaderMat.uniforms) {
+        for (const uniform of Object.values(shaderMat.uniforms)) {
+          addTexture(uniform?.value);
+        }
+      }
+    };
+
+    const collectObject = (obj: THREE.Object3D): void => {
+      // Quaternius geometries are shared with cached templates — never dispose those.
+      const fromQuaternius = !!obj.userData?.fromQuaternius;
+      const geoHolder = obj as THREE.Object3D & { geometry?: THREE.BufferGeometry };
+      if (geoHolder.geometry && !fromQuaternius) geometries.add(geoHolder.geometry);
+      const mesh = obj as THREE.Mesh;
+      if (mesh.material) {
+        if (Array.isArray(mesh.material)) {
+          for (const m of mesh.material) collectMaterial(m);
+        } else {
+          collectMaterial(mesh.material);
+        }
+      }
+    };
+
+    this.scene.traverse(collectObject);
+    this.titleStage.traverse(collectObject);
+    if (this.titleBackdropScene) this.titleBackdropScene.traverse(collectObject);
+    // Include pooled instanced meshes explicitly even if detached from the scene graph.
+    if (this.particleInst) collectObject(this.particleInst);
+    if (this.debrisInst) collectObject(this.debrisInst);
+    if (this.tracerInst) collectObject(this.tracerInst);
+
+    for (const geometry of geometries) geometry.dispose();
+    for (const material of materials) material.dispose();
+    for (const texture of textures) texture.dispose();
+    for (const target of renderTargets) target.dispose();
+
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.mountEl) {
       this.mountEl.removeChild(this.renderer.domElement);
@@ -4143,7 +4279,7 @@ export class TacticalGameEngine {
   // MAIN SIMULATION TICK & RENDER
   // =========================================================================
   private scheduleNextFrame(): void {
-    if (this.disposed) return;
+    if (this.disposed || this.glContextLost || this.frameId !== 0) return;
     if (this.isSoftwareGl) {
       this.afterDraw(() => this.tick());
     } else {
@@ -4152,13 +4288,13 @@ export class TacticalGameEngine {
   }
 
   private afterDraw(cb: () => void): void {
-    if (this.disposed) return;
+    if (this.disposed || this.glContextLost) return;
     const gl = this.renderer.getContext() as WebGL2RenderingContext;
     const sync = typeof gl.fenceSync === 'function' ? gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) : null;
     if (sync) gl.flush();
     let polls = 0;
     const poll = () => {
-      if (this.disposed) return;
+      if (this.disposed || this.glContextLost) return;
       polls++;
       const state = sync ? gl.getSyncParameter(sync, gl.SYNC_STATUS) : gl.SIGNALED;
       if (state === gl.UNSIGNALED && polls < 35) {
@@ -4171,8 +4307,43 @@ export class TacticalGameEngine {
     this.frameId = window.setTimeout(poll, 5);
   }
 
+  /** EMA-driven adaptive resolution: drop below 45 FPS, recover slowly above 58 FPS. */
+  private updateAdaptiveResolution(rawDt: number): void {
+    if (this.isSoftwareGl || this.glContextLost) return;
+    const cap = this.getQualityPixelRatioCap();
+    if (cap <= 1.0001) {
+      if (this.adaptivePixelRatio !== 1) {
+        this.adaptivePixelRatio = 1;
+        this.applyRendererQuality();
+        this.handleResize();
+      }
+      return;
+    }
+    const dt = clamp(rawDt, 0.001, 0.25);
+    this.frameTimeEma =
+      this.frameTimeEma <= 0 ? dt : this.frameTimeEma + (dt - this.frameTimeEma) * 0.05;
+    this.adaptiveEvalTimer += dt;
+    if (this.adaptiveEvalTimer < 1) return;
+    this.adaptiveEvalTimer = 0;
+
+    const fps = 1 / Math.max(0.0001, this.frameTimeEma);
+    let next = this.adaptivePixelRatio;
+    if (fps < 45) {
+      next = Math.max(1, next - 0.1);
+    } else if (fps > 58) {
+      next = Math.min(cap, next + 0.05);
+    } else {
+      return; // hysteresis deadband
+    }
+    if (Math.abs(next - this.adaptivePixelRatio) < 0.001) return;
+    this.adaptivePixelRatio = next;
+    this.applyRendererQuality();
+    this.handleResize();
+  }
+
   private tick(): void {
-    if (this.disposed) return;
+    if (this.disposed || this.glContextLost) return;
+    this.frameId = 0;
     const now = performance.now();
     const rawDt = Math.max(0.001, (now - this.lastPerfTime) / 1000);
     this.lastPerfTime = now;
@@ -4184,6 +4355,7 @@ export class TacticalGameEngine {
       this.updateTitleShowcase(dt);
     } else if (this.phase === 'playing') {
       this.updatePlaying(dt);
+      this.updateAdaptiveResolution(rawDt);
     }
 
     this.updateVisualShadersAndCamera(dt);
@@ -6371,6 +6543,7 @@ export class TacticalGameEngine {
         this.desktopGrenadeHeld = false;
         this.grenadeAimState.active = false;
         this.resetTouchSticks();
+        if (this.phase === 'playing') this.togglePause();
       }
     });
 
@@ -6406,8 +6579,8 @@ export class TacticalGameEngine {
           accumulateAimDelta(
             this.aimCarry,
             'mouse',
-            delta.dx,
-            delta.dy,
+            delta.dx * this.lookSensitivity,
+            delta.dy * this.lookSensitivity,
             delta.dtSec,
             vp.width,
             vp.height,
@@ -6558,7 +6731,15 @@ export class TacticalGameEngine {
             handled = true;
             const delta = moveTouchLook(this.lookTouch, pt.x, pt.y, now);
             if (delta) {
-              accumulateAimDelta(this.aimCarry, 'touch', delta.dx, delta.dy, delta.dtSec, w, h);
+              accumulateAimDelta(
+                this.aimCarry,
+                'touch',
+                delta.dx * this.lookSensitivity,
+                delta.dy * this.lookSensitivity,
+                delta.dtSec,
+                w,
+                h,
+              );
             }
           }
         }
@@ -6593,6 +6774,27 @@ export class TacticalGameEngine {
 
     on(dom, 'webglcontextlost', (e: Event) => {
       e.preventDefault();
+      this.glContextLost = true;
+      cancelAnimationFrame(this.frameId);
+      clearTimeout(this.frameId);
+      this.frameId = 0;
+    });
+
+    on(dom, 'webglcontextrestored', (e: Event) => {
+      e.preventDefault();
+      this.glContextLost = false;
+      this.lastPerfTime = performance.now();
+      this.frameTimeEma = 0;
+      this.adaptiveEvalTimer = 0;
+      this.applyRendererQuality();
+      this.handleResize();
+      this.renderFrame(0.016);
+      if (this.phase === 'playing') {
+        this.showToast('GRAFIKA OBNOVENA');
+        this.emitHud();
+      }
+      // frameId is 0 after context loss; guard inside scheduleNextFrame prevents parallel loops.
+      this.scheduleNextFrame();
     });
   }
 }

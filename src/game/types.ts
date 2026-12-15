@@ -11,6 +11,9 @@ export type TimeOfDay = 'night' | 'day';
 /** Lobby pick: solo BR vs player + AI squadmates on team 0. */
 export type MatchMode = 'solo' | 'squad';
 
+/** User-selectable render quality preset (pixel ratio cap + shadows). */
+export type QualityLevel = 'low' | 'medium' | 'high';
+
 export type ScopeLevel = 1 | 2 | 3 | 4;
 
 export type ObstacleType = 'container' | 'barrier' | 'crate' | 'barrel' | 'building';

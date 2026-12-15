@@ -25,6 +25,7 @@ interface TitleScreenProps {
   onStart: () => void;
   onOrbitOperator: (deltaYaw: number) => void;
   onTitleStepChange: (step: 'mode' | 'class' | 'map') => void;
+  onOpenSettings: () => void;
 }
 
 const CLASS_ORDER: ClassKey[] = ['assault', 'medic', 'tank', 'sniper'];
@@ -91,6 +92,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onStart,
   onOrbitOperator,
   onTitleStepChange,
+  onOpenSettings,
 }) => {
   const [step, setStep] = useState<'class' | 'map'>('class');
   const dragRef = useRef<{ pointerId: number; lastX: number } | null>(null);
@@ -226,6 +228,23 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               : 'linear-gradient(100deg, rgba(4,8,14,0.88) 0%, rgba(5,10,18,0.62) 38%, rgba(5,10,18,0.18) 64%, rgba(4,8,14,0.12) 100%)',
         }}
       />
+
+      <button
+        type="button"
+        onClick={onOpenSettings}
+        aria-label="Nastavení"
+        data-testid="open-settings"
+        className="absolute top-2 right-3 sm:top-3 sm:right-4 z-30 pointer-events-auto w-10 h-10 sm:w-11 sm:h-11 flex items-center justify-center rounded-full text-slate-200 bg-slate-900/75 backdrop-blur-md border border-slate-600/70 hover:text-sky-300 hover:border-sky-400/70 transition-colors cursor-pointer"
+      >
+        <svg viewBox="0 0 24 24" className="w-5 h-5 sm:w-6 sm:h-6" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
+          <circle cx="12" cy="12" r="3.1" />
+          <path
+            d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 8.9 19.3a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.7 8.9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09A1.7 1.7 0 0 0 15.1 4.7a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9c.14.33.4.6.73.76.2.1.42.15.65.15H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1.09z"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </button>
 
       {step === 'class' ? (
         <>

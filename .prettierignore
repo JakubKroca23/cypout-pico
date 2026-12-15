@@ -1,0 +1,8 @@
+dist
+node_modules
+public/assets
+public/voice
+public/sfx
+public/music
+package-lock.json
+*.md

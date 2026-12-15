@@ -21,6 +21,14 @@ import { GameHUD } from './components/GameHUD';
 import { LoadingScreen } from './components/LoadingScreen';
 import { GameOverModal, PauseModal } from './components/Modals';
 import { RotateLandscapeOverlay } from './components/RotateLandscapeOverlay';
+import { FatalErrorScreen } from './components/ErrorScreen';
+import { SettingsModal } from './components/SettingsModal';
+import {
+  loadSettings,
+  resetSettings,
+  saveSettings,
+  type GameSettings,
+} from './game/settings';
 
 function isPortraitViewport(): boolean {
   if (typeof window === 'undefined') return false;
@@ -34,6 +42,32 @@ function isMobileDevice(): boolean {
   const noHover = window.matchMedia?.('(hover: none)').matches ?? false;
   const mobileUa = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
   return mobileUa || (coarsePointer && noHover);
+}
+
+/** Cheap preflight so unsupported devices get a readable error instead of a blank boot screen. */
+function hasWebGLSupport(): boolean {
+  try {
+    const canvas = document.createElement('canvas');
+    const gl =
+      canvas.getContext('webgl2') ||
+      canvas.getContext('webgl') ||
+      canvas.getContext('experimental-webgl');
+    return Boolean(gl);
+  } catch {
+    return false;
+  }
+}
+
+function applySettingsToEngine(engine: TacticalGameEngine, settings: GameSettings): void {
+  engine.setMasterVolume(settings.masterVolume);
+  engine.setLookSensitivity(settings.lookSensitivity);
+  engine.setQuality(settings.quality);
+}
+
+interface FatalError {
+  title: string;
+  message: string;
+  detail?: string;
 }
 
 async function tryLockLandscape(withFullscreen = false): Promise<boolean> {
@@ -91,6 +125,9 @@ export default function App() {
   const [bootProgress, setBootProgress] = useState(0.05);
   const [bootDetail, setBootDetail] = useState('NAČÍTÁNÍ 3D MODELŮ');
   const [portraitBlocked, setPortraitBlocked] = useState(() => isPortraitViewport());
+  const [settings, setSettings] = useState<GameSettings>(() => loadSettings());
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [fatalError, setFatalError] = useState<FatalError | null>(null);
 
   // Landscape-only: try Screen Orientation lock on mobile; block portrait with large rotate pictogram.
   useEffect(() => {
@@ -99,10 +136,6 @@ export default function App() {
     };
     syncOrientation();
     void tryLockLandscape(false);
-
-    const onGestureLock = () => {
-      void tryLockLandscape(true);
-    };
 
     const onFullscreenChange = () => {
       syncOrientation();
@@ -113,15 +146,11 @@ export default function App() {
 
     window.addEventListener('resize', syncOrientation);
     window.addEventListener('orientationchange', syncOrientation);
-    window.addEventListener('click', onGestureLock, { passive: true });
-    window.addEventListener('touchend', onGestureLock, { passive: true });
     document.addEventListener('fullscreenchange', onFullscreenChange);
 
     return () => {
       window.removeEventListener('resize', syncOrientation);
       window.removeEventListener('orientationchange', syncOrientation);
-      window.removeEventListener('click', onGestureLock);
-      window.removeEventListener('touchend', onGestureLock);
       document.removeEventListener('fullscreenchange', onFullscreenChange);
     };
   }, []);
@@ -133,63 +162,86 @@ export default function App() {
     let cancelled = false;
 
     void (async () => {
-      setBootDetail('NAČÍTÁNÍ 3D MODELŮ');
-      setBootProgress(0.08);
-      const ok = await loadQuaterniusAssets();
-      if (cancelled || !mountRef.current) return;
-      if (ok) console.info('[echo-zone] Quaternius GLB packs loaded');
-      else console.warn('[echo-zone] Quaternius unavailable — procedural models');
-
-      setBootDetail('INICIALIZACE ARÉNY');
-      setBootProgress(0.2);
-      const engine = new TacticalGameEngine({
-        mountEl: mountRef.current,
-        onHudUpdate: (snap) => setHud(snap),
-        onRecordsChange: () => setRecords(loadRecords()),
-      });
-      engineRef.current = engine;
-      setBootProgress(0.25);
-
-      await engine.preloadAudio((loaded, total) => {
-        if (!cancelled) {
-          setBootDetail(`NAČÍTÁNÍ ZVUKŮ (${loaded}/${total})`);
-          setBootProgress(total > 0 ? 0.25 + 0.75 * (loaded / total) : 1);
+      try {
+        if (!hasWebGLSupport()) {
+          setFatalError({
+            title: 'CHYBÍ WEBGL',
+            message:
+              'Tvůj prohlížeč nebo zařízení nepodporuje WebGL, které hra potřebuje. Zkus zapnout hardwarovou akceleraci nebo jiný prohlížeč.',
+          });
+          return;
         }
-      });
-      if (cancelled) return;
-      setBootProgress(1);
-      setAssetsReady(true);
 
-      const params = new URLSearchParams(window.location.search);
-      const rawMap = params.get('map');
-      const paramMap: MapKey =
-        rawMap === 'yard'
-          ? 'yard'
-          : rawMap === 'stodolni'
-            ? 'stodolni'
-            : rawMap === 'bazaly'
-              ? 'bazaly'
-              : rawMap === 'svinov'
-                ? 'svinov'
-                : 'dov';
-      const paramTime: TimeOfDay = params.get('time') === 'day' ? 'day' : 'night';
-      if (rawMap) {
-        setSelectedMap(paramMap);
-        engine.setSelectedMap(paramMap);
-      }
-      if (paramTime === 'day') {
-        setSelectedTimeOfDay('day');
-        engine.setTimeOfDay('day');
-      }
-      if (params.get('autostart') === '1') {
-        setLobbyEntered(true);
-        engine.startMatch('assault', paramMap, paramTime);
-      } else {
-        const ua = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation;
-        if (ua?.hasBeenActive) {
-          engine.enterLobby();
+        setBootDetail('NAČÍTÁNÍ 3D MODELŮ');
+        setBootProgress(0.08);
+        const ok = await loadQuaterniusAssets();
+        if (cancelled || !mountRef.current) return;
+        if (ok) console.info('[echo-zone] Quaternius GLB packs loaded');
+        else console.warn('[echo-zone] Quaternius unavailable — procedural models');
+
+        setBootDetail('INICIALIZACE ARÉNY');
+        setBootProgress(0.2);
+        const engine = new TacticalGameEngine({
+          mountEl: mountRef.current,
+          onHudUpdate: (snap) => setHud(snap),
+          onRecordsChange: () => setRecords(loadRecords()),
+        });
+        engineRef.current = engine;
+        applySettingsToEngine(engine, loadSettings());
+        setBootProgress(0.25);
+
+        await engine.preloadAudio((loaded, total) => {
+          if (!cancelled) {
+            setBootDetail(`NAČÍTÁNÍ ZVUKŮ (${loaded}/${total})`);
+            setBootProgress(total > 0 ? 0.25 + 0.75 * (loaded / total) : 1);
+          }
+        });
+        if (cancelled) return;
+        setBootProgress(1);
+        setAssetsReady(true);
+
+        const params = new URLSearchParams(window.location.search);
+        const rawMap = params.get('map');
+        const paramMap: MapKey =
+          rawMap === 'yard'
+            ? 'yard'
+            : rawMap === 'stodolni'
+              ? 'stodolni'
+              : rawMap === 'bazaly'
+                ? 'bazaly'
+                : rawMap === 'svinov'
+                  ? 'svinov'
+                  : 'dov';
+        const paramTime: TimeOfDay = params.get('time') === 'day' ? 'day' : 'night';
+        if (rawMap) {
+          setSelectedMap(paramMap);
+          engine.setSelectedMap(paramMap);
+        }
+        if (paramTime === 'day') {
+          setSelectedTimeOfDay('day');
+          engine.setTimeOfDay('day');
+        }
+        if (params.get('autostart') === '1') {
           setLobbyEntered(true);
+          engine.startMatch('assault', paramMap, paramTime);
+        } else {
+          const ua = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation;
+          if (ua?.hasBeenActive) {
+            engine.enterLobby();
+            setLobbyEntered(true);
+          }
         }
+      } catch (error) {
+        if (cancelled) return;
+        console.error('[ova-bg] engine boot failed', error);
+        engineRef.current?.dispose();
+        engineRef.current = null;
+        setFatalError({
+          title: 'START SELHAL',
+          message:
+            'Nepovedlo se nastartovat 3D engine. Zkus obnovit stránku nebo vypnout hardwarovou akceleraci.',
+          detail: error instanceof Error ? error.message : String(error),
+        });
       }
     })();
 
@@ -198,6 +250,25 @@ export default function App() {
       engineRef.current?.dispose();
       engineRef.current = null;
     };
+  }, []);
+
+  const handleChangeSettings = useCallback((patch: Partial<GameSettings>) => {
+    const next = saveSettings(patch);
+    setSettings(next);
+    if (engineRef.current) applySettingsToEngine(engineRef.current, next);
+  }, []);
+
+  const handleResetSettings = useCallback(() => {
+    const next = resetSettings();
+    setSettings(next);
+    if (engineRef.current) applySettingsToEngine(engineRef.current, next);
+  }, []);
+
+  const handleOpenSettings = useCallback(() => setSettingsOpen(true), []);
+  const handleCloseSettings = useCallback(() => setSettingsOpen(false), []);
+  const handleRetryBoot = useCallback(() => {
+    setFatalError(null);
+    window.location.reload();
   }, []);
 
   const handleSelectClass = useCallback((cls: ClassKey) => {
@@ -305,6 +376,7 @@ export default function App() {
           onStart={handleStart}
           onOrbitOperator={(delta) => engineRef.current?.orbitTitleOperator(delta)}
           onTitleStepChange={(step) => engineRef.current?.setTitleStep(step)}
+          onOpenSettings={handleOpenSettings}
         />
       )}
 
@@ -335,6 +407,7 @@ export default function App() {
           onResume={handleTogglePause}
           onRestart={handleStart}
           onReturnTitle={handleReturnTitle}
+          onOpenSettings={handleOpenSettings}
         />
       )}
 
@@ -347,13 +420,31 @@ export default function App() {
         />
       )}
 
-      {showLoading && (
+      {showLoading && !fatalError && (
         <LoadingScreen
           detail={loadingDetail}
           progress={matchLoading ? undefined : bootProgress}
           ready={waitingLobbyEnter && !matchLoading}
           onEnterLobby={handleEnterLobby}
           records={records}
+        />
+      )}
+
+      {settingsOpen && !fatalError && (
+        <SettingsModal
+          settings={settings}
+          onChange={handleChangeSettings}
+          onReset={handleResetSettings}
+          onClose={handleCloseSettings}
+        />
+      )}
+
+      {fatalError && (
+        <FatalErrorScreen
+          title={fatalError.title}
+          message={fatalError.message}
+          detail={fatalError.detail}
+          onRetry={handleRetryBoot}
         />
       )}
 
