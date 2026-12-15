@@ -122,9 +122,22 @@ export const MedkitIcon: React.FC<{ className?: string }> = ({ className = 'w-5 
 );
 
 export const ReloadIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={className} aria-hidden="true">
-    <path d="M20 12a8 8 0 10-2.3 5.6" strokeLinecap="round" />
-    <path d="M20 5v6h-6" strokeLinecap="round" strokeLinejoin="round" />
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={className} aria-hidden="true">
+    {/* Circular reload arrow */}
+    <path d="M20.5 12a8.5 8.5 0 1 1-2.5-6" strokeLinecap="round" />
+    <path d="M20.5 4.2v4.6h-4.6" strokeLinecap="round" strokeLinejoin="round" />
+    {/* Two crisp cartridges inside the circular arrow */}
+    <path
+      d="M9.6 15.5v-4.2c0-1.1.4-2 .9-2.5.5.5.9 1.4.9 2.5v4.2H9.6z"
+      fill="currentColor"
+      stroke="none"
+    />
+    <path
+      d="M12.8 15.5v-4.2c0-1.1.4-2 .9-2.5.5.5.9 1.4.9 2.5v4.2h-1.8z"
+      fill="currentColor"
+      stroke="none"
+    />
+    <path d="M9.3 16.4h2.4M12.5 16.4h2.4" strokeWidth="1.4" strokeLinecap="round" />
   </svg>
 );
 
@@ -212,10 +225,20 @@ export const AdsIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5
 );
 
 export const MeleeIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={className} aria-hidden="true">
-    <path d="M14.5 3.5l6 6-9.2 9.2c-.4.4-1 .6-1.6.5l-3.4-.5.5-3.4c.1-.6.3-1.2.7-1.6L14.5 3.5z" strokeLinejoin="round" />
-    <path d="M13.2 5.8l5 5" strokeLinecap="round" />
-    <path d="M4.2 19.8l2.4-2.4" strokeLinecap="round" />
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className={className} aria-hidden="true">
+    {/* Tactical combat knife blade */}
+    <path
+      d="M20.2 3.8c-1.8.4-5.4 1.8-8.1 4.5l-3.4 3.4 3.6 3.6 3.4-3.4c2.7-2.7 4.1-6.3 4.5-8.1z"
+      fill="currentColor"
+      fillOpacity="0.22"
+      strokeLinejoin="round"
+    />
+    {/* Blade spine / fuller */}
+    <path d="M12.8 11.2l4.4-4.4" strokeLinecap="round" strokeWidth="1.3" />
+    {/* Crossguard */}
+    <path d="M7.6 10.6l5.8 5.8" strokeLinecap="round" strokeWidth="2.2" />
+    {/* Wrapped grip & pommel */}
+    <path d="M9.4 14.6l-4.2 4.2a1.4 1.4 0 0 1-2-2l4.2-4.2" strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 );
 

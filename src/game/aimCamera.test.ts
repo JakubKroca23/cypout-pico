@@ -11,6 +11,7 @@ import {
   createAimCarryState,
   createMouseDeadzoneState,
   createTouchLookState,
+  hasTouchIdentifier,
   lerpAngle,
   moveTouchLook,
   processMouseDelta,
@@ -112,20 +113,20 @@ test('lossless carry drains ~90% on touch and ~68% on mouse at 60 FPS with zero 
   assert.ok(Math.abs(yaw - 1.0) < 1e-6);
 });
 
-test('pitch uses 60% of yaw sensitivity, clamps to +-80 deg, and carry resets cleanly', () => {
+test('pitch uses configured sensitivity ratio, clamps to configured min/max, and carry resets cleanly', () => {
   const carry = createAimCarryState();
   accumulateAimDelta(carry, 'touch', 100, 100, 0.016, 844, 390);
-  assert.ok(Math.abs(carry.carryPitch / carry.carryYaw - 0.6) < 1e-6);
+  assert.ok(Math.abs(carry.carryPitch / carry.carryYaw - AIM_CAMERA_CONFIG.pitchSensitivityRatio) < 1e-6);
 
-  // Clamping to +-80 deg
+  // Clamping to configured pitch limits
   carry.carryPitch = 5.0;
   const high = stepAimCarry(carry, 0, 0, 0.05);
-  assert.ok(Math.abs(high.pitch - 80 * DEG2RAD) < 1e-6);
+  assert.ok(Math.abs(high.pitch - AIM_CAMERA_CONFIG.pitchMaxRad) < 1e-6);
   assert.equal(carry.carryPitch, 0);
 
   carry.carryPitch = -5.0;
   const low = stepAimCarry(carry, 0, 0, 0.05);
-  assert.ok(Math.abs(low.pitch + 80 * DEG2RAD) < 1e-6);
+  assert.ok(Math.abs(low.pitch - AIM_CAMERA_CONFIG.pitchMinRad) < 1e-6);
   assert.equal(carry.carryPitch, 0);
 
   carry.carryYaw = 0.5;
@@ -164,4 +165,12 @@ test('joystick deadzone applies 16% radial deadzone and rescales smoothly', () =
 
   const mid = applyJoystickDeadzone(0.58, 0);
   assert.ok(Math.abs(mid.mag - (0.58 - AIM_CAMERA_CONFIG.joystickDeadzone) / (1 - AIM_CAMERA_CONFIG.joystickDeadzone)) < 1e-6);
+});
+
+test('hasTouchIdentifier accurately detects active and dropped multitouch IDs', () => {
+  const activeTouches = [{ identifier: 10 }, { identifier: 22 }];
+  assert.equal(hasTouchIdentifier(activeTouches, 10), true);
+  assert.equal(hasTouchIdentifier(activeTouches, 22), true);
+  assert.equal(hasTouchIdentifier(activeTouches, 99), false);
+  assert.equal(hasTouchIdentifier([], 10), false);
 });

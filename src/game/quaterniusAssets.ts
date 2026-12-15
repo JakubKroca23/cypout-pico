@@ -608,12 +608,12 @@ function classTintKit(classKey: ClassKey, isAlly: boolean, teamId: number): Clas
     };
   }
   if (classKey === 'tank') {
-    // Pikožrout: grimy street hoodie + washed denim/cargo pants + glowing cyan piko energy
+    // Čaroděj z Přívozu: grimy street hoodie + washed cargo pants + glowing cyan energy
     return {
-      uniform: 0x524c46,
-      pants: 0x546274,
-      vest: 0x383430,
-      helmet: 0x3e3934,
+      uniform: 0x4a4540,
+      pants: 0x4b5868,
+      vest: 0x322f2c,
+      helmet: 0x3b3632,
       accent: 0x22d3ee,
       visor: 0x22d3ee,
       iris: 0x155e75,
@@ -631,18 +631,18 @@ function classTintKit(classKey: ClassKey, isAlly: boolean, teamId: number): Clas
       iris: 0x334e68,
     };
   }
-  // Laco Horváth: black/gold track vibe + warm olive skin + jet hair
+  // Laco Horváth: glossy black/gold 3-stripe tracksuit + rich warm bronze complexion + jet hair
   return {
-    uniform: 0x1c1917,
-    pants: 0x292524,
-    vest: 0x44403c,
-    helmet: 0xf59e0b,
-    accent: 0xf59e0b,
+    uniform: 0x141210,
+    pants: 0x1c1917,
+    vest: 0x292524,
+    helmet: 0xfbbf24,
+    accent: 0xfbbf24,
     visor: 0xfde68a,
-    iris: 0x3f2a1e,
-    skinFace: 0xb8895c,
-    skinDeep: 0x966846,
-    hair: 0x140f0c,
+    iris: 0x2d1b12,
+    skinFace: 0x9e6c45,
+    skinDeep: 0x7d5131,
+    hair: 0x0c0907,
   };
 }
 
@@ -936,25 +936,48 @@ function attachTacticalHeadgear(
     const sideR = sideL.clone();
     sideR.position.x = 0.28;
 
-    // Thick street mustache
-    const stache = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.035, 0.035), hairMat);
+    // Thick street mustache + goatee
+    const stache = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.038, 0.038), hairMat);
     stache.position.set(0, mouthY + 0.034, mouthZ + 0.018);
+    const goatee = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.045, 0.032), hairMat);
+    goatee.position.set(0, mouthY - 0.055, mouthZ + 0.012);
+
+    // Gold-rimmed aviator shades perched slightly low so eyes/brows stay expressive
+    const goldFrameMat = new THREE.MeshStandardMaterial({
+      color: 0xfbbf24,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 0.45,
+      metalness: 0.95,
+      roughness: 0.16,
+    });
+    const aviatorLensMat = new THREE.MeshStandardMaterial({
+      color: 0x291708,
+      roughness: 0.12,
+      metalness: 0.8,
+      transparent: true,
+      opacity: 0.72,
+    });
+    const bridge = makeGearMesh(new THREE.BoxGeometry(0.35, 0.018, 0.035), goldFrameMat, false);
+    bridge.position.set(0, y + 0.03, z + 0.048);
+    const avL = makeGearMesh(new THREE.CylinderGeometry(0.072, 0.064, 0.016, 10), aviatorLensMat, false);
+    avL.rotation.x = Math.PI / 2;
+    avL.position.set(-0.095, y - 0.005, z + 0.055);
+    const avR = avL.clone();
+    avR.position.x = 0.095;
+    const rimL = makeGearMesh(new THREE.TorusGeometry(0.072, 0.011, 6, 14), goldFrameMat, false);
+    rimL.position.set(-0.095, y - 0.005, z + 0.06);
+    const rimR = rimL.clone();
+    rimR.position.x = 0.095;
 
     // Gold tooth flash in the grin
     const goldTooth = new THREE.Mesh(
-      new THREE.BoxGeometry(0.028, 0.03, 0.02),
-      new THREE.MeshStandardMaterial({
-        color: 0xfbbf24,
-        emissive: 0xf59e0b,
-        emissiveIntensity: 0.55,
-        metalness: 0.95,
-        roughness: 0.18,
-      }),
+      new THREE.BoxGeometry(0.032, 0.032, 0.022),
+      goldFrameMat,
     );
     goldTooth.position.set(0.045, 0.012, 0.03);
     teeth.add(goldTooth);
 
-    head.add(hairDome, fringe, sideL, sideR, stache);
+    head.add(hairDome, fringe, sideL, sideR, stache, goatee, bridge, avL, avR, rimL, rimR);
   } else if (classKey === 'medic') {
     // === SOCKA: Worn knit beanie (kulich) + lit cigarette in mouth ===
     const beanieMat = new THREE.MeshStandardMaterial({
@@ -1131,6 +1154,18 @@ function attachTacticalGear(
     const pouch = makeGearMesh(new THREE.BoxGeometry(0.16, 0.2, 0.12), steelMat, castShadow);
     pouch.position.set(-0.34, -0.04, -0.04);
     torso.add(pouch);
+
+    // Chunky gold wristwatch on left wrist/forearm
+    const armL = modelRoot.getObjectByName('LowerArmL') ?? modelRoot.getObjectByName('ShoulderL');
+    if (armL) {
+      const watchBand = makeGearMesh(new THREE.TorusGeometry(0.11, 0.026, 6, 12), goldMat, false);
+      watchBand.rotation.x = Math.PI / 2;
+      watchBand.position.set(0, -0.14, 0);
+      const watchFace = makeGearMesh(new THREE.CylinderGeometry(0.055, 0.055, 0.03, 10), goldMat, false);
+      watchFace.position.set(0, -0.14, 0.1);
+      watchFace.rotation.x = Math.PI / 2;
+      armL.add(watchBand, watchFace);
+    }
   } else if (classKey === 'medic') {
     // === SOCKA: Plastic igelitka shopping bag on back + 2L green PET bottle + bandage wrap ===
     const bagMat = new THREE.MeshStandardMaterial({
@@ -1184,7 +1219,7 @@ function attachTacticalGear(
 
     torso.add(bagBody, stripe1, stripe2, handleL, handleR, bottle, cap, bandage);
   } else if (classKey === 'tank') {
-    // === PERNÍKÁŘ (NA PIKU): Duct-taped scrap metal chest sign + glowing cyan PIKO crystal vials! ===
+    // === SMAŽÁK S HRANOLKAMA (typický perníkář): Duct-taped scrap road-sign chest armor + glowing cyan piko vials + canister ===
     const scrapMat = new THREE.MeshStandardMaterial({
       color: 0x6b7280,
       roughness: 0.55,
@@ -1196,7 +1231,7 @@ function attachTacticalGear(
     const pikoMat = new THREE.MeshStandardMaterial({
       color: 0x67e8f9,
       emissive: 0x06b6d4,
-      emissiveIntensity: 1.6,
+      emissiveIntensity: 1.75,
       roughness: 0.12,
       metalness: 0.2,
     });
@@ -1212,10 +1247,13 @@ function attachTacticalGear(
     tape2.position.set(0, 0.06, 0.04);
     tape2.rotation.z = -0.1;
 
-    // Glowing neon-cyan "piko" crystal vials taped to chest & back
-    const chestVial = makeGearMesh(new THREE.CylinderGeometry(0.06, 0.06, 0.3, 8), pikoMat, false);
-    chestVial.position.set(-0.2, 0.22, 0.4);
-    chestVial.rotation.z = 0.22;
+    // Dual glowing neon-cyan piko crystal vials taped to chest
+    const chestVialL = makeGearMesh(new THREE.CylinderGeometry(0.055, 0.055, 0.3, 8), pikoMat, false);
+    chestVialL.position.set(-0.2, 0.22, 0.4);
+    chestVialL.rotation.z = 0.22;
+    const chestVialR = makeGearMesh(new THREE.CylinderGeometry(0.048, 0.048, 0.26, 8), pikoMat, false);
+    chestVialR.position.set(0.22, 0.16, 0.39);
+    chestVialR.rotation.z = -0.18;
 
     // Improvised backpack canister feeding glowing cyan piko energy
     const backTank = makeGearMesh(new THREE.CylinderGeometry(0.14, 0.14, 0.56, 10), pikoMat, castShadow);
@@ -1223,7 +1261,7 @@ function attachTacticalGear(
     const backTape = makeGearMesh(new THREE.BoxGeometry(0.42, 0.1, 0.34), tapeMat, false);
     backTape.position.set(0, 0.22, -0.36);
 
-    torso.add(scrapPlate, tape1, tape2, chestVial, backTank, backTape);
+    torso.add(scrapPlate, tape1, tape2, chestVialL, chestVialR, backTank, backTape);
 
     // Improvised scrap shoulder guard on left shoulder only (asymmetric street tweaker silhouette)
     const shoulderL = modelRoot.getObjectByName('ShoulderL');

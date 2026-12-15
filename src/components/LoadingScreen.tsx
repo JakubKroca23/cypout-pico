@@ -63,7 +63,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
       >
         <EchoZoneLogo
           records={records}
-          className="w-[min(76vw,340px)] sm:w-[390px] h-auto shrink-0"
+          className="ez-logo-corner"
         />
       </div>
 
@@ -125,7 +125,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
                   e.stopPropagation();
                   onEnterLobby?.();
                 }}
-                className="min-w-[230px] px-8 py-3.5 rounded-md font-display font-bold text-sm sm:text-base tracking-[0.18em] uppercase text-slate-950 transition-transform active:scale-[0.98] cursor-pointer"
+                className="min-w-[14rem] px-7 py-3 rounded-md font-display font-bold text-sm sm:text-base tracking-[0.18em] uppercase text-slate-950 transition-transform active:scale-[0.98] cursor-pointer"
                 style={{
                   background: 'linear-gradient(135deg, #38bdf8 0%, #0ea5e9 55%, #0284c7 100%)',
                   boxShadow:

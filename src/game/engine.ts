@@ -64,6 +64,7 @@ import {
   createAimCarryState,
   createMouseDeadzoneState,
   createTouchLookState,
+  hasTouchIdentifier,
   moveTouchLook,
   processMouseDelta,
   resetAimCarry,
@@ -949,7 +950,7 @@ export class TacticalGameEngine {
     rig.reviveRing.visible = false;
     rig.uavRing.visible = false;
     (Object.keys(rig.weaponMeshes) as WeaponKey[]).forEach((k) => {
-      rig.weaponMeshes[k].visible = false;
+      rig.weaponMeshes[k].visible = k === def.primary;
     });
     this.titleAnchor.add(rig.root);
     this.titleRig = rig;
@@ -2583,7 +2584,11 @@ export class TacticalGameEngine {
         selfRezing: false,
         koTimer: 0,
         slots: [
-          { weaponKey: 'fists', ammo: 0, reserve: 0 },
+          {
+            weaponKey: cls.primary,
+            ammo: WEAPONS[cls.primary].mag,
+            reserve: WEAPONS[cls.primary].isExplosive ? 4 : WEAPONS[cls.primary].mag * 3,
+          },
           { weaponKey: 'fists', ammo: 0, reserve: 0 },
         ],
         activeSlot: 0,
@@ -6462,6 +6467,30 @@ export class TacticalGameEngine {
     // Left half = floating movement joystick; Right half (outside HUD buttons) = relative drag camera aim.
     const MAX_STICK_R = AIM_CAMERA_CONFIG.joystickMaxRadiusPx;
 
+    const resetLeftStick = (): boolean => {
+      if (!this.leftStick.active) return false;
+      this.leftStick.active = false;
+      this.leftStick.id = -1;
+      this.leftStick.dx = 0;
+      this.leftStick.dy = 0;
+      this.leftStick.knobX = 0;
+      this.leftStick.knobY = 0;
+      return true;
+    };
+
+    const reconcileActiveTouches = (touches: TouchList): boolean => {
+      let changed = false;
+      if (this.leftStick.active && !hasTouchIdentifier(touches, this.leftStick.id)) {
+        if (resetLeftStick()) changed = true;
+      }
+      if (this.lookTouch.active && !hasTouchIdentifier(touches, this.lookTouch.id)) {
+        resetTouchLook(this.lookTouch);
+        resetAimCarry(this.aimCarry);
+        changed = true;
+      }
+      return changed;
+    };
+
     on(
       dom,
       'touchstart',
@@ -6472,6 +6501,7 @@ export class TacticalGameEngine {
         this.audio.init();
         this.isTouchDevice = true;
         this.mouse.active = false;
+        reconcileActiveTouches(e.touches);
         const { width: w } = getLogicalViewportSize();
         const splitX = w * AIM_CAMERA_CONFIG.screenSplitRatio;
         const now = performance.now();
@@ -6501,14 +6531,17 @@ export class TacticalGameEngine {
       window,
       'touchmove',
       (ev: Event) => {
+        if (this.phase !== 'playing') return;
         if (!this.leftStick.active && !this.lookTouch.active) return;
         const e = ev as TouchEvent;
+        let handled = false;
         const now = performance.now();
         const { width: w, height: h } = getLogicalViewportSize();
         for (let i = 0; i < e.changedTouches.length; i++) {
           const t = e.changedTouches[i];
           const pt = toLogicalPoint(t.clientX, t.clientY);
           if (this.leftStick.active && t.identifier === this.leftStick.id) {
+            handled = true;
             let dx = pt.x - this.leftStick.originX;
             let dy = pt.y - this.leftStick.originY;
             const d = Math.hypot(dx, dy);
@@ -6522,11 +6555,15 @@ export class TacticalGameEngine {
             this.leftStick.dy = dy / MAX_STICK_R;
             this.hudDirty = true;
           } else if (this.lookTouch.active && t.identifier === this.lookTouch.id) {
+            handled = true;
             const delta = moveTouchLook(this.lookTouch, pt.x, pt.y, now);
             if (delta) {
               accumulateAimDelta(this.aimCarry, 'touch', delta.dx, delta.dy, delta.dtSec, w, h);
             }
           }
+        }
+        if (handled && e.cancelable) {
+          e.preventDefault();
         }
       },
       { passive: false },
@@ -6538,18 +6575,15 @@ export class TacticalGameEngine {
       for (let i = 0; i < e.changedTouches.length; i++) {
         const t = e.changedTouches[i];
         if (this.leftStick.active && t.identifier === this.leftStick.id) {
-          this.leftStick.active = false;
-          this.leftStick.id = -1;
-          this.leftStick.dx = 0;
-          this.leftStick.dy = 0;
-          this.leftStick.knobX = 0;
-          this.leftStick.knobY = 0;
-          changed = true;
+          if (resetLeftStick()) changed = true;
         } else if (this.lookTouch.active && t.identifier === this.lookTouch.id) {
           resetTouchLook(this.lookTouch);
           resetAimCarry(this.aimCarry);
           changed = true;
         }
+      }
+      if (reconcileActiveTouches(e.touches)) {
+        changed = true;
       }
       if (changed) this.emitHud();
     };

@@ -17,12 +17,12 @@ export const AIM_CAMERA_CONFIG = {
   mouseIdleResetMs: 120,
   mouseMaxSpikePx: 400,
 
-  // 3) Display-independent sensitivity
+  // 3) Display-independent sensitivity & restricted vertical pitch range
   touchYawDegPerShortSide: 156,
   mouseYawDegPerThirdWidth: 90,
-  pitchSensitivityRatio: 0.6,
-  pitchMinRad: -80 * DEG2RAD,
-  pitchMaxRad: 80 * DEG2RAD,
+  pitchSensitivityRatio: 0.38,
+  pitchMinRad: -8 * DEG2RAD,
+  pitchMaxRad: 50 * DEG2RAD,
   defaultPitchRad: 0.42,
 
   // 4) Velocity acceleration (slow = precise, fast = flick)
@@ -276,6 +276,17 @@ export function resetTouchLook(state: TouchLookState): void {
   state.lastY = 0;
   state.lastTimeMs = 0;
   state.engaged = false;
+}
+
+/** Returns true when a touch identifier is still present in the active touch list. */
+export function hasTouchIdentifier(
+  touches: ArrayLike<{ identifier: number }>,
+  id: number,
+): boolean {
+  for (let i = 0; i < touches.length; i++) {
+    if (touches[i].identifier === id) return true;
+  }
+  return false;
 }
 
 export function createMouseDeadzoneState(): MouseDeadzoneState {

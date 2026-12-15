@@ -7,7 +7,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { TacticalGameEngine } from './game/engine';
 import { loadRecords } from './game/records';
 import { loadQuaterniusAssets } from './game/quaterniusAssets';
-import { isVirtualLandscape } from './game/viewport';
 import type {
   ClassKey,
   HudSnapshot,
@@ -21,6 +20,13 @@ import { TitleScreen } from './components/TitleScreen';
 import { GameHUD } from './components/GameHUD';
 import { LoadingScreen } from './components/LoadingScreen';
 import { GameOverModal, PauseModal } from './components/Modals';
+import { RotateLandscapeOverlay } from './components/RotateLandscapeOverlay';
+
+function isPortraitViewport(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.matchMedia?.('(orientation: portrait)').matches) return true;
+  return window.innerHeight > window.innerWidth;
+}
 
 function isMobileDevice(): boolean {
   if (typeof window === 'undefined') return false;
@@ -54,11 +60,16 @@ async function tryLockLandscape(withFullscreen = false): Promise<boolean> {
 
   if (!orientation?.lock) return false;
   try {
-    await orientation.lock('landscape');
+    await orientation.lock('landscape-primary');
     return true;
   } catch {
-    // Browsers often reject lock outside fullscreen / without user gesture.
-    return false;
+    try {
+      await orientation.lock('landscape');
+      return true;
+    } catch {
+      // Browsers often reject lock outside fullscreen / without user gesture.
+      return false;
+    }
   }
 }
 
@@ -79,12 +90,12 @@ export default function App() {
   const [lobbyEntered, setLobbyEntered] = useState(false);
   const [bootProgress, setBootProgress] = useState(0.05);
   const [bootDetail, setBootDetail] = useState('NAČÍTÁNÍ 3D MODELŮ');
-  const [virtualLandscape, setVirtualLandscape] = useState(() => isVirtualLandscape());
+  const [portraitBlocked, setPortraitBlocked] = useState(() => isPortraitViewport());
 
-  // Auto-lock to landscape on mobile/touch devices, and fall back to a 90deg virtual landscape container in portrait.
+  // Landscape-only: try Screen Orientation lock on mobile; block portrait with large rotate pictogram.
   useEffect(() => {
     const syncOrientation = () => {
-      setVirtualLandscape(isVirtualLandscape());
+      setPortraitBlocked(isPortraitViewport());
     };
     syncOrientation();
     void tryLockLandscape(false);
@@ -93,16 +104,25 @@ export default function App() {
       void tryLockLandscape(true);
     };
 
+    const onFullscreenChange = () => {
+      syncOrientation();
+      if (document.fullscreenElement) {
+        void tryLockLandscape(false);
+      }
+    };
+
     window.addEventListener('resize', syncOrientation);
     window.addEventListener('orientationchange', syncOrientation);
-    window.addEventListener('pointerdown', onGestureLock, { passive: true });
-    window.addEventListener('touchstart', onGestureLock, { passive: true });
+    window.addEventListener('click', onGestureLock, { passive: true });
+    window.addEventListener('touchend', onGestureLock, { passive: true });
+    document.addEventListener('fullscreenchange', onFullscreenChange);
 
     return () => {
       window.removeEventListener('resize', syncOrientation);
       window.removeEventListener('orientationchange', syncOrientation);
-      window.removeEventListener('pointerdown', onGestureLock);
-      window.removeEventListener('touchstart', onGestureLock);
+      window.removeEventListener('click', onGestureLock);
+      window.removeEventListener('touchend', onGestureLock);
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
     };
   }, []);
 
@@ -266,22 +286,7 @@ export default function App() {
   const loadingDetail = bootLoading ? bootDetail : 'FÁRÁME DO BOJE';
 
   return (
-    <main
-      className="relative w-full h-full overflow-hidden bg-[#070b10]"
-      style={
-        virtualLandscape
-          ? {
-              position: 'fixed',
-              top: 0,
-              left: 0,
-              width: '100dvh',
-              height: '100dvw',
-              transformOrigin: 'top left',
-              transform: 'translate(100dvw, 0) rotate(90deg)',
-            }
-          : undefined
-      }
-    >
+    <main className="relative w-full h-full overflow-hidden bg-[#070b10]">
       {/* Dedicated WebGL canvas mount — React never renders children inside */}
       <div ref={mountRef} className="fixed inset-0 w-full h-full" />
 
@@ -351,6 +356,8 @@ export default function App() {
           records={records}
         />
       )}
+
+      {portraitBlocked && <RotateLandscapeOverlay />}
     </main>
   );
 }

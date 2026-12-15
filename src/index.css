@@ -22,6 +22,30 @@
     font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
     touch-action: none;
   }
+
+  /*
+   * Mobile landscape & iPhone 16 Pro Max (956×440 CSS px):
+   * Width >= 640px triggers Tailwind sm:/md:, so scale root rem from short side (vmin)
+   * to keep lobby, buttons, typography and HUD crisp and proportional.
+   */
+  @media (max-height: 540px), (max-width: 540px) and (orientation: portrait) {
+    html {
+      font-size: clamp(10.5px, 2.75vmin, 12.2px);
+    }
+  }
+}
+
+/* Height-aware top-left brand logo (never oversized on iPhone landscape) */
+.ez-logo-corner {
+  width: clamp(195px, 50vmin, 245px);
+  height: auto;
+  flex-shrink: 0;
+}
+
+@media (min-height: 620px) and (min-width: 900px) {
+  .ez-logo-corner {
+    width: 350px;
+  }
 }
 
 .font-display {
@@ -44,10 +68,22 @@
 }
 
 .tac-touch-btn {
-  background: radial-gradient(circle at 35% 28%, rgba(34, 48, 66, 0.92), rgba(10, 15, 23, 0.96));
-  border: 1.5px solid rgba(176, 212, 242, 0.34);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.68), inset 0 1px 1px rgba(255, 255, 255, 0.14);
+  position: relative;
+  background: radial-gradient(circle at 35% 28%, rgba(34, 48, 66, 0.42), rgba(10, 15, 23, 0.30));
+  border: 1.5px solid rgba(176, 212, 242, 0.38);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42), inset 0 1px 1px rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+  touch-action: none;
   transition: transform 0.08s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+/* Generous invisible tap cushion (+5px) so thumb taps never miss or leak to canvas */
+.tac-touch-btn::after {
+  content: '';
+  position: absolute;
+  inset: -5px;
+  border-radius: inherit;
 }
 
 .tac-touch-btn:active {
@@ -70,8 +106,8 @@
 /* —— Loading / boot radar —— */
 .ez-radar {
   position: relative;
-  width: 112px;
-  height: 112px;
+  width: 6.2rem;
+  height: 6.2rem;
   border-radius: 50%;
   background:
     radial-gradient(circle at center, rgba(14, 165, 233, 0.08) 0%, transparent 62%),
@@ -231,7 +267,7 @@
   .ez-radar-sweep,
   .ez-radar-blip,
   .ez-load-dot,
-  .ez-rotate-overlay__phone {
+  .ez-rotate-overlay__phone-svg {
     animation: none;
   }
 
@@ -247,7 +283,7 @@
 
 /* —— Landscape-only lock / portrait rotate gate —— */
 .ez-rotate-overlay {
-  display: none;
+  display: flex;
   position: fixed;
   inset: 0;
   z-index: 100;
@@ -255,7 +291,7 @@
   justify-content: center;
   padding: 24px;
   background:
-    radial-gradient(ellipse at 50% 40%, rgba(14, 28, 44, 0.96) 0%, #070b10 100%);
+    radial-gradient(ellipse at 50% 40%, rgba(14, 28, 44, 0.98) 0%, #070b10 100%);
   pointer-events: auto;
 }
 
@@ -263,53 +299,26 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
+  gap: 16px;
 }
 
-.ez-rotate-overlay__phone {
-  width: 42px;
-  height: 68px;
-  border-radius: 8px;
-  border: 2px solid rgba(148, 186, 224, 0.55);
-  background: rgba(11, 17, 25, 0.9);
-  position: relative;
-  animation: ez-rotate-hint 1.6s ease-in-out infinite;
-}
-
-.ez-rotate-overlay__phone::after {
-  content: '';
-  position: absolute;
-  left: 50%;
-  bottom: 6px;
-  width: 10px;
-  height: 3px;
-  margin-left: -5px;
-  border-radius: 2px;
-  background: rgba(148, 186, 224, 0.45);
-}
-
-.ez-rotate-overlay__arrow {
-  position: absolute;
-  inset: 0;
-  margin: auto;
-  width: 18px;
-  height: 18px;
-  border-top: 2px solid #38bdf8;
-  border-right: 2px solid #38bdf8;
-  transform: rotate(45deg);
-  opacity: 0.9;
+.ez-rotate-overlay__phone-svg {
+  transform-origin: 110px 110px;
+  animation: ez-rotate-hint 2.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
 @keyframes ez-rotate-hint {
   0%,
-  100% {
+  18% {
     transform: rotate(0deg);
   }
-  40% {
+  48%,
+  72% {
     transform: rotate(90deg);
   }
-  55% {
-    transform: rotate(90deg);
+  92%,
+  100% {
+    transform: rotate(0deg);
   }
 }
 
@@ -324,12 +333,12 @@
  * two 3-button columns (mid + outer) with a light thumb arc.
  */
 .ez-combat-arc {
-  --anchor-sz: 3.85rem;
-  --btn-sz: 3.4rem;
-  --grenade-sz: 3.4rem;
-  --ads-sz: 4.35rem;
-  --fire-sz: 5.6rem;
-  --combat-gap: 0.45rem;
+  --anchor-sz: 3.55rem;
+  --btn-sz: 3.15rem;
+  --grenade-sz: 3.15rem;
+  --ads-sz: 3.95rem;
+  --fire-sz: 5.05rem;
+  --combat-gap: 0.4rem;
   --mid-col-width: max(var(--btn-sz), var(--anchor-sz));
   --outer-col-width: max(var(--btn-sz), var(--grenade-sz), var(--ads-sz));
   --actions-width: calc(var(--mid-col-width) + var(--outer-col-width) + var(--combat-gap));
@@ -341,6 +350,7 @@
   gap: var(--combat-gap);
   width: var(--combat-width);
   margin-bottom: env(safe-area-inset-bottom, 0px);
+  margin-right: env(safe-area-inset-right, 0px);
   z-index: 40;
 }
 
@@ -397,6 +407,13 @@
   height: var(--ads-sz);
 }
 
+.ez-autofire-btn {
+  position: relative;
+  flex-shrink: 0;
+  width: var(--anchor-sz);
+  height: var(--anchor-sz);
+}
+
 .ez-fire-btn {
   position: relative;
   flex-shrink: 0;
@@ -415,17 +432,13 @@
 }
 
 .ez-weapon-strip {
-  /* Clear lane for fire (center-ward) + mid/outer action columns on the right */
-  right: 14.25rem;
-}
-
-.ez-weapon-strip--desktop {
-  right: 8.75rem;
+  width: auto;
+  max-width: 92vw;
 }
 
 .ez-minimap {
-  width: 5.4rem;
-  height: 5.4rem;
+  width: 7.4rem;
+  height: 7.4rem;
 }
 
 @media (min-height: 480px) {
@@ -438,17 +451,9 @@
     --combat-gap: 0.5rem;
   }
 
-  .ez-weapon-strip {
-    right: 15.5rem;
-  }
-
-  .ez-weapon-strip--desktop {
-    right: 9.25rem;
-  }
-
   .ez-minimap {
-    width: 7.25rem;
-    height: 7.25rem;
+    width: 9rem;
+    height: 9rem;
   }
 }
 
@@ -462,16 +467,8 @@
     --combat-gap: 0.55rem;
   }
 
-  .ez-weapon-strip {
-    right: 16.5rem;
-  }
-
-  .ez-weapon-strip--desktop {
-    right: 9.75rem;
-  }
-
   .ez-minimap {
-    width: 9rem;
-    height: 9rem;
+    width: 10.5rem;
+    height: 10.5rem;
   }
 }

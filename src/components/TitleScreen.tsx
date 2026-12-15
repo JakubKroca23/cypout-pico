@@ -40,6 +40,43 @@ const Chevron: React.FC<{ dir: 'left' | 'right' }> = ({ dir }) => (
   </svg>
 );
 
+const ClassAbilityIcon: React.FC<{ cls: ClassKey; className?: string }> = ({ cls, className = 'w-6 h-6 sm:w-7 sm:h-7' }) => {
+  if (cls === 'assault') {
+    // Shield (More: −55 % damage)
+    return (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={className} aria-hidden="true">
+        <path d="M12 2.5L4.5 5.8v5.7c0 4.9 3.2 9.2 7.5 10.5 4.3-1.3 7.5-5.6 7.5-10.5V5.8L12 2.5z" strokeLinejoin="round" />
+        <path d="M12 7v9M8.5 11.5h7" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (cls === 'medic') {
+    // Medkit cross (Pracák: +35 HP)
+    return (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className={className} aria-hidden="true">
+        <rect x="3.5" y="3.5" width="17" height="17" rx="3.5" />
+        <path d="M12 7.5v9M7.5 12h9" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (cls === 'tank') {
+    // Lightning sprint bolt (Dojezd: +35 % speed)
+    return (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={className} aria-hidden="true">
+        <path d="M13 2L5.5 13h5.5l-1 9 8.5-12H13l0-8z" strokeLinejoin="round" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  // Sniper (Kotel: armor-piercing reticle)
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={className} aria-hidden="true">
+      <circle cx="12" cy="12" r="7.5" />
+      <circle cx="12" cy="12" r="2.2" fill="currentColor" />
+      <path d="M12 2v4M12 18v4M2 12h4M18 12h4" strokeLinecap="round" />
+    </svg>
+  );
+};
+
 export const TitleScreen: React.FC<TitleScreenProps> = ({
   selectedClass,
   selectedMap,
@@ -196,55 +233,108 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             <div className="self-start pointer-events-auto">
               <EchoZoneLogo
                 records={records}
-                className="w-[min(76vw,340px)] sm:w-[390px] h-auto shrink-0"
+                className="ez-logo-corner"
               />
             </div>
 
-            {/* Operator info + selector centered between left edge and 3D character */}
-            <div className="absolute top-[20%] sm:top-[22%] bottom-[15%] left-0 w-[60%] sm:w-[62%] flex items-center justify-center px-3 sm:px-6 pointer-events-none">
-              <div className="w-full max-w-[380px] sm:max-w-[420px] flex flex-col items-center text-center pointer-events-auto">
-                <div className="text-[11px] sm:text-xs font-mono-num tracking-[0.18em] text-slate-400 uppercase">
-                  1/2 · Vyber si cypa
-                </div>
-                <div className="mt-1 flex flex-wrap items-baseline justify-center gap-x-3 gap-y-1">
-                  <span className="font-display font-bold text-3xl sm:text-4xl tracking-wide" style={{ color: activeDef.accentColor }}>
-                    {activeDef.name}
-                  </span>
-                  <span className="font-mono-num text-xs sm:text-sm text-slate-400">
-                    {activeDef.wpnLabel} · CD {activeDef.abilityCd}s
-                  </span>
-                </div>
-                <p className="mt-2 text-sm sm:text-base leading-snug text-slate-200/95">
-                  <span className="font-semibold text-slate-50">{activeDef.abilityName}:</span> {activeDef.desc}
-                </p>
+            {/* Top-center step title */}
+            <div className="absolute top-2 sm:top-4 left-1/2 -translate-x-1/2 z-20 pointer-events-none text-center">
+              <div className="text-xs sm:text-sm font-mono-num font-bold tracking-[0.22em] text-slate-200/90 uppercase drop-shadow">
+                1/2 · VYBER SI CYPA
+              </div>
+            </div>
 
-                {/* Compact balanced stat bars */}
-                <div className="mt-3 grid grid-cols-3 gap-2.5 w-full max-w-[320px] font-mono-num text-[11px]">
-                  {[
-                    { label: 'HP', val: activeDef.hp, max: 130, color: '#22c55e' },
-                    { label: 'VESTA', val: activeDef.armor, max: 110, color: '#38bdf8' },
-                    { label: 'RYCHLOST', val: activeDef.speed, max: 7.0, color: activeDef.accentColor, fmt: (v: number) => v.toFixed(1) },
-                  ].map((st) => (
-                    <div key={st.label} className="flex flex-col gap-1">
-                      <div className="flex justify-between text-slate-400">
-                        <span>{st.label}</span>
-                        <span className="text-slate-100">{st.fmt ? st.fmt(st.val) : st.val}</span>
+            {/* Operator info (left) + vertical stats (middle-right) + switcher underneath */}
+            <div className="absolute top-[16%] sm:top-[18%] bottom-[15%] left-0 w-[62%] sm:w-[64%] flex flex-col items-center justify-center px-3 sm:px-7 pointer-events-none">
+              <div className="w-full max-w-[540px] sm:max-w-[620px] flex flex-col items-center pointer-events-auto">
+                {/* Two columns: Left = bigger name + ability card, Right = HP / VESTA / RYCHLOST stacked */}
+                <div className="w-full flex items-start justify-between gap-4 sm:gap-7">
+                  {/* Left: Character name + ability with icon, description & cooldown */}
+                  <div className="flex-1 min-w-0 flex flex-col items-start text-left">
+                    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                      <span
+                        className="font-display font-bold text-4xl sm:text-5xl tracking-wide leading-none drop-shadow"
+                        style={{ color: activeDef.accentColor }}
+                      >
+                        {activeDef.name}
+                      </span>
+                      <span className="font-mono-num text-xs sm:text-sm text-slate-400">
+                        {activeDef.wpnLabel}
+                      </span>
+                    </div>
+
+                    {/* Ability card: icon + ability name + cooldown + what it does */}
+                    <div
+                      className="mt-4 sm:mt-5 w-full flex items-start gap-3 sm:gap-3.5 p-3 sm:p-3.5 rounded-lg backdrop-blur-sm"
+                      style={{
+                        background: 'rgba(8, 15, 26, 0.72)',
+                        border: `1px solid ${activeDef.accentColor}44`,
+                        boxShadow: `0 6px 20px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.06)`,
+                      }}
+                    >
+                      <div
+                        className="w-11 h-11 sm:w-12 sm:h-12 rounded-md shrink-0 flex items-center justify-center"
+                        style={{
+                          background: `${activeDef.accentColor}22`,
+                          color: activeDef.accentColor,
+                          border: `1.5px solid ${activeDef.accentColor}77`,
+                          boxShadow: `0 0 14px ${activeDef.accentColor}30`,
+                        }}
+                      >
+                        <ClassAbilityIcon cls={selectedClass} />
                       </div>
-                      <div className="h-1.5 rounded-full bg-slate-800/90 overflow-hidden">
-                        <div
-                          className="h-full rounded-full transition-all duration-300"
-                          style={{
-                            width: `${Math.min(100, Math.round((st.val / st.max) * 100))}%`,
-                            backgroundColor: st.color,
-                          }}
-                        />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-display font-bold text-base sm:text-lg text-slate-50 tracking-wide truncate">
+                            {activeDef.abilityName}
+                          </span>
+                          <span
+                            className="shrink-0 px-2 py-0.5 rounded font-mono-num text-[11px] sm:text-xs font-bold"
+                            style={{
+                              background: 'rgba(15, 23, 42, 0.9)',
+                              color: activeDef.accentColor,
+                              border: `1px solid ${activeDef.accentColor}55`,
+                            }}
+                          >
+                            CD {activeDef.abilityCd}s
+                          </span>
+                        </div>
+                        <p className="mt-1 text-xs sm:text-sm leading-snug text-slate-200/95">
+                          {activeDef.desc}
+                        </p>
                       </div>
                     </div>
-                  ))}
+                  </div>
+
+                  {/* Right (between description and 3D character): HP, VESTA, RYCHLOST stacked vertically */}
+                  <div className="w-[140px] sm:w-[178px] shrink-0 flex flex-col gap-3.5 pt-2 sm:pt-3 font-mono-num text-xs sm:text-[13px]">
+                    {[
+                      { label: 'HP', val: activeDef.hp, max: 130, color: '#22c55e' },
+                      { label: 'VESTA', val: activeDef.armor, max: 110, color: '#38bdf8' },
+                      { label: 'RYCHLOST', val: activeDef.speed, max: 7.0, color: activeDef.accentColor, fmt: (v: number) => v.toFixed(1) },
+                    ].map((st) => (
+                      <div key={st.label} className="flex flex-col gap-1.5">
+                        <div className="flex justify-between items-baseline">
+                          <span className="text-slate-400 tracking-wider text-[11px] sm:text-xs">{st.label}</span>
+                          <span className="text-slate-50 font-bold">{st.fmt ? st.fmt(st.val) : st.val}</span>
+                        </div>
+                        <div className="h-2 rounded-full bg-slate-800/95 overflow-hidden border border-slate-700/60">
+                          <div
+                            className="h-full rounded-full transition-all duration-300"
+                            style={{
+                              width: `${Math.min(100, Math.round((st.val / st.max) * 100))}%`,
+                              backgroundColor: st.color,
+                              boxShadow: `0 0 8px ${st.color}88`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
 
                 {/* Operator switcher buttons directly underneath description & stats */}
-                <div className="mt-11 sm:mt-14 flex items-center justify-center gap-5">
+                <div className="mt-8 sm:mt-11 flex items-center justify-center gap-5">
                   <button
                     type="button"
                     aria-label="Předchozí operátor"
@@ -310,14 +400,14 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </div>
           </div>
 
-          <div className="absolute bottom-[max(18px,env(safe-area-inset-bottom,0px))] left-0 right-0 flex justify-center pointer-events-none z-10 px-4">
-            <div className="flex flex-row gap-3 sm:gap-4 w-full max-w-[420px] justify-center pointer-events-auto">
+          <div className="absolute bottom-[max(12px,env(safe-area-inset-bottom,0px))] left-0 right-0 flex justify-center pointer-events-none z-10 px-4">
+            <div className="flex flex-row gap-3 sm:gap-4 w-full max-w-[24rem] justify-center pointer-events-auto">
               <button
                 type="button"
                 data-mode="solo"
                 data-next-step="map"
                 onClick={() => pickMode('solo')}
-                className="flex-1 min-h-[50px] sm:min-h-[54px] px-6 py-3 rounded-md font-display font-bold text-sm sm:text-base tracking-[0.16em] uppercase text-slate-950 transition-transform active:scale-[0.98] cursor-pointer"
+                className="flex-1 min-h-[3rem] px-5 py-2.5 rounded-md font-display font-bold text-sm sm:text-base tracking-[0.16em] uppercase text-slate-950 transition-transform active:scale-[0.98] cursor-pointer"
                 style={{
                   background: 'linear-gradient(135deg, #38bdf8 0%, #0ea5e9 55%, #0284c7 100%)',
                   boxShadow:
@@ -333,7 +423,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 data-mode="squad"
                 data-next-step="map"
                 onClick={() => pickMode('squad')}
-                className="flex-1 min-h-[50px] sm:min-h-[54px] px-6 py-3 rounded-md font-display font-bold text-sm sm:text-base tracking-[0.16em] uppercase text-slate-950 transition-transform active:scale-[0.98] cursor-pointer"
+                className="flex-1 min-h-[3rem] px-5 py-2.5 rounded-md font-display font-bold text-sm sm:text-base tracking-[0.16em] uppercase text-slate-950 transition-transform active:scale-[0.98] cursor-pointer"
                 style={{
                   background: 'linear-gradient(135deg, #fb923c 0%, #f97316 55%, #ea580c 100%)',
                   boxShadow:
@@ -364,13 +454,13 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           <div className="self-start pointer-events-auto">
             <EchoZoneLogo
               records={records}
-              className="w-[min(76vw,340px)] sm:w-[390px] h-auto shrink-0"
+              className="ez-logo-corner"
             />
           </div>
 
           {/* Map info + switcher centered on the left (matching character description layout) */}
           <div className="absolute top-[18%] sm:top-[20%] bottom-[10%] left-0 w-[58%] sm:w-[60%] flex items-center justify-center px-4 sm:px-8 pointer-events-none">
-            <div className="w-full max-w-[440px] sm:max-w-[520px] flex flex-col items-center text-center pointer-events-auto">
+            <div className="w-full max-w-[28rem] sm:max-w-[31rem] flex flex-col items-center text-center pointer-events-auto">
               <div className="text-xs sm:text-sm font-mono-num tracking-[0.18em] text-slate-300/90 uppercase drop-shadow">
                 2/2 · {matchMode === 'squad' ? 'Squad' : 'Solo'} · Vyber si flek
               </div>
@@ -471,12 +561,12 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             <button
               type="button"
               onClick={() => setStep('class')}
-              className="pointer-events-auto w-full max-w-[270px] sm:max-w-[320px] min-h-[48px] sm:min-h-[54px] px-6 py-3 rounded-lg font-display font-bold text-sm sm:text-base tracking-[0.14em] uppercase text-slate-100 bg-slate-900/85 backdrop-blur-md border border-slate-600/70 hover:border-slate-400 hover:bg-slate-800/90 transition-colors cursor-pointer"
+              className="pointer-events-auto w-full max-w-[17rem] sm:max-w-[19rem] min-h-[2.85rem] px-5 py-2.5 rounded-lg font-display font-bold text-sm sm:text-base tracking-[0.14em] uppercase text-slate-100 bg-slate-900/85 backdrop-blur-md border border-slate-600/70 hover:border-slate-400 hover:bg-slate-800/90 transition-colors cursor-pointer"
             >
               ← ZPĚT NA CYPA
             </button>
 
-            <div className="pointer-events-auto w-full max-w-[270px] sm:max-w-[320px] flex flex-col gap-3 sm:gap-3.5">
+            <div className="pointer-events-auto w-full max-w-[17rem] sm:max-w-[19rem] flex flex-col gap-2.5 sm:gap-3">
               {/* Day / Night toggle right above JDEM DO PIČI */}
               <div
                 className="grid grid-cols-2 p-1 rounded-lg bg-slate-950/85 backdrop-blur-md border border-slate-700/80 shadow-lg"
@@ -517,7 +607,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 type="button"
                 data-start="true"
                 onClick={onStart}
-                className="w-full min-h-[60px] sm:min-h-[68px] px-6 py-4 rounded-lg font-display font-bold text-base sm:text-lg tracking-[0.16em] uppercase text-slate-950 transition-transform hover:scale-[1.01] active:scale-[0.98] cursor-pointer"
+                className="w-full min-h-[3.5rem] px-5 py-3 rounded-lg font-display font-bold text-base sm:text-lg tracking-[0.16em] uppercase text-slate-950 transition-transform hover:scale-[1.01] active:scale-[0.98] cursor-pointer"
                 style={{
                   background:
                     selectedMap === 'dov'
