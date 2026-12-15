@@ -1189,6 +1189,8 @@ export class TacticalGameEngine {
     if (this.player) {
       this.camYaw = ISO_CAMERA_YAW;
       this.camPitch = ISO_CAMERA_PITCH;
+      this.player.angle = this.camYaw;
+      this.player.targetAngle = this.camYaw;
       this.camFocusX = this.player.x;
       this.camFocusZ = this.player.z;
       this.camZoom = 1.0;
@@ -4492,14 +4494,15 @@ export class TacticalGameEngine {
     //    and camera-relative movement (floating left joystick with 16% deadzone / WASD).
     const p = this.player;
     if (p && p.alive) {
-      // Drain aim carry buffer directly into player yaw (zero lag on character/weapon).
-      // Isometric camera pitch is fixed, so vertical look input is intentionally ignored.
+      // Drain aim carry buffer into the view yaw: mouse/touch turns the camera, the world
+      // rotates around the player and the player always faces screen-up (forward).
       if (this.aimCarry.carryYaw !== 0 || this.aimCarry.carryPitch !== 0) {
-        const stepped = stepAimCarry(this.aimCarry, p.angle, this.camPitch, dt);
-        p.angle = stepped.yaw;
-        p.targetAngle = stepped.yaw;
+        const stepped = stepAimCarry(this.aimCarry, this.camYaw, this.camPitch, dt);
+        this.camYaw = normalizeAngle(stepped.yaw);
         this.camPitch = ISO_CAMERA_PITCH;
       }
+      p.angle = this.camYaw;
+      p.targetAngle = p.angle;
 
       let screenX = 0;
       let screenY = 0;
@@ -4546,13 +4549,14 @@ export class TacticalGameEngine {
           this.updateDesktopGrenadeTarget();
         }
 
-        // Character/weapon aims directly by player yaw (no camera smoothing delay).
+        // Character/weapon always faces camera-forward (screen-up).
+        p.angle = this.camYaw;
         p.targetAngle = p.angle;
 
         // Manual fire (button/mouse) OR toggled soft autofire on reticle lock.
         const autoTarget = this.findPlayerAutofireTarget(p);
         this.aimLockActive = !!autoTarget;
-        // Light sticky look while firing / autofire — never fights active manual drag/mouse aiming.
+        // Light sticky look while firing / autofire — gently swings the view toward the locked target.
         const activelyAiming = this.lookTouch.engaged || Math.abs(this.aimCarry.carryYaw) > 0.002;
         const stickyLook =
           !!autoTarget &&
@@ -4563,7 +4567,8 @@ export class TacticalGameEngine {
             this.autoFireEnabled);
         if (stickyLook && autoTarget) {
           const wantYaw = Math.atan2(autoTarget.z - p.z, autoTarget.x - p.x);
-          p.angle = dampAngle(p.angle, wantYaw, this.isTouchDevice ? 3.8 : 5.2, dt);
+          this.camYaw = dampAngle(this.camYaw, wantYaw, this.isTouchDevice ? 3.2 : 4.4, dt);
+          p.angle = this.camYaw;
           p.targetAngle = p.angle;
         }
         const wantFire =
@@ -5849,9 +5854,8 @@ export class TacticalGameEngine {
       this.adsBlend = damp(this.adsBlend, wantAds ? 1 : 0, 11, dt);
       const ads = clamp(this.adsBlend, 0, 1);
 
-      // Fixed isometric camera: diagonal yaw + steep look-down pitch, follows the player.
-      // Aiming rotates the character, never the camera.
-      this.camYaw = ISO_CAMERA_YAW;
+      // Fixed isometric pitch; yaw is driven by mouse/touch look so the world orbits the player
+      // while the player always faces screen-up (forward). ADS only zooms in.
       this.camPitch = ISO_CAMERA_PITCH;
 
       const camDist =
