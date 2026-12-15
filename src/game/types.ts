@@ -193,8 +193,6 @@ export interface HudSnapshot {
   adsAvailable: boolean;
   /** Soft autofire lock — aim ray is on an enemy. */
   aimLock: boolean;
-  /** Player-toggled soft autofire (fires when aimLock). */
-  autoFire: boolean;
   kills: number;
   damage: number;
   revives: number;

@@ -28,7 +28,6 @@ interface GameHUDProps {
   onMinimapRef: (canvas: HTMLCanvasElement | null) => void;
   onTogglePause: () => void;
   onToggleMute: () => void;
-  onToggleAutoFire: () => void;
   onReload: () => void;
   onMedkit: () => void;
   onGrenade: () => void;
@@ -887,47 +886,6 @@ const MedkitButton = React.memo(function MedkitButton({
   );
 });
 
-const AutoFireToggle = React.memo(function AutoFireToggle({
-  autoFire,
-  onToggleAutoFire,
-}: {
-  autoFire: boolean;
-  onToggleAutoFire: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      tabIndex={-1}
-      onPointerDown={tapAction(onToggleAutoFire)}
-      aria-checked={autoFire}
-      aria-label={autoFire ? 'Autostřelba zapnuta — přepnout na vypnuto' : 'Autostřelba vypnuta — přepnout na zapnuto'}
-      title={autoFire ? 'Autostřelba ON' : 'Autostřelba OFF'}
-      className="pointer-events-auto tac-touch-btn h-10 px-3.5 rounded-full flex items-center gap-2.5 cursor-pointer touch-none"
-      style={{
-        borderColor: autoFire ? 'rgba(249, 115, 22, 0.85)' : 'rgba(148, 186, 224, 0.35)',
-        background: autoFire ? 'rgba(28, 14, 8, 0.56)' : 'rgba(10, 15, 23, 0.45)',
-        boxShadow: autoFire ? '0 0 14px rgba(249, 115, 22, 0.35)' : undefined,
-      }}
-    >
-      <span
-        className={`font-mono-num text-xs font-bold tracking-[0.14em] uppercase ${
-          autoFire ? 'text-orange-100' : 'text-slate-400'
-        }`}
-      >
-        AUTO
-      </span>
-      <span
-        className="w-4 h-4 rounded-full transition-all duration-150"
-        style={{
-          background: autoFire ? '#f97316' : '#475569',
-          boxShadow: autoFire ? '0 0 8px rgba(249, 115, 22, 0.9)' : undefined,
-        }}
-      />
-    </button>
-  );
-});
-
 const ReloadButton = React.memo(function ReloadButton({
   reloading,
   onReload,
@@ -955,7 +913,6 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onMinimapRef,
   onTogglePause,
   onToggleMute,
-  onToggleAutoFire,
   onReload,
   onMedkit,
   onGrenade,
@@ -1448,11 +1405,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         }}
         data-testid="combat-cluster"
       >
-        {/* Top-left: AUTO toggle pill */}
-        <div className="absolute pointer-events-auto" style={{ left: 0, top: 0 }}>
-          <AutoFireToggle autoFire={hud.autoFire} onToggleAutoFire={onToggleAutoFire} />
-        </div>
-
+        {/* Top-left: reserved (AUTO toggle removed — no auto-aim) */}
         {/* Top-right: Scope selection chips (when more optics owned) */}
         {hud.ownedScopes.length > 1 && (
           <div className="absolute pointer-events-auto flex items-center gap-1" style={{ right: 0, top: 0 }}>

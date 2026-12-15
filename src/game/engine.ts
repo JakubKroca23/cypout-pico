@@ -141,20 +141,13 @@ const _invParentQuat = new THREE.Quaternion();
 const _vFacing = new THREE.Vector3();
 const _titleLocal = new THREE.Vector3();
 
-/** Soft autofire / aim-assist: metres of allowed miss at the target (before soldier radius). */
-const AUTOFIRE_AIM_RADIUS = 1.75;
-/** Bullet magnetism toward an enemy near the facing ray (0–1). */
-const AIM_ASSIST_STRENGTH = 0.7;
-/** Extra horizontal forgiveness on player bullet vs soldier capsules. */
-const PLAYER_BULLET_HIT_PAD = 0.22;
-
-/** Fixed isometric camera: diagonal yaw, steep look-down pitch, follows the player. */
+/** Fixed isometric camera: steep look-down pitch, follows the player. */
 const ISO_CAMERA_YAW = -Math.PI * 0.25;
-const ISO_CAMERA_PITCH = 0.82;
-const ISO_CAMERA_DIST_HIP = 18;
-const ISO_CAMERA_DIST_ADS = 12;
+const ISO_CAMERA_PITCH = 0.99;
+const ISO_CAMERA_DIST_HIP = 19.5;
+const ISO_CAMERA_DIST_ADS = 13;
 const ISO_CAMERA_FOV_HIP = 34;
-const ISO_CAMERA_FOV_ADS = 27;
+const ISO_CAMERA_FOV_ADS = 28;
 
 /** Arcade tuning: snappier movement, tighter spread, faster reloads and punchier visuals. */
 const ARCADE_PLAYER_SPEED_MULT = 1.12;
@@ -461,8 +454,8 @@ export class TacticalGameEngine {
     worldX: 0,
     worldZ: 0,
   };
-  /** Close omnidirectional awareness bubble (night FoW) — wide enough for isometric readability. */
-  private readonly NEAR_VISION_RADIUS = 9.0;
+  /** Close omnidirectional awareness bubble (night FoW) — dark outside, flashlights matter. */
+  private readonly NEAR_VISION_RADIUS = 7.5;
 
   // Pooled GPU InstancedMeshes (zero-GC render loop!)
   private readonly MAX_PARTICLES = 320;
@@ -553,10 +546,8 @@ export class TacticalGameEngine {
   private mouseAdsHeld = false;
   /** 0 = hip-fire over-shoulder, 1 = full ADS. */
   private adsBlend = 0;
-  /** Soft autofire lock this frame (aim ray on an enemy). */
+  /** No auto-aim: reticle lock flag kept false for HUD compatibility. */
   private aimLockActive = false;
-  /** Soft autofire toggle — when on, fires automatically on aim lock. */
-  private autoFireEnabled = true;
   private desktopGrenadeHeld = false;
   private lastMouseMoveTime = -10;
 
@@ -2969,7 +2960,7 @@ export class TacticalGameEngine {
     return {
       nearRadius: this.NEAR_VISION_RADIUS,
       visRange: baseRange * visionMult,
-      halfCone: wDef.coneAngle * 0.50 * coneNarrow,
+      halfCone: wDef.coneAngle * 0.85 * coneNarrow,
     };
   }
 
@@ -3110,79 +3101,13 @@ export class TacticalGameEngine {
   }
 
   /**
-   * Soft lock against the horizontal facing ray (arcade yaw-only aim).
-   * Camera look-down must not drive combat lock into the ground.
-   */
-  private findPlayerAutofireTarget(p: SoldierEntity): SoldierEntity | null {
-    const slot = p.slots[p.activeSlot];
-    const w = WEAPONS[slot.weaponKey];
-    if (slot.weaponKey === 'fists') return null;
-
-    const dir = aimDirectionFromYawPitch(p.angle, 0);
-    const ox = p.x + dir.x * 0.55;
-    const oy = SOLDIER_CHEST_Y;
-    const oz = p.z + dir.z * 0.55;
-    const maxRange = w.range * 0.98;
-    let best: SoldierEntity | null = null;
-    let bestT = Infinity;
-
-    for (const e of this.soldiers) {
-      if (!e.alive || e.teamId === p.teamId) continue;
-      const onRay = isTargetOnAimRay({
-        ox,
-        oy,
-        oz,
-        dirX: dir.x,
-        dirY: dir.y,
-        dirZ: dir.z,
-        tx: e.x,
-        ty: SOLDIER_CHEST_Y,
-        tz: e.z,
-        maxRange,
-        aimRadius: AUTOFIRE_AIM_RADIUS,
-        targetRadius: e.radius,
-      });
-      if (!onRay) continue;
-      if (!hasLineOfSightXZ(p.x, p.z, e.x, e.z, this.obstacles, true)) continue;
-      const t = dist2D(p.x, p.z, e.x, e.z);
-      if (t < bestT) {
-        bestT = t;
-        best = e;
-      }
-    }
-    return best;
-  }
-
-  /**
    * Aim unit vector for shots.
-   * Player: arcade yaw-only facing (+ soft assist to locked enemy chest).
+   * Player: pure yaw-only facing (no auto-aim / magnetism).
    * AI: nearest hostile chest (or flat facing when idle).
    */
   private getSoldierAimDirection(s: SoldierEntity): { x: number; y: number; z: number } {
     if (s.isPlayer) {
-      const mx = s.x;
-      const my = SOLDIER_CHEST_Y;
-      const mz = s.z;
-      const slot = s.slots[s.activeSlot];
-      const w = WEAPONS[slot.weaponKey];
-      const assistTarget = this.findPlayerAutofireTarget(s);
-      let assistStrength = 0;
-      if (assistTarget) {
-        const dist = dist2D(s.x, s.z, assistTarget.x, assistTarget.z);
-        // Stronger pull when close / on the facing ray; still leaves room to miss wide.
-        const nearBoost = clamp(1.15 - dist / Math.max(8, w.range), 0.35, 1);
-        assistStrength = AIM_ASSIST_STRENGTH * nearBoost;
-      }
-      return resolveArcadeCombatAim({
-        yaw: s.angle,
-        mx,
-        my,
-        mz,
-        assistTx: assistTarget?.x,
-        assistTy: SOLDIER_CHEST_Y,
-        assistTz: assistTarget?.z,
-        assistStrength,
-      });
+      return aimDirectionFromYawPitch(s.angle, 0);
     }
 
     let best: SoldierEntity | null = null;
@@ -3201,13 +3126,6 @@ export class TacticalGameEngine {
       return aimDirectionFromYawPitch(Math.atan2(dz, dx), 0);
     }
     return aimDirectionFromYawPitch(s.angle, 0);
-  }
-
-  /** Toggle soft autofire (HUD button top-right). */
-  public toggleAutoFire(): void {
-    this.autoFireEnabled = !this.autoFireEnabled;
-    this.showToast(this.autoFireEnabled ? 'AUTOSTŘELBA ZAPNUTÁ' : 'AUTOSTŘELBA VYPNUTÁ');
-    this.emitHud();
   }
 
   private fireWeapon(s: SoldierEntity): void {
@@ -4552,30 +4470,13 @@ export class TacticalGameEngine {
         // Character/weapon always faces camera-forward (screen-up).
         p.angle = this.camYaw;
         p.targetAngle = p.angle;
+        this.aimLockActive = false;
 
-        // Manual fire (button/mouse) OR toggled soft autofire on reticle lock.
-        const autoTarget = this.findPlayerAutofireTarget(p);
-        this.aimLockActive = !!autoTarget;
-        // Light sticky look while firing / autofire — gently swings the view toward the locked target.
-        const activelyAiming = this.lookTouch.engaged || Math.abs(this.aimCarry.carryYaw) > 0.002;
-        const stickyLook =
-          !!autoTarget &&
-          !activelyAiming &&
-          (this.hudFireHeld ||
-            this.mouse.down ||
-            this.rightTapFireTimer > 0 ||
-            this.autoFireEnabled);
-        if (stickyLook && autoTarget) {
-          const wantYaw = Math.atan2(autoTarget.z - p.z, autoTarget.x - p.x);
-          this.camYaw = dampAngle(this.camYaw, wantYaw, this.isTouchDevice ? 3.2 : 4.4, dt);
-          p.angle = this.camYaw;
-          p.targetAngle = p.angle;
-        }
+        // Pure manual fire (mouse button / HUD fire button) — no auto-aim, no auto-fire.
         const wantFire =
           this.hudFireHeld ||
           (!this.isTouchDevice && this.mouse.down) ||
-          this.rightTapFireTimer > 0 ||
-          (this.autoFireEnabled && !!autoTarget);
+          this.rightTapFireTimer > 0;
         if (wantFire) {
           this.fireWeapon(p);
         }
@@ -4925,7 +4826,7 @@ export class TacticalGameEngine {
       if (!remove) {
         for (const s of this.soldiers) {
           if (!s.alive || s.teamId === b.teamId) continue;
-          const hitPad = owner?.isPlayer ? PLAYER_BULLET_HIT_PAD : 0;
+          const hitPad = 0;
           if (bulletHitsSoldierCapsule(b.x, b.y, b.z, s.x, s.z, s.radius + hitPad)) {
             remove = true;
             if (b.isRocket) {
@@ -5555,8 +5456,8 @@ export class TacticalGameEngine {
               ? 0.0055
               : 0.0075
             : svinov
-              ? 0.0085
-              : 0.0125;
+              ? 0.015
+              : 0.024;
       this.scene.fog.density = damp(this.scene.fog.density, targetFogDensity, 5, dt);
     }
 
@@ -5566,9 +5467,9 @@ export class TacticalGameEngine {
     this.keyLight.color.setHex(isPlayingDay || isLobbyDay ? 0xfff3dd : 0x9bc0ea);
     this.rimLight.color.setHex(isPlayingDay || isLobbyDay ? 0x9ec5e8 : 0x5c8dc4);
 
-    const targetHemi = isPlayingDay ? 1.05 : isLobbyDay ? 0.95 : isLobbyNight ? 0.44 : 0.11;
-    const targetKey = isPlayingDay ? 1.85 : isLobbyDay ? 1.65 : isLobbyNight ? 0.68 : 0.14;
-    const targetRim = isPlayingDay ? 0.55 : isLobbyDay ? 0.48 : isLobbyNight ? 0.30 : 0.10;
+    const targetHemi = isPlayingDay ? 1.05 : isLobbyDay ? 0.95 : isLobbyNight ? 0.44 : 0.04;
+    const targetKey = isPlayingDay ? 1.85 : isLobbyDay ? 1.65 : isLobbyNight ? 0.68 : 0.055;
+    const targetRim = isPlayingDay ? 0.55 : isLobbyDay ? 0.48 : isLobbyNight ? 0.30 : 0.04;
     this.hemiLight.intensity = damp(this.hemiLight.intensity, targetHemi, 5, dt);
     this.keyLight.intensity = damp(this.keyLight.intensity, targetKey, 5, dt);
     this.rimLight.intensity = damp(this.rimLight.intensity, targetRim, 5, dt);
@@ -5579,7 +5480,7 @@ export class TacticalGameEngine {
     this.wetGroundUniforms.uStormRadius.value = this.zone.r;
     this.wetGroundUniforms.uDarknessStrength.value = damp(
       this.wetGroundUniforms.uDarknessStrength.value,
-      isPlayingNight ? 0.86 : 0.0,
+      isPlayingNight ? 1.0 : 0.0,
       6,
       dt,
     );
@@ -5631,10 +5532,10 @@ export class TacticalGameEngine {
         this.flashlightMesh.visible = false;
       } else {
         this.flashlightSpot.visible = true;
-        this.flashlightSpot.angle = clamp(halfCone * 1.12, 0.28, 0.72);
-        this.flashlightSpot.penumbra = 0.88;
+        this.flashlightSpot.angle = clamp(halfCone * 1.18, 0.32, 1.05);
+        this.flashlightSpot.penumbra = 0.9;
         this.flashlightSpot.distance = visRange * 1.28;
-        this.flashlightSpot.intensity = isPlayingNight ? 168 : 38;
+        this.flashlightSpot.intensity = isPlayingNight ? 190 : 38;
         this.flashlightSpot.position.set(
           p.x + Math.cos(p.angle) * 0.42,
           2.2,
@@ -6407,7 +6308,6 @@ export class TacticalGameEngine {
         p.activeScope >= 2 &&
         WEAPONS[p.slots[p.activeSlot].weaponKey].key !== 'fists',
       aimLock: this.aimLockActive,
-      autoFire: this.autoFireEnabled,
       kills: this.kills,
       damage: this.damageDealt,
       revives: this.revives,
