@@ -1,0 +1,9 @@
+{
+  "name": "OSTRAVA!!! Battlegrounds Píčo",
+  "short_name": "OSTRAVA BG",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#070b10",
+  "theme_color": "#070b10",
+  "start_url": "."
+}

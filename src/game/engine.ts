@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { getLogicalViewportSize, toLogicalPoint } from './viewport';
 import {
   CALLSIGNS,
   CLASSES,
@@ -30,8 +31,6 @@ import {
 } from './types';
 import {
   aimDirectionFromYawPitch,
-  applyTouchStickPitch,
-  applyTouchStickWorldYaw,
   arenaPivotForPlayer,
   bulletHitsSoldierCapsule,
   calculateDamageImpact,
@@ -55,10 +54,24 @@ import {
   resolveCircleRectXZ,
   SOLDIER_CHEST_Y,
   thirdPersonOrbitPose,
-  touchCameraYawFromFacing,
-  updateFollowCameraYaw,
   yawRotateXZ,
 } from './math';
+import {
+  AIM_CAMERA_CONFIG,
+  accumulateAimDelta,
+  applyJoystickDeadzone,
+  beginTouchLook,
+  createAimCarryState,
+  createMouseDeadzoneState,
+  createTouchLookState,
+  moveTouchLook,
+  processMouseDelta,
+  resetAimCarry,
+  resetMouseDeadzone,
+  resetTouchLook,
+  stepAimCarry,
+  updateSmoothedCameraYaw,
+} from './aimCamera';
 import { TacticalAudio, triggerHaptic, type QuipKind } from './audio';
 import { createProceduralTextures, type ProceduralTextureSet } from './textures';
 import {
@@ -346,23 +359,6 @@ function detectSoftwareWebGL(): boolean {
   }
 }
 
-/** Touch: rotate facing yaw (rad/s) at full right-stick / fire-look horizontal deflection. */
-const TOUCH_WORLD_YAW_SPEED = 3.95;
-/** Mild view-only pitch (aim stays horizontal L/R). */
-const TOUCH_WORLD_PITCH_SPEED = 0.9;
-const TOUCH_RIGHT_STICK_YAW_DEADZONE = 0.08;
-const TOUCH_RIGHT_STICK_PITCH_DEADZONE = 0.28;
-/** Near-linear stick curve — more proportional than the old ease-in. */
-const TOUCH_STICK_RESPONSE_EXP = 1.08;
-/**
- * Arcade fixed look-down (a bit higher + steeper than the over-shoulder screenshot).
- * Stick pitch only nudges the view slightly; combat aim is yaw-only.
- */
-const CAM_PITCH_DEFAULT = 0.78;
-const CAM_PITCH_FLAVOR = 0.11;
-const CAM_PITCH_MIN = CAM_PITCH_DEFAULT - CAM_PITCH_FLAVOR;
-const CAM_PITCH_MAX = CAM_PITCH_DEFAULT + CAM_PITCH_FLAVOR;
-
 export class TacticalGameEngine {
   private mountEl: HTMLElement;
   private minimapCanvas: HTMLCanvasElement | null = null;
@@ -407,7 +403,7 @@ export class TacticalGameEngine {
   private svinovGroundTexture: THREE.CanvasTexture | null = null;
   private selectedMap: MapKey = 'dov';
   private matchMode: MatchMode = 'solo';
-  private titleStep: 'mode' | 'class' | 'map' = 'mode';
+  private titleStep: 'mode' | 'class' | 'map' = 'class';
   private builtLobbyMap: MapKey | null = null;
   private mapPreviewYaw = 0.65;
   private mapPreviewPitch = 0.66;
@@ -531,9 +527,6 @@ export class TacticalGameEngine {
   private rightTapFireTimer = 0;
   /** Touch/UI fire button held — replaces auto-fire. */
   private hudFireHeld = false;
-  /** Fire-button look stick (−1…1) while firing — yaw aim + mild view pitch. */
-  private hudFireLookDx = 0;
-  private hudFireLookDy = 0;
   /** Touch/UI ADS toggle — behind-shoulder optic zoom. */
   private hudAdsOn = false;
   /** Desktop RMB hold — ADS while pressed. */
@@ -569,13 +562,18 @@ export class TacticalGameEngine {
     dps: 4.5,
   };
 
-  // Smooth camera state — arcade high look-down orbit behind the player.
+  // Smooth camera state — third-person orbit behind the player.
   private camFocusX = 0;
   private camFocusZ = 0;
   private camYaw = -Math.PI * 0.25;
-  /** Fixed arcade look-down (+ = camera rises / looks down); mild stick flavor only. */
-  private camPitch = CAM_PITCH_DEFAULT;
+  /** Manual camera pitch in rad (+ = look down, - = look up), clamped to ±80°. */
+  private camPitch: number = AIM_CAMERA_CONFIG.defaultPitchRad;
   private camZoom = 1.0;
+  /** Lossless aim carry buffer shared by touch drag and pointer-lock mouse. */
+  private aimCarry = createAimCarryState();
+  private lookTouch = createTouchLookState();
+  private mouseDeadzone = createMouseDeadzoneState();
+  private pointerLocked = false;
   /** World visuals parented here so a touch turn rotates the arena, not the character. */
   private arenaPivot = new THREE.Group();
   private touchViewLocked = false;
@@ -592,19 +590,6 @@ export class TacticalGameEngine {
     knobY: 0,
     dx: 0,
     dy: 0,
-  };
-  private rightStick = {
-    active: false,
-    id: -1,
-    originX: 0,
-    originY: 0,
-    knobX: 0,
-    knobY: 0,
-    dx: 0,
-    dy: 0,
-    mag: 0,
-    firing: false,
-    pushUpRatio: 0,
   };
 
   // Lifecycle handles
@@ -640,9 +625,9 @@ export class TacticalGameEngine {
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
-    const rect = this.mountEl.getBoundingClientRect();
-    const w = Math.max(1, rect.width || window.innerWidth);
-    const h = Math.max(1, rect.height || window.innerHeight);
+    const logical = getLogicalViewportSize();
+    const w = Math.max(1, this.mountEl.clientWidth || logical.width);
+    const h = Math.max(1, this.mountEl.clientHeight || logical.height);
     this.renderer.setSize(w, h, false);
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
@@ -754,8 +739,13 @@ export class TacticalGameEngine {
           this.buildArenaAndSquads(this.selectedClass, this.selectedMap);
         }
         this.resetMapPreviewCamera();
-      } else if (this.builtLobbyMap !== 'dov') {
-        this.buildArenaAndSquads(this.selectedClass, 'dov');
+      } else {
+        if (this.builtLobbyMap !== 'dov') {
+          this.buildArenaAndSquads(this.selectedClass, 'dov');
+        }
+        this.audio.init();
+        this.audio.setLobby(true);
+        this.audio.playQuip('lobby', true, this.selectedClass);
       }
     }
   }
@@ -903,27 +893,35 @@ export class TacticalGameEngine {
         varying vec2 vUv;
 
         void main() {
-          // Progressive blur & darkening gradient across the right half toward the right edge
-          float blurMask = smoothstep(0.38, 0.74, vUv.x);
-          float darkGrad = pow(smoothstep(0.35, 1.0, vUv.x), 1.2);
+          // Full-screen multi-ring Gaussian blur + darker moody shade behind the 3D operator
           vec4 crisp = texture2D(tDiffuse, vUv);
+          vec2 s1 = uTexelSize * 3.2;
+          vec2 s2 = uTexelSize * 6.8;
 
-          // 9-tap soft Gaussian blur on the right half so the 3D character pops sharply
-          vec2 stepPx = uTexelSize * (2.6 + blurMask * 2.2);
-          vec3 blur = crisp.rgb * 0.22;
-          blur += texture2D(tDiffuse, vUv + vec2( stepPx.x, 0.0)).rgb * 0.12;
-          blur += texture2D(tDiffuse, vUv + vec2(-stepPx.x, 0.0)).rgb * 0.12;
-          blur += texture2D(tDiffuse, vUv + vec2(0.0,  stepPx.y)).rgb * 0.12;
-          blur += texture2D(tDiffuse, vUv + vec2(0.0, -stepPx.y)).rgb * 0.12;
-          blur += texture2D(tDiffuse, vUv + vec2( stepPx.x,  stepPx.y)).rgb * 0.075;
-          blur += texture2D(tDiffuse, vUv + vec2(-stepPx.x,  stepPx.y)).rgb * 0.075;
-          blur += texture2D(tDiffuse, vUv + vec2( stepPx.x, -stepPx.y)).rgb * 0.075;
-          blur += texture2D(tDiffuse, vUv + vec2(-stepPx.x, -stepPx.y)).rgb * 0.075;
+          vec3 blur = crisp.rgb * 0.16;
+          blur += texture2D(tDiffuse, vUv + vec2( s1.x, 0.0)).rgb * 0.09;
+          blur += texture2D(tDiffuse, vUv + vec2(-s1.x, 0.0)).rgb * 0.09;
+          blur += texture2D(tDiffuse, vUv + vec2(0.0,  s1.y)).rgb * 0.09;
+          blur += texture2D(tDiffuse, vUv + vec2(0.0, -s1.y)).rgb * 0.09;
+          blur += texture2D(tDiffuse, vUv + vec2( s1.x,  s1.y)).rgb * 0.06;
+          blur += texture2D(tDiffuse, vUv + vec2(-s1.x,  s1.y)).rgb * 0.06;
+          blur += texture2D(tDiffuse, vUv + vec2( s1.x, -s1.y)).rgb * 0.06;
+          blur += texture2D(tDiffuse, vUv + vec2(-s1.x, -s1.y)).rgb * 0.06;
 
-          vec3 baseCol = mix(crisp.rgb, blur, blurMask);
-          // Smoothly darken from 1.0 near center down to ~0.12 at the far right edge
-          float shade = mix(1.0, 0.12, darkGrad);
-          vec3 col = baseCol * shade + vec3(0.004, 0.009, 0.018) * darkGrad;
+          blur += texture2D(tDiffuse, vUv + vec2( s2.x, 0.0)).rgb * 0.04;
+          blur += texture2D(tDiffuse, vUv + vec2(-s2.x, 0.0)).rgb * 0.04;
+          blur += texture2D(tDiffuse, vUv + vec2(0.0,  s2.y)).rgb * 0.04;
+          blur += texture2D(tDiffuse, vUv + vec2(0.0, -s2.y)).rgb * 0.04;
+          blur += texture2D(tDiffuse, vUv + vec2( s2.x,  s2.y)).rgb * 0.02;
+          blur += texture2D(tDiffuse, vUv + vec2(-s2.x,  s2.y)).rgb * 0.02;
+          blur += texture2D(tDiffuse, vUv + vec2( s2.x, -s2.y)).rgb * 0.02;
+          blur += texture2D(tDiffuse, vUv + vec2(-s2.x, -s2.y)).rgb * 0.02;
+
+          // Darker overall backdrop with soft vignette so logo, UI and 3D operator pop
+          vec2 d = vUv - vec2(0.56, 0.50);
+          float vig = smoothstep(0.18, 0.88, length(d));
+          float shade = mix(0.32, 0.10, vig);
+          vec3 col = blur * shade + vec3(0.004, 0.008, 0.016);
           gl_FragColor = vec4(col, 1.0);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
@@ -1044,6 +1042,19 @@ export class TacticalGameEngine {
     }
   }
 
+  public preloadAudio(onProgress?: (loaded: number, total: number) => void): Promise<void> {
+    return this.audio.preloadAllAssets(onProgress);
+  }
+
+  /** Called when entering the lobby after all assets are loaded; unlocks audio, starts lobby music and greeting quip. */
+  public enterLobby(): void {
+    this.audio.init();
+    this.audio.setCharacter(this.selectedClass);
+    this.audio.setLobby(true);
+    this.audio.preloadAllClassQuips();
+    this.audio.playQuip('lobby', true, this.selectedClass);
+  }
+
   public startMatch(
     classKey?: ClassKey,
     mapKey?: MapKey,
@@ -1061,6 +1072,8 @@ export class TacticalGameEngine {
     this.audio.pauseAmbience(false);
     this.keys.clear();
     this.mouse.down = false;
+    this.mouseAdsHeld = false;
+    this.exitPointerLock();
     this.resetTouchSticks();
 
     this.phase = 'playing';
@@ -1083,8 +1096,6 @@ export class TacticalGameEngine {
     this.hitmarkerTimer = 0;
     this.rightTapFireTimer = 0;
     this.hudFireHeld = false;
-    this.hudFireLookDx = 0;
-    this.hudFireLookDy = 0;
     this.hudAdsOn = false;
     this.mouseAdsHeld = false;
     this.adsBlend = 0;
@@ -1100,7 +1111,7 @@ export class TacticalGameEngine {
     this.buildArenaAndSquads(this.selectedClass);
     if (this.player) {
       this.camYaw = this.player.angle;
-      this.camPitch = CAM_PITCH_DEFAULT;
+      this.camPitch = AIM_CAMERA_CONFIG.defaultPitchRad;
       this.camFocusX = this.player.x;
       this.camFocusZ = this.player.z;
       this.camZoom = 1.0;
@@ -1122,12 +1133,15 @@ export class TacticalGameEngine {
       document.body.dataset.state = 'paused';
       this.keys.clear();
       this.mouse.down = false;
+      this.mouseAdsHeld = false;
+      this.exitPointerLock();
       this.resetTouchSticks();
       this.audio.pauseAmbience(true);
       this.emitHud();
     } else if (this.phase === 'paused') {
       this.phase = 'playing';
       document.body.dataset.state = 'playing';
+      resetAimCarry(this.aimCarry);
       this.audio.pauseAmbience(false);
       this.lastPerfTime = performance.now();
       this.emitHud();
@@ -1136,10 +1150,12 @@ export class TacticalGameEngine {
 
   public returnToTitle(): void {
     this.phase = 'title';
-    this.titleStep = 'mode';
+    this.titleStep = 'class';
     document.body.dataset.state = 'title';
     this.keys.clear();
     this.mouse.down = false;
+    this.mouseAdsHeld = false;
+    this.exitPointerLock();
     this.resetTouchSticks();
     this.endResult = null;
     this.pendingEnd = null;
@@ -1171,25 +1187,15 @@ export class TacticalGameEngine {
   }
 
   private screenDirToWorldXZ(screenX: number, screenY: number): { x: number; z: number } {
-    const p = this.player;
-    if (p && this.isTouchDevice) {
-      return moveInputToWorldXZ(screenX, screenY, p.angle);
-    }
-    this.camera.getWorldDirection(_camForward);
-    _camForward.y = 0;
-    if (_camForward.lengthSq() < 1e-6) _camForward.set(0, 0, -1);
-    _camForward.normalize();
-    _camRight.set(-_camForward.z, 0, _camForward.x);
-    return {
-      x: _camRight.x * screenX + _camForward.x * screenY,
-      z: _camRight.z * screenX + _camForward.z * screenY,
-    };
+    return moveInputToWorldXZ(screenX, screenY, this.camYaw);
   }
 
   private getMouseGroundXZ(): { x: number; z: number } | null {
-    const rect = this.renderer.domElement.getBoundingClientRect();
-    _ndc.x = ((this.mouse.x - rect.left) / Math.max(1, rect.width)) * 2 - 1;
-    _ndc.y = -((this.mouse.y - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+    const logical = getLogicalViewportSize();
+    const w = Math.max(1, this.mountEl.clientWidth || logical.width);
+    const h = Math.max(1, this.mountEl.clientHeight || logical.height);
+    _ndc.x = (this.mouse.x / w) * 2 - 1;
+    _ndc.y = -(this.mouse.y / h) * 2 + 1;
     _raycaster.setFromCamera(_ndc, this.camera);
     if (_raycaster.ray.intersectPlane(_groundPlane, _planeHit)) {
       return { x: _planeHit.x, z: _planeHit.z };
@@ -1208,7 +1214,7 @@ export class TacticalGameEngine {
   private updateDesktopGrenadeTarget(): { x: number; z: number } | null {
     const p = this.player;
     if (!p) return null;
-    const hit = this.mouse.active ? this.getMouseGroundXZ() : null;
+    const hit = !this.pointerLocked && this.mouse.active ? this.getMouseGroundXZ() : null;
     const dx = hit ? hit.x - p.x : Math.cos(p.angle) * 12.5;
     const dz = hit ? hit.z - p.z : Math.sin(p.angle) * 12.5;
     const d = Math.hypot(dx, dz);
@@ -1275,21 +1281,6 @@ export class TacticalGameEngine {
   /** Hold/release the on-screen fire button (touch). */
   public setHudFireHeld(held: boolean): void {
     this.hudFireHeld = held && this.phase === 'playing';
-    if (!this.hudFireHeld) {
-      this.hudFireLookDx = 0;
-      this.hudFireLookDy = 0;
-    }
-  }
-
-  /** Fire-button look stick (−1…1): yaw aim (dx) + mild view pitch (dy). */
-  public setHudFireLookStick(dx: number, dy = 0): void {
-    if (this.phase !== 'playing' || !this.hudFireHeld) {
-      this.hudFireLookDx = 0;
-      this.hudFireLookDy = 0;
-      return;
-    }
-    this.hudFireLookDx = clamp(dx, -1, 1);
-    this.hudFireLookDy = clamp(dy, -1, 1);
   }
 
   /** Toggle ADS — needs active optic 2x+ for behind-shoulder zoom. */
@@ -3323,9 +3314,11 @@ export class TacticalGameEngine {
     const dz = tz - s.z;
     const d = clamp(Math.hypot(dx, dz), 2.5, 22);
     const a = Math.atan2(dz, dx);
-    // Face the throw direction so the character matches the lob.
-    s.targetAngle = a;
-    s.angle = a;
+    // Do not rotate the player character toward the throw direction; AI still faces its lob.
+    if (!s.isPlayer) {
+      s.targetAngle = a;
+      s.angle = a;
+    }
 
     // Ballistic flight time scales with range — lands near the aim ring.
     const flight = clamp(0.55 + d * 0.032, 0.7, 1.25);
@@ -3883,6 +3876,8 @@ export class TacticalGameEngine {
     document.body.dataset.state = 'gameover';
     this.keys.clear();
     this.mouse.down = false;
+    this.mouseAdsHeld = false;
+    this.exitPointerLock();
     this.resetTouchSticks();
     this.audio.setInStorm(false);
 
@@ -4301,63 +4296,16 @@ export class TacticalGameEngine {
     }
     this.updateStormLightning(dt);
 
-    // 2. Player input — arcade touch model:
-    //    right pad / fire look = yaw only (L/R aim);
-    //    pitch is a tiny view nudge that settles back to the fixed angle;
-    //    left stick moves screen-relative to facing.
+    // 2. Player input — lossless carry aim (touch drag + pointer-lock mouse)
+    //    and camera-relative movement (floating left joystick with 16% deadzone / WASD).
     const p = this.player;
     if (p && p.alive) {
-      // Proportional look: stick deflection → continuous yaw rate (+ mild view pitch).
-      let lookDx = 0;
-      let lookDy = 0;
-      if (this.rightStick.active) {
-        lookDx = this.rightStick.dx;
-        lookDy = this.rightStick.dy;
-      } else if (this.hudFireHeld) {
-        lookDx = this.hudFireLookDx;
-        lookDy = this.hudFireLookDy;
-      }
-      if (lookDx !== 0 || lookDy !== 0 || this.rightStick.active || this.hudFireHeld) {
-        const next = applyTouchStickWorldYaw(
-          p.angle,
-          lookDx,
-          dt,
-          TOUCH_WORLD_YAW_SPEED,
-          TOUCH_RIGHT_STICK_YAW_DEADZONE,
-          TOUCH_STICK_RESPONSE_EXP,
-        );
-        if (next !== p.angle) {
-          p.angle = next;
-          p.targetAngle = p.angle;
-          if (this.hudFireHeld || this.rightStick.active) this.isTouchDevice = true;
-        }
-        // View flavor only — does not change combat aim (yaw-only).
-        const nextPitch = applyTouchStickPitch(
-          this.camPitch,
-          lookDy,
-          dt,
-          TOUCH_WORLD_PITCH_SPEED,
-          TOUCH_RIGHT_STICK_PITCH_DEADZONE,
-          CAM_PITCH_MIN,
-          CAM_PITCH_MAX,
-          TOUCH_STICK_RESPONSE_EXP,
-        );
-        if (nextPitch !== this.camPitch) {
-          this.camPitch = nextPitch;
-          if (this.hudFireHeld || this.rightStick.active) this.isTouchDevice = true;
-        }
-      }
-
-      if (this.isTouchDevice) {
-        this.camYaw = touchCameraYawFromFacing(p.angle);
-        _camForward.set(Math.cos(this.camYaw), 0, Math.sin(this.camYaw));
-        _camRight.set(-_camForward.z, 0, _camForward.x);
-      } else {
-        this.camera.getWorldDirection(_camForward);
-        _camForward.y = 0;
-        if (_camForward.lengthSq() < 1e-6) _camForward.set(0, 0, -1);
-        _camForward.normalize();
-        _camRight.set(-_camForward.z, 0, _camForward.x);
+      // Drain aim carry buffer directly into player yaw (zero lag on character/weapon) and camera pitch.
+      if (this.aimCarry.carryYaw !== 0 || this.aimCarry.carryPitch !== 0) {
+        const stepped = stepAimCarry(this.aimCarry, p.angle, this.camPitch, dt);
+        p.angle = stepped.yaw;
+        p.targetAngle = stepped.yaw;
+        this.camPitch = stepped.pitch;
       }
 
       let screenX = 0;
@@ -4367,15 +4315,18 @@ export class TacticalGameEngine {
       if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) screenX += 1;
       if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) screenX -= 1;
 
-      if (this.leftStick.active) {
-        screenX = this.leftStick.dx;
-        screenY = -this.leftStick.dy;
+      let moveMag = Math.hypot(screenX, screenY);
+      if (moveMag > 1) {
+        screenX /= moveMag;
+        screenY /= moveMag;
+        moveMag = 1;
       }
 
-      const len = Math.hypot(screenX, screenY);
-      if (len > 1) {
-        screenX /= len;
-        screenY /= len;
+      if (this.leftStick.active) {
+        const dz = applyJoystickDeadzone(this.leftStick.dx, -this.leftStick.dy);
+        screenX = dz.x;
+        screenY = dz.y;
+        moveMag = dz.mag;
       }
 
       const backPedalMult = screenY < -0.25 ? 0.84 : 1.0;
@@ -4383,15 +4334,9 @@ export class TacticalGameEngine {
       const stimSpeedMult = p.stimTimer > 0 ? 1.15 : 1.0;
       const spd = p.downed ? 1.75 : p.speed * backPedalMult * abilitySpeedMult * stimSpeedMult;
 
-      if (len > 0.06) {
-        // Touch: BR screen-relative move via facing. Desktop: camera-basis move.
-        const moveFacing = this.isTouchDevice ? p.angle : Math.atan2(_camForward.z, _camForward.x);
-        const worldMove = this.isTouchDevice
-          ? moveInputToWorldXZ(screenX, screenY, moveFacing)
-          : {
-              x: _camRight.x * screenX + _camForward.x * screenY,
-              z: _camRight.z * screenX + _camForward.z * screenY,
-            };
+      if (moveMag > 0) {
+        // Movement is always relative to camera yaw (forward = where camera looks).
+        const worldMove = moveInputToWorldXZ(screenX, screenY, this.camYaw);
         p.vx = damp(p.vx, worldMove.x * spd, 11, dt);
         p.vz = damp(p.vz, worldMove.z * spd, 11, dt);
       } else {
@@ -4406,45 +4351,25 @@ export class TacticalGameEngine {
           this.updateDesktopGrenadeTarget();
         }
 
-        if (this.isTouchDevice) {
-          // Touch look already wrote p.angle; keep target in sync so the mesh yaws with aim.
-          p.targetAngle = p.angle;
-          this.camYaw = touchCameraYawFromFacing(p.angle);
-        } else if (this.mouse.active) {
-          const hit = this.getMouseGroundXZ();
-          if (hit) {
-            p.targetAngle = Math.atan2(hit.z - p.z, hit.x - p.x);
-            // Snappy aim — slow damp felt like the gun was stuck in mud.
-            const aimDelta = Math.abs(normalizeAngle(p.targetAngle - p.angle));
-            p.angle = dampAngle(p.angle, p.targetAngle, aimDelta > 0.7 ? 38 : 26, dt);
-          }
-        } else if (len > 0.14) {
-          // Keyboard-only: turn toward walk direction (touch never rotates from movement)
-          const moveAng = Math.atan2(p.vz, p.vx);
-          p.targetAngle = moveAng;
-          p.angle = dampAngle(p.angle, p.targetAngle, 16, dt);
-        }
+        // Character/weapon aims directly by player yaw (no camera smoothing delay).
+        p.targetAngle = p.angle;
 
         // Manual fire (button/mouse) OR toggled soft autofire on reticle lock.
         const autoTarget = this.findPlayerAutofireTarget(p);
         this.aimLockActive = !!autoTarget;
-        // Light sticky look while firing / autofire — helps track without fighting hard flicks.
+        // Light sticky look while firing / autofire — never fights active manual drag/mouse aiming.
+        const activelyAiming = this.lookTouch.engaged || Math.abs(this.aimCarry.carryYaw) > 0.002;
         const stickyLook =
           !!autoTarget &&
+          !activelyAiming &&
           (this.hudFireHeld ||
             this.mouse.down ||
             this.rightTapFireTimer > 0 ||
             this.autoFireEnabled);
         if (stickyLook && autoTarget) {
-          const stickMag = Math.hypot(
-            this.rightStick.active ? this.rightStick.dx : this.hudFireLookDx,
-            this.rightStick.active ? this.rightStick.dy : this.hudFireLookDy,
-          );
-          if (!this.isTouchDevice || stickMag < 0.42) {
-            const wantYaw = Math.atan2(autoTarget.z - p.z, autoTarget.x - p.x);
-            p.angle = dampAngle(p.angle, wantYaw, this.isTouchDevice ? 3.8 : 5.2, dt);
-            p.targetAngle = p.angle;
-          }
+          const wantYaw = Math.atan2(autoTarget.z - p.z, autoTarget.x - p.x);
+          p.angle = dampAngle(p.angle, wantYaw, this.isTouchDevice ? 3.8 : 5.2, dt);
+          p.targetAngle = p.angle;
         }
         const wantFire =
           this.hudFireHeld ||
@@ -5743,20 +5668,8 @@ export class TacticalGameEngine {
       const sy = (Math.random() - 0.5) * shakeAmt * 0.55;
       const sz = (Math.random() - 0.5) * shakeAmt;
 
-      if (this.isTouchDevice) {
-        this.camYaw = touchCameraYawFromFacing(p.angle);
-        // Settle view pitch back to the fixed arcade angle when not nudging.
-        const pitching =
-          (this.rightStick.active && Math.abs(this.rightStick.dy) > TOUCH_RIGHT_STICK_PITCH_DEADZONE) ||
-          (this.hudFireHeld && Math.abs(this.hudFireLookDy) > TOUCH_RIGHT_STICK_PITCH_DEADZONE);
-        if (!pitching) {
-          this.camPitch = damp(this.camPitch, CAM_PITCH_DEFAULT, 4.2, dt);
-        }
-      } else {
-        // Snappier follow so screen-centre aim tracks the mouse turn without lag mud.
-        this.camYaw = updateFollowCameraYaw(this.camYaw, p.angle, 0.18, 3.6, 2.6, dt);
-        this.camPitch = damp(this.camPitch, CAM_PITCH_DEFAULT, 5.5, dt);
-      }
+      // Smoothly follow player yaw: kameraYaw = lerpAngle(kameraYaw, yaw, 1 - exp(-6.5 * dt)).
+      this.camYaw = updateSmoothedCameraYaw(this.camYaw, p.angle, dt);
 
       const groundY = this.selectedMap === 'svinov' ? sampleSvinovGroundY(p.x, p.z) : 0;
       // Orbit pivot at upper chest so the full back/shoulders stay framed.
@@ -5775,8 +5688,10 @@ export class TacticalGameEngine {
         lookAhead,
         lookHeight,
       );
-      this.camera.position.set(pose.camX + sx, pose.camY + sy, pose.camZ + sz);
-      this.camera.lookAt(pose.lookX + sx * 0.2, pose.lookY + sy * 0.15, pose.lookZ + sz * 0.2);
+      const safeCamY = Math.max(groundY + 0.45, pose.camY);
+      const extraLookY = this.camPitch < 0 ? Math.sin(-this.camPitch) * camDist * 1.15 : 0;
+      this.camera.position.set(pose.camX + sx, safeCamY + sy, pose.camZ + sz);
+      this.camera.lookAt(pose.lookX + sx * 0.2, pose.lookY + extraLookY + sy * 0.15, pose.lookZ + sz * 0.2);
 
       const hipFov = 48;
       const adsFov = clamp(34 * scope.zoomMult * 0.88, 20, 34);
@@ -6231,13 +6146,13 @@ export class TacticalGameEngine {
       knobY: this.leftStick.originY + this.leftStick.knobY,
     };
     const rightStick: StickVisualState = {
-      active: this.rightStick.active,
-      originX: this.rightStick.originX,
-      originY: this.rightStick.originY,
-      knobX: this.rightStick.originX + this.rightStick.knobX,
-      knobY: this.rightStick.originY + this.rightStick.knobY,
-      firing: this.hudFireHeld || this.rightStick.firing || this.rightTapFireTimer > 0,
-      pushUpRatio: this.rightStick.pushUpRatio,
+      active: false,
+      originX: 0,
+      originY: 0,
+      knobX: 0,
+      knobY: 0,
+      firing: this.hudFireHeld || this.rightTapFireTimer > 0,
+      pushUpRatio: 0,
     };
 
     const hitmarker: HitmarkerHud | null =
@@ -6318,6 +6233,14 @@ export class TacticalGameEngine {
     });
   }
 
+  private exitPointerLock(): void {
+    if (typeof document !== 'undefined' && document.pointerLockElement === this.renderer.domElement) {
+      document.exitPointerLock?.();
+    }
+    this.pointerLocked = false;
+    resetMouseDeadzone(this.mouseDeadzone);
+  }
+
   private resetTouchSticks(): void {
     this.leftStick.active = false;
     this.leftStick.id = -1;
@@ -6326,26 +6249,18 @@ export class TacticalGameEngine {
     this.leftStick.knobX = 0;
     this.leftStick.knobY = 0;
 
-    this.rightStick.active = false;
-    this.rightStick.id = -1;
-    this.rightStick.dx = 0;
-    this.rightStick.dy = 0;
-    this.rightStick.knobX = 0;
-    this.rightStick.knobY = 0;
-    this.rightStick.mag = 0;
-    this.rightStick.firing = false;
-    this.rightStick.pushUpRatio = 0;
+    resetTouchLook(this.lookTouch);
+    resetAimCarry(this.aimCarry);
+    resetMouseDeadzone(this.mouseDeadzone);
     this.hudFireHeld = false;
-    this.hudFireLookDx = 0;
-    this.hudFireLookDy = 0;
     this.hudAdsOn = false;
     this.mouseAdsHeld = false;
   }
 
   private handleResize(): void {
-    const rect = this.mountEl.getBoundingClientRect();
-    const w = Math.max(1, rect.width || window.innerWidth);
-    const h = Math.max(1, rect.height || window.innerHeight);
+    const logical = getLogicalViewportSize();
+    const w = Math.max(1, this.mountEl.clientWidth || logical.width);
+    const h = Math.max(1, this.mountEl.clientHeight || logical.height);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
@@ -6454,11 +6369,46 @@ export class TacticalGameEngine {
       }
     });
 
-    on(dom, 'mousemove', (ev: Event) => {
+    on(document, 'pointerlockchange', () => {
+      const locked = document.pointerLockElement === dom;
+      this.pointerLocked = locked;
+      resetMouseDeadzone(this.mouseDeadzone);
+      if (!locked) {
+        resetAimCarry(this.aimCarry);
+        this.mouse.down = false;
+        this.mouseAdsHeld = false;
+      }
+    });
+
+    on(document, 'mousemove', (ev: Event) => {
       const e = ev as MouseEvent;
-      this.mouse.x = e.clientX;
-      this.mouse.y = e.clientY;
-      if (!this.rightStick.active) {
+      const pt = toLogicalPoint(e.clientX, e.clientY);
+      this.mouse.x = pt.x;
+      this.mouse.y = pt.y;
+      if (this.phase !== 'playing') return;
+      if (this.pointerLocked) {
+        this.isTouchDevice = false;
+        this.mouse.active = true;
+        this.lastMouseMoveTime = this.elapsedTime;
+        const delta = processMouseDelta(
+          this.mouseDeadzone,
+          e.movementX || 0,
+          e.movementY || 0,
+          performance.now(),
+        );
+        if (delta) {
+          const vp = getLogicalViewportSize();
+          accumulateAimDelta(
+            this.aimCarry,
+            'mouse',
+            delta.dx,
+            delta.dy,
+            delta.dtSec,
+            vp.width,
+            vp.height,
+          );
+        }
+      } else if (!this.lookTouch.active) {
         this.mouse.active = true;
         this.lastMouseMoveTime = this.elapsedTime;
       }
@@ -6468,11 +6418,18 @@ export class TacticalGameEngine {
       const e = ev as MouseEvent;
       if (this.phase !== 'playing') return;
       if (e.button === 0) {
-        // Desktop: pure mouse fire + aim-at-cursor (no virtual right look pad).
         this.audio.init();
-        this.mouse.down = true;
-        this.mouse.active = true;
         this.isTouchDevice = false;
+        this.mouse.active = true;
+        if (!this.pointerLocked && typeof dom.requestPointerLock === 'function') {
+          try {
+            const res = dom.requestPointerLock() as unknown as Promise<void> | undefined;
+            if (res && typeof res.catch === 'function') res.catch(() => {});
+          } catch {
+            // Pointer lock may be blocked in restricted contexts.
+          }
+        }
+        this.mouse.down = true;
       } else if (e.button === 2) {
         e.preventDefault();
         this.mouseAdsHeld = true;
@@ -6501,9 +6458,9 @@ export class TacticalGameEngine {
       { passive: false },
     );
 
-    // Floating Dual-Thumb Multi-Touch Controls
-    // Larger throw radius = less twitchy aiming on phone screens
-    const MAX_STICK_R = 104;
+    // Split-screen Multi-Touch:
+    // Left half = floating movement joystick; Right half (outside HUD buttons) = relative drag camera aim.
+    const MAX_STICK_R = AIM_CAMERA_CONFIG.joystickMaxRadiusPx;
 
     on(
       dom,
@@ -6515,32 +6472,24 @@ export class TacticalGameEngine {
         this.audio.init();
         this.isTouchDevice = true;
         this.mouse.active = false;
-        const w = window.innerWidth;
+        const { width: w } = getLogicalViewportSize();
+        const splitX = w * AIM_CAMERA_CONFIG.screenSplitRatio;
+        const now = performance.now();
 
         for (let i = 0; i < e.changedTouches.length; i++) {
           const t = e.changedTouches[i];
-          if (t.clientX < w * 0.5 && !this.leftStick.active) {
+          const pt = toLogicalPoint(t.clientX, t.clientY);
+          if (pt.x < splitX && !this.leftStick.active) {
             this.leftStick.active = true;
             this.leftStick.id = t.identifier;
-            this.leftStick.originX = t.clientX;
-            this.leftStick.originY = t.clientY;
+            this.leftStick.originX = pt.x;
+            this.leftStick.originY = pt.y;
             this.leftStick.knobX = 0;
             this.leftStick.knobY = 0;
             this.leftStick.dx = 0;
             this.leftStick.dy = 0;
-          } else if (t.clientX >= w * 0.5 && !this.rightStick.active) {
-            // Right half: virtual look stick — dx = yaw, dy = pitch (PUBG orbit).
-            this.rightStick.active = true;
-            this.rightStick.id = t.identifier;
-            this.rightStick.originX = t.clientX;
-            this.rightStick.originY = t.clientY;
-            this.rightStick.knobX = 0;
-            this.rightStick.knobY = 0;
-            this.rightStick.dx = 0;
-            this.rightStick.dy = 0;
-            this.rightStick.mag = 0;
-            this.rightStick.firing = false;
-            this.rightStick.pushUpRatio = 0;
+          } else if (pt.x >= splitX && !this.lookTouch.active) {
+            beginTouchLook(this.lookTouch, t.identifier, pt.x, pt.y, now);
           }
         }
         this.emitHud();
@@ -6552,13 +6501,16 @@ export class TacticalGameEngine {
       window,
       'touchmove',
       (ev: Event) => {
-        if (!this.leftStick.active && !this.rightStick.active) return;
+        if (!this.leftStick.active && !this.lookTouch.active) return;
         const e = ev as TouchEvent;
+        const now = performance.now();
+        const { width: w, height: h } = getLogicalViewportSize();
         for (let i = 0; i < e.changedTouches.length; i++) {
           const t = e.changedTouches[i];
+          const pt = toLogicalPoint(t.clientX, t.clientY);
           if (this.leftStick.active && t.identifier === this.leftStick.id) {
-            let dx = t.clientX - this.leftStick.originX;
-            let dy = t.clientY - this.leftStick.originY;
+            let dx = pt.x - this.leftStick.originX;
+            let dy = pt.y - this.leftStick.originY;
             const d = Math.hypot(dx, dy);
             if (d > MAX_STICK_R) {
               dx = (dx / d) * MAX_STICK_R;
@@ -6568,23 +6520,12 @@ export class TacticalGameEngine {
             this.leftStick.knobY = dy;
             this.leftStick.dx = dx / MAX_STICK_R;
             this.leftStick.dy = dy / MAX_STICK_R;
-          } else if (this.rightStick.active && t.identifier === this.rightStick.id) {
-            let dx = t.clientX - this.rightStick.originX;
-            let dy = t.clientY - this.rightStick.originY;
-            const d = Math.hypot(dx, dy);
-            const clamped = Math.min(d, MAX_STICK_R);
-            if (d > MAX_STICK_R) {
-              dx = (dx / d) * MAX_STICK_R;
-              dy = (dy / d) * MAX_STICK_R;
-            }
-            this.rightStick.knobX = dx;
-            this.rightStick.knobY = dy;
-            this.rightStick.dx = dx / MAX_STICK_R;
-            this.rightStick.dy = dy / MAX_STICK_R;
-            this.rightStick.mag = clamped / MAX_STICK_R;
-            this.rightStick.firing = false;
-            this.rightStick.pushUpRatio = 0;
             this.hudDirty = true;
+          } else if (this.lookTouch.active && t.identifier === this.lookTouch.id) {
+            const delta = moveTouchLook(this.lookTouch, pt.x, pt.y, now);
+            if (delta) {
+              accumulateAimDelta(this.aimCarry, 'touch', delta.dx, delta.dy, delta.dtSec, w, h);
+            }
           }
         }
       },
@@ -6604,16 +6545,9 @@ export class TacticalGameEngine {
           this.leftStick.knobX = 0;
           this.leftStick.knobY = 0;
           changed = true;
-        } else if (this.rightStick.active && t.identifier === this.rightStick.id) {
-          this.rightStick.active = false;
-          this.rightStick.id = -1;
-          this.rightStick.dx = 0;
-          this.rightStick.dy = 0;
-          this.rightStick.knobX = 0;
-          this.rightStick.knobY = 0;
-          this.rightStick.mag = 0;
-          this.rightStick.firing = false;
-          this.rightStick.pushUpRatio = 0;
+        } else if (this.lookTouch.active && t.identifier === this.lookTouch.id) {
+          resetTouchLook(this.lookTouch);
+          resetAimCarry(this.aimCarry);
           changed = true;
         }
       }

@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { TacticalGameEngine } from './game/engine';
 import { loadRecords } from './game/records';
 import { loadQuaterniusAssets } from './game/quaterniusAssets';
+import { isVirtualLandscape } from './game/viewport';
 import type {
   ClassKey,
   HudSnapshot,
@@ -20,18 +21,37 @@ import { TitleScreen } from './components/TitleScreen';
 import { GameHUD } from './components/GameHUD';
 import { LoadingScreen } from './components/LoadingScreen';
 import { GameOverModal, PauseModal } from './components/Modals';
-import { RotateLandscapeOverlay } from './components/RotateLandscapeOverlay';
 
-function isPortraitOrientation(): boolean {
+function isMobileDevice(): boolean {
   if (typeof window === 'undefined') return false;
-  if (window.matchMedia?.('(orientation: portrait)').matches) return true;
-  return window.innerHeight > window.innerWidth;
+  const coarsePointer = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+  const noHover = window.matchMedia?.('(hover: none)').matches ?? false;
+  const mobileUa = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+  return mobileUa || (coarsePointer && noHover);
 }
 
-async function tryLockLandscape(): Promise<boolean> {
+async function tryLockLandscape(withFullscreen = false): Promise<boolean> {
+  if (!isMobileDevice()) return false;
+
   const orientation = screen.orientation as ScreenOrientation & {
     lock?: (orientation: string) => Promise<void>;
   };
+
+  if (withFullscreen && !document.fullscreenElement) {
+    const el = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    try {
+      if (el.requestFullscreen) {
+        await el.requestFullscreen();
+      } else if (el.webkitRequestFullscreen) {
+        await el.webkitRequestFullscreen();
+      }
+    } catch {
+      // Fullscreen may be unavailable (e.g. iOS Safari) — continue to orientation lock attempt.
+    }
+  }
+
   if (!orientation?.lock) return false;
   try {
     await orientation.lock('landscape');
@@ -55,39 +75,34 @@ export default function App() {
   const [records, setRecords] = useState<SavedRecords>(() => loadRecords());
   /** Covers match rebuild gap so TitleScreen does not freeze without feedback */
   const [matchLoading, setMatchLoading] = useState(false);
-  const [portraitBlocked, setPortraitBlocked] = useState(() => isPortraitOrientation());
+  const [assetsReady, setAssetsReady] = useState(false);
+  const [lobbyEntered, setLobbyEntered] = useState(false);
+  const [bootProgress, setBootProgress] = useState(0.05);
+  const [bootDetail, setBootDetail] = useState('NAČÍTÁNÍ 3D MODELŮ');
+  const [virtualLandscape, setVirtualLandscape] = useState(() => isVirtualLandscape());
 
-  // Landscape-only: try Screen Orientation lock; fall back to rotate overlay.
+  // Auto-lock to landscape on mobile/touch devices, and fall back to a 90deg virtual landscape container in portrait.
   useEffect(() => {
-    const syncPortrait = () => {
-      const portrait = isPortraitOrientation();
-      setPortraitBlocked(portrait);
-      if (!portrait) {
-        void tryLockLandscape();
-      }
+    const syncOrientation = () => {
+      setVirtualLandscape(isVirtualLandscape());
     };
-
-    syncPortrait();
-    void tryLockLandscape();
+    syncOrientation();
+    void tryLockLandscape(false);
 
     const onGestureLock = () => {
-      void tryLockLandscape();
+      void tryLockLandscape(true);
     };
 
-    window.addEventListener('orientationchange', syncPortrait);
-    window.addEventListener('resize', syncPortrait);
+    window.addEventListener('resize', syncOrientation);
+    window.addEventListener('orientationchange', syncOrientation);
     window.addEventListener('pointerdown', onGestureLock, { passive: true });
     window.addEventListener('touchstart', onGestureLock, { passive: true });
 
-    const orientation = screen.orientation;
-    orientation?.addEventListener?.('change', syncPortrait);
-
     return () => {
-      window.removeEventListener('orientationchange', syncPortrait);
-      window.removeEventListener('resize', syncPortrait);
+      window.removeEventListener('resize', syncOrientation);
+      window.removeEventListener('orientationchange', syncOrientation);
       window.removeEventListener('pointerdown', onGestureLock);
       window.removeEventListener('touchstart', onGestureLock);
-      orientation?.removeEventListener?.('change', syncPortrait);
     };
   }, []);
 
@@ -98,17 +113,32 @@ export default function App() {
     let cancelled = false;
 
     void (async () => {
+      setBootDetail('NAČÍTÁNÍ 3D MODELŮ');
+      setBootProgress(0.08);
       const ok = await loadQuaterniusAssets();
       if (cancelled || !mountRef.current) return;
       if (ok) console.info('[echo-zone] Quaternius GLB packs loaded');
       else console.warn('[echo-zone] Quaternius unavailable — procedural models');
 
+      setBootDetail('INICIALIZACE ARÉNY');
+      setBootProgress(0.2);
       const engine = new TacticalGameEngine({
         mountEl: mountRef.current,
         onHudUpdate: (snap) => setHud(snap),
         onRecordsChange: () => setRecords(loadRecords()),
       });
       engineRef.current = engine;
+      setBootProgress(0.25);
+
+      await engine.preloadAudio((loaded, total) => {
+        if (!cancelled) {
+          setBootDetail(`NAČÍTÁNÍ ZVUKŮ (${loaded}/${total})`);
+          setBootProgress(total > 0 ? 0.25 + 0.75 * (loaded / total) : 1);
+        }
+      });
+      if (cancelled) return;
+      setBootProgress(1);
+      setAssetsReady(true);
 
       const params = new URLSearchParams(window.location.search);
       const rawMap = params.get('map');
@@ -132,7 +162,14 @@ export default function App() {
         engine.setTimeOfDay('day');
       }
       if (params.get('autostart') === '1') {
+        setLobbyEntered(true);
         engine.startMatch('assault', paramMap, paramTime);
+      } else {
+        const ua = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation;
+        if (ua?.hasBeenActive) {
+          engine.enterLobby();
+          setLobbyEntered(true);
+        }
       }
     })();
 
@@ -207,10 +244,6 @@ export default function App() {
   );
   const handleAbility = useCallback(() => engineRef.current?.triggerAbility(), []);
   const handleFireHold = useCallback((held: boolean) => engineRef.current?.setHudFireHeld(held), []);
-  const handleFireLookStick = useCallback(
-    (dx: number, dy: number) => engineRef.current?.setHudFireLookStick(dx, dy),
-    [],
-  );
   const handleAdsToggle = useCallback(() => engineRef.current?.toggleHudAds(), []);
   const handleSwitchWeapon = useCallback((slot?: 0 | 1) => engineRef.current?.triggerSwitchWeapon(slot), []);
   const handlePickup = useCallback(() => engineRef.current?.triggerPickup(), []);
@@ -221,21 +254,44 @@ export default function App() {
     setSelectedMap('dov');
   }, []);
 
-  const bootLoading = !hud;
-  const showLoading = bootLoading || matchLoading;
-  const loadingDetail = bootLoading ? 'ZAŽÍHÁM TO DO PIČI' : 'FÁRÁME DO BOJE';
+  const handleEnterLobby = useCallback(() => {
+    void tryLockLandscape(true);
+    engineRef.current?.enterLobby();
+    setLobbyEntered(true);
+  }, []);
+
+  const bootLoading = !hud || !assetsReady;
+  const waitingLobbyEnter = !bootLoading && !lobbyEntered;
+  const showLoading = bootLoading || waitingLobbyEnter || matchLoading;
+  const loadingDetail = bootLoading ? bootDetail : 'FÁRÁME DO BOJE';
 
   return (
-    <main className="relative w-full h-full overflow-hidden bg-[#070b10]">
+    <main
+      className="relative w-full h-full overflow-hidden bg-[#070b10]"
+      style={
+        virtualLandscape
+          ? {
+              position: 'fixed',
+              top: 0,
+              left: 0,
+              width: '100dvh',
+              height: '100dvw',
+              transformOrigin: 'top left',
+              transform: 'translate(100dvw, 0) rotate(90deg)',
+            }
+          : undefined
+      }
+    >
       {/* Dedicated WebGL canvas mount — React never renders children inside */}
       <div ref={mountRef} className="fixed inset-0 w-full h-full" />
 
-      {hud && hud.phase === 'title' && !matchLoading && (
+      {hud && assetsReady && lobbyEntered && hud.phase === 'title' && !matchLoading && (
         <TitleScreen
           selectedClass={selectedClass}
           selectedMap={selectedMap}
           selectedTimeOfDay={selectedTimeOfDay}
           matchMode={matchMode}
+          records={records}
           isTouchDevice={hud.isTouchDevice}
           onSelectClass={handleSelectClass}
           onSelectMap={handleSelectMap}
@@ -244,10 +300,6 @@ export default function App() {
           onStart={handleStart}
           onOrbitOperator={(delta) => engineRef.current?.orbitTitleOperator(delta)}
           onTitleStepChange={(step) => engineRef.current?.setTitleStep(step)}
-          onOrbitMap={(dyaw, dpitch) => engineRef.current?.orbitMapPreview(dyaw, dpitch)}
-          onZoomMap={(scale) => engineRef.current?.zoomMapPreview(scale)}
-          onPanMap={(dx, dy) => engineRef.current?.panMapPreview(dx, dy)}
-          onResetMapCamera={() => engineRef.current?.resetMapPreviewCamera()}
         />
       )}
 
@@ -265,7 +317,6 @@ export default function App() {
           onGrenadeAimThrow={handleGrenadeAimThrow}
           onAbility={handleAbility}
           onFireHold={handleFireHold}
-          onFireLookStick={handleFireLookStick}
           onAdsToggle={handleAdsToggle}
           onSwitchWeapon={handleSwitchWeapon}
           onPickup={handlePickup}
@@ -291,11 +342,15 @@ export default function App() {
         />
       )}
 
-      {showLoading && <LoadingScreen detail={loadingDetail} />}
-
-      <div className="ez-rotate-host">
-        {portraitBlocked && <RotateLandscapeOverlay />}
-      </div>
+      {showLoading && (
+        <LoadingScreen
+          detail={loadingDetail}
+          progress={matchLoading ? undefined : bootProgress}
+          ready={waitingLobbyEnter && !matchLoading}
+          onEnterLobby={handleEnterLobby}
+          records={records}
+        />
+      )}
     </main>
   );
 }

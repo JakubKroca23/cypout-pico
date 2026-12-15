@@ -102,6 +102,8 @@ export class TacticalAudio {
   private sampleRain: AudioBufferSourceNode | null = null;
   private sampleWind: AudioBufferSourceNode | null = null;
   private samples = new Map<string, AudioBuffer>();
+  private rawSamples = new Map<string, ArrayBuffer>();
+  private inFlightRaw = new Map<string, Promise<ArrayBuffer | null>>();
   private inFlightSamples = new Map<string, Promise<AudioBuffer | null>>();
   private classLoadPromises = new Map<ClassKey, Promise<void>>();
   private currentClass: ClassKey = 'assault';
@@ -165,6 +167,29 @@ export class TacticalAudio {
     this.loadSamples();
   }
 
+  private fetchRaw(key: string, url: string): Promise<ArrayBuffer | null> {
+    const existing = this.rawSamples.get(key);
+    if (existing) return Promise.resolve(existing);
+    const pending = this.inFlightRaw.get(key);
+    if (pending) return pending;
+
+    const p = (async () => {
+      try {
+        const res = await fetch(url.startsWith(BASE_URL) ? url : assetUrl(url));
+        if (!res.ok) return null;
+        const raw = await res.arrayBuffer();
+        this.rawSamples.set(key, raw);
+        return raw;
+      } catch {
+        return null;
+      } finally {
+        this.inFlightRaw.delete(key);
+      }
+    })();
+    this.inFlightRaw.set(key, p);
+    return p;
+  }
+
   private fetchAndDecode(key: string, url: string): Promise<AudioBuffer | null> {
     const existing = this.samples.get(key);
     if (existing) return Promise.resolve(existing);
@@ -175,9 +200,8 @@ export class TacticalAudio {
     const ctx = this.ctx;
     const p = (async () => {
       try {
-        const res = await fetch(url.startsWith(BASE_URL) ? url : assetUrl(url));
-        if (!res.ok) return null;
-        const raw = await res.arrayBuffer();
+        const raw = await this.fetchRaw(key, url);
+        if (!raw) return null;
         const audio = await ctx.decodeAudioData(raw.slice(0));
         this.samples.set(key, audio);
         return audio;
@@ -190,6 +214,40 @@ export class TacticalAudio {
     })();
     this.inFlightSamples.set(key, p);
     return p;
+  }
+
+  /**
+   * Preloads all lobby, SFX, and character voice audio files into memory
+   * (and decodes them if AudioContext is already unlocked).
+   */
+  public async preloadAllAssets(onProgress?: (loaded: number, total: number) => void): Promise<void> {
+    const entries: [string, string][] = [
+      ...Object.entries(LOBBY_SAMPLE_URLS),
+      ...Object.entries(SAMPLE_URLS),
+    ];
+    for (const cls of ALL_CLASSES) {
+      for (const [kind, count] of Object.entries(QUIP_COUNTS) as [QuipKind, number][]) {
+        for (let i = 0; i < count; i++) {
+          entries.push([quipSampleKey(cls, kind, i), quipSampleUrl(cls, kind, i)]);
+        }
+      }
+    }
+
+    const total = entries.length;
+    let loaded = 0;
+    onProgress?.(0, total);
+
+    await Promise.all(
+      entries.map(async ([key, url]) => {
+        if (this.ctx) {
+          await this.fetchAndDecode(key, url);
+        } else {
+          await this.fetchRaw(key, url);
+        }
+        loaded++;
+        onProgress?.(loaded, total);
+      }),
+    );
   }
 
   public setCharacter(cls: ClassKey): void {

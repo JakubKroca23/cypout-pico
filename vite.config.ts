@@ -6,7 +6,7 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
-    base: process.env.GITHUB_ACTIONS ? '/cypout-pico/' : '/',
+    base: process.env.GITHUB_ACTIONS ? '/ova-bg/' : '/',
     plugins: [
       react(),
       tailwindcss(),

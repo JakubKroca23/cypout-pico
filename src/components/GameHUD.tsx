@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { SCOPES, WEAPONS, type HudSnapshot, type ScopeLevel } from '../game/types';
+import { toLogicalPoint } from '../game/viewport';
 import {
   AbilityIcon,
   AdsIcon,
@@ -28,8 +29,6 @@ interface GameHUDProps {
   onGrenadeAimThrow: (screenX: number, screenY: number, power: number) => void;
   onAbility: () => void;
   onFireHold: (held: boolean) => void;
-  /** Fire-button look stick (−1…1): dx = yaw aim, dy = mild view pitch flavor. */
-  onFireLookStick: (dx: number, dy: number) => void;
   /** Tap to toggle ADS (optic 2x+). */
   onAdsToggle: () => void;
   onSwitchWeapon: (slot?: 0 | 1) => void;
@@ -58,7 +57,6 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onGrenadeAimThrow,
   onAbility,
   onFireHold,
-  onFireLookStick,
   onAdsToggle,
   onSwitchWeapon,
   onPickup,
@@ -68,10 +66,6 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const minimapCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [hpGhostPct, setHpGhostPct] = useState(100);
   const [fireHeld, setFireHeld] = useState(false);
-  const fireOriginXRef = useRef(0);
-  const fireOriginYRef = useRef(0);
-  /** Larger radius = finer fire-button drag aim (less twitchy). */
-  const FIRE_LOOK_R = 118;
   const [grenadeDrag, setGrenadeDrag] = useState<{
     pointerId: number;
     originX: number;
@@ -88,23 +82,24 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     e.stopPropagation();
     e.preventDefault();
     const rect = e.currentTarget.getBoundingClientRect();
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
+    const center = toLogicalPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    const cur = toLogicalPoint(e.clientX, e.clientY);
     e.currentTarget.setPointerCapture(e.pointerId);
-    setGrenadeDrag({ pointerId: e.pointerId, originX: cx, originY: cy, curX: e.clientX, curY: e.clientY });
+    setGrenadeDrag({ pointerId: e.pointerId, originX: center.x, originY: center.y, curX: cur.x, curY: cur.y });
     onGrenadeAimPreview(true, 0, 1, 0.4);
   };
 
   const handleGrenadePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (!grenadeDrag || grenadeDrag.pointerId !== e.pointerId) return;
     e.stopPropagation();
-    const dx = e.clientX - grenadeDrag.originX;
-    const dy = e.clientY - grenadeDrag.originY;
+    const cur = toLogicalPoint(e.clientX, e.clientY);
+    const dx = cur.x - grenadeDrag.originX;
+    const dy = cur.y - grenadeDrag.originY;
     const dist = Math.hypot(dx, dy);
     const power = Math.min(1, dist / GRENADE_DRAG_MAX);
-    setGrenadeDrag({ ...grenadeDrag, curX: e.clientX, curY: e.clientY });
+    setGrenadeDrag({ ...grenadeDrag, curX: cur.x, curY: cur.y });
     if (dist >= GRENADE_DRAG_THRESHOLD) {
-      // Screen-up is +Y for screenDirToWorldXZ, so negate client dy
+      // Screen-up is +Y for screenDirToWorldXZ, so negate logical dy
       onGrenadeAimPreview(true, dx / dist, -dy / dist, power);
     } else {
       onGrenadeAimPreview(true, 0, 1, 0.55);
@@ -114,8 +109,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const handleGrenadePointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (!grenadeDrag || grenadeDrag.pointerId !== e.pointerId) return;
     e.stopPropagation();
-    const dx = e.clientX - grenadeDrag.originX;
-    const dy = e.clientY - grenadeDrag.originY;
+    const cur = toLogicalPoint(e.clientX, e.clientY);
+    const dx = cur.x - grenadeDrag.originX;
+    const dy = cur.y - grenadeDrag.originY;
     const dist = Math.hypot(dx, dy);
     setGrenadeDrag(null);
     onGrenadeAimPreview(false);
@@ -140,27 +136,13 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     e.stopPropagation();
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
-    fireOriginXRef.current = e.clientX;
-    fireOriginYRef.current = e.clientY;
     setFireHeld(true);
     onFireHold(true);
-    onFireLookStick(0, 0);
-  };
-
-  const handleFirePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (!fireHeld) return;
-    e.stopPropagation();
-    const rawX = (e.clientX - fireOriginXRef.current) / FIRE_LOOK_R;
-    const rawY = (e.clientY - fireOriginYRef.current) / FIRE_LOOK_R;
-    const dx = Math.max(-1, Math.min(1, rawX));
-    const dy = Math.max(-1, Math.min(1, rawY));
-    onFireLookStick(dx, dy);
   };
 
   const handleFirePointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
     e.stopPropagation();
     setFireHeld(false);
-    onFireLookStick(0, 0);
     onFireHold(false);
     e.currentTarget.blur();
   };
@@ -183,10 +165,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
   useEffect(() => {
     return () => {
-      onFireLookStick(0, 0);
       onFireHold(false);
     };
-  }, [onFireHold, onFireLookStick]);
+  }, [onFireHold]);
 
   const hpPct = hud.maxHp > 0 ? Math.max(0, Math.min(100, (hud.hp / hud.maxHp) * 100)) : 0;
   const armorPct = hud.maxArmor > 0 ? Math.max(0, Math.min(100, (hud.armor / hud.maxArmor) * 100)) : 0;
@@ -739,7 +720,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       )}
 
       {/* ================================================================ */}
-      {/* BOTTOM-LEFT: move stick ghost · BOTTOM-RIGHT: look stick ghost   */}
+      {/* BOTTOM-LEFT: floating movement joystick                          */}
       {/* ================================================================ */}
       {hud.isTouchDevice && !hud.leftStick.active && (
         <div
@@ -750,18 +731,6 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           }}
         >
           <div className="w-10 h-10 rounded-full bg-slate-200/35 border border-slate-100/50" />
-        </div>
-      )}
-      {hud.isTouchDevice && !hud.rightStick.active && !fireHeld && (
-        <div
-          className="fixed right-[7.5rem] sm:right-[8.5rem] bottom-28 w-20 h-20 rounded-full flex items-center justify-center opacity-30 pointer-events-none"
-          style={{
-            border: '1.5px solid rgba(251, 146, 60, 0.5)',
-            background: 'radial-gradient(circle, rgba(40,18,8,0.16), rgba(28,12,6,0.42))',
-          }}
-          aria-hidden="true"
-        >
-          <div className="w-8 h-8 rounded-full bg-orange-200/30 border border-orange-100/40" />
         </div>
       )}
 
@@ -784,31 +753,6 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               background: 'radial-gradient(circle at 35% 35%, rgba(186,230,253,0.92), rgba(56,189,248,0.68))',
               border: '1.5px solid rgba(255,255,255,0.8)',
               boxShadow: '0 0 14px rgba(56,189,248,0.6)',
-            }}
-          />
-        </div>
-      )}
-
-      {/* Right look stick — yaw aim + mild view pitch */}
-      {hud.rightStick.active && (
-        <div className="fixed inset-0 pointer-events-none z-30">
-          <div
-            className="absolute w-36 h-36 -ml-[72px] -mt-[72px] rounded-full"
-            style={{
-              left: hud.rightStick.originX,
-              top: hud.rightStick.originY,
-              border: '1.5px solid rgba(251, 146, 60, 0.7)',
-              background: 'rgba(28, 14, 8, 0.34)',
-            }}
-          />
-          <div
-            className="absolute w-14 h-14 -ml-7 -mt-7 rounded-full"
-            style={{
-              left: hud.rightStick.knobX,
-              top: hud.rightStick.knobY,
-              background: 'radial-gradient(circle at 35% 35%, rgba(254,215,170,0.95), rgba(249,115,22,0.72))',
-              border: '1.5px solid rgba(255,255,255,0.8)',
-              boxShadow: '0 0 14px rgba(249,115,22,0.55)',
             }}
           />
         </div>
@@ -937,12 +881,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             type="button"
             tabIndex={-1}
             onPointerDown={handleFirePointerDown}
-            onPointerMove={handleFirePointerMove}
             onPointerUp={handleFirePointerUp}
             onPointerCancel={handleFirePointerUp}
             disabled={hud.downed}
-            aria-label="Střílet — podrž a táhni vlevo/vpravo míříš"
-            title="Podrž = palba · táhni L/R = míření · nahoru/dolů = mírný pohled"
+            aria-label="Střílet"
+            title="Podrž = palba"
             className="pointer-events-auto tac-touch-btn ez-fire-btn rounded-full flex flex-col items-center justify-center text-orange-100 cursor-pointer touch-none disabled:opacity-40"
             style={{
               borderColor: fireHeld || hud.rightStick.firing ? '#fdba74' : 'rgba(249, 115, 22, 0.85)',
