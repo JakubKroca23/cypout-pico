@@ -142,11 +142,24 @@ const _vFacing = new THREE.Vector3();
 const _titleLocal = new THREE.Vector3();
 
 /** Soft autofire / aim-assist: metres of allowed miss at the target (before soldier radius). */
-const AUTOFIRE_AIM_RADIUS = 1.45;
+const AUTOFIRE_AIM_RADIUS = 1.75;
 /** Bullet magnetism toward an enemy near the facing ray (0–1). */
-const AIM_ASSIST_STRENGTH = 0.55;
+const AIM_ASSIST_STRENGTH = 0.7;
 /** Extra horizontal forgiveness on player bullet vs soldier capsules. */
-const PLAYER_BULLET_HIT_PAD = 0.14;
+const PLAYER_BULLET_HIT_PAD = 0.22;
+
+/** Fixed isometric camera: diagonal yaw, steep look-down pitch, follows the player. */
+const ISO_CAMERA_YAW = -Math.PI * 0.25;
+const ISO_CAMERA_PITCH = 0.82;
+const ISO_CAMERA_DIST_HIP = 18;
+const ISO_CAMERA_DIST_ADS = 12;
+const ISO_CAMERA_FOV_HIP = 34;
+const ISO_CAMERA_FOV_ADS = 27;
+
+/** Arcade tuning: snappier movement, tighter spread, faster reloads and punchier visuals. */
+const ARCADE_PLAYER_SPEED_MULT = 1.12;
+const ARCADE_PLAYER_SPREAD_MULT = 0.75;
+const ARCADE_PLAYER_RELOAD_MULT = 1.15;
 
 interface SoldierEntity {
   id: number;
@@ -448,8 +461,8 @@ export class TacticalGameEngine {
     worldX: 0,
     worldZ: 0,
   };
-  /** Close omnidirectional awareness bubble (night FoW) — short enough to keep flanks tense. */
-  private readonly NEAR_VISION_RADIUS = 6.35;
+  /** Close omnidirectional awareness bubble (night FoW) — wide enough for isometric readability. */
+  private readonly NEAR_VISION_RADIUS = 9.0;
 
   // Pooled GPU InstancedMeshes (zero-GC render loop!)
   private readonly MAX_PARTICLES = 320;
@@ -569,12 +582,12 @@ export class TacticalGameEngine {
     dps: 4.5,
   };
 
-  // Smooth camera state — third-person orbit behind the player.
+  // Smooth camera state — fixed isometric angle that follows the player.
   private camFocusX = 0;
   private camFocusZ = 0;
-  private camYaw = -Math.PI * 0.25;
-  /** Manual camera pitch in rad (+ = look down, - = look up), clamped to ±80°. */
-  private camPitch: number = AIM_CAMERA_CONFIG.defaultPitchRad;
+  private camYaw = ISO_CAMERA_YAW;
+  /** Isometric look-down pitch in rad (fixed). */
+  private camPitch: number = ISO_CAMERA_PITCH;
   private camZoom = 1.0;
   /** Lossless aim carry buffer shared by touch drag and pointer-lock mouse. */
   private aimCarry = createAimCarryState();
@@ -1164,7 +1177,7 @@ export class TacticalGameEngine {
     this.mouseAdsHeld = false;
     this.adsBlend = 0;
     this.aimLockActive = false;
-    this.camera.fov = 48;
+    this.camera.fov = ISO_CAMERA_FOV_HIP;
     this.camera.updateProjectionMatrix();
     this.desktopGrenadeHeld = false;
     this.grenadeAimState.active = false;
@@ -1174,8 +1187,8 @@ export class TacticalGameEngine {
 
     this.buildArenaAndSquads(this.selectedClass);
     if (this.player) {
-      this.camYaw = this.player.angle;
-      this.camPitch = AIM_CAMERA_CONFIG.defaultPitchRad;
+      this.camYaw = ISO_CAMERA_YAW;
+      this.camPitch = ISO_CAMERA_PITCH;
       this.camFocusX = this.player.x;
       this.camFocusZ = this.player.z;
       this.camZoom = 1.0;
@@ -1234,6 +1247,8 @@ export class TacticalGameEngine {
     this.audio.playQuip('lobby', true, this.selectedClass);
     this.selectedMap = 'dov';
     this.buildArenaAndSquads(this.selectedClass, 'dov');
+    this.camera.fov = 48;
+    this.camera.updateProjectionMatrix();
     this.resetMapPreviewCamera();
     this.emitHud();
   }
@@ -1900,12 +1915,12 @@ export class TacticalGameEngine {
     this.debrisInst.instanceMatrix.needsUpdate = true;
     this.arenaPivot.add(this.debrisInst);
 
-    // 3. Pooled incandescent bullet tracers
-    const tGeo = new THREE.BoxGeometry(1.75, 0.075, 0.075);
+  // 3. Pooled incandescent bullet tracers — bigger, brighter arcade projectiles
+    const tGeo = new THREE.BoxGeometry(3.0, 0.18, 0.18);
     const tMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.98,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -2764,7 +2779,7 @@ export class TacticalGameEngine {
       this.soldiers.push(unit);
       if (isPl) {
         this.player = unit;
-        this.camYaw = unit.angle;
+        this.camYaw = ISO_CAMERA_YAW;
         this.camFocusX = unit.x;
         this.camFocusZ = unit.z;
       }
@@ -3310,10 +3325,10 @@ export class TacticalGameEngine {
     }
 
     // Muzzle flash sparks & spinning brass shell
-    for (let k = 0; k < (w.isExplosive ? 10 : 4); k++) {
+    for (let k = 0; k < (w.isExplosive ? 14 : 6); k++) {
       const a = s.angle + (Math.random() - 0.5) * 0.7;
       const sp = 5 + Math.random() * 9;
-      this.spawnParticle(mx, my, mz, Math.cos(a) * sp, 0.8 + Math.random() * 2, Math.sin(a) * sp, 0.16, 0.85, '#ffe082', 4);
+      this.spawnParticle(mx, my, mz, Math.cos(a) * sp, 0.8 + Math.random() * 2, Math.sin(a) * sp, 0.16, 1.2, '#ffe082', 4);
     }
 
     if (!w.isExplosive) {
@@ -4477,12 +4492,13 @@ export class TacticalGameEngine {
     //    and camera-relative movement (floating left joystick with 16% deadzone / WASD).
     const p = this.player;
     if (p && p.alive) {
-      // Drain aim carry buffer directly into player yaw (zero lag on character/weapon) and camera pitch.
+      // Drain aim carry buffer directly into player yaw (zero lag on character/weapon).
+      // Isometric camera pitch is fixed, so vertical look input is intentionally ignored.
       if (this.aimCarry.carryYaw !== 0 || this.aimCarry.carryPitch !== 0) {
         const stepped = stepAimCarry(this.aimCarry, p.angle, this.camPitch, dt);
         p.angle = stepped.yaw;
         p.targetAngle = stepped.yaw;
-        this.camPitch = stepped.pitch;
+        this.camPitch = ISO_CAMERA_PITCH;
       }
 
       let screenX = 0;
@@ -4509,7 +4525,9 @@ export class TacticalGameEngine {
       const backPedalMult = screenY < -0.25 ? 0.84 : 1.0;
       const abilitySpeedMult = p.abilityTimer > 0 && p.classKey === 'tank' ? 1.35 : 1.0;
       const stimSpeedMult = p.stimTimer > 0 ? 1.15 : 1.0;
-      const spd = p.downed ? 1.75 : p.speed * backPedalMult * abilitySpeedMult * stimSpeedMult;
+      const spd =
+        (p.downed ? 1.75 : p.speed * backPedalMult * abilitySpeedMult * stimSpeedMult) *
+        (p.downed ? 1 : ARCADE_PLAYER_SPEED_MULT);
 
       if (moveMag > 0) {
         // Movement is always relative to camera yaw (forward = where camera looks).
@@ -4596,7 +4614,9 @@ export class TacticalGameEngine {
       s.walkDist += speedMag * dt;
 
       const wDef = WEAPONS[s.slots[s.activeSlot].weaponKey];
-      const targetSpread = speedMag > 1.5 ? wDef.spreadMove : wDef.spreadStill;
+      const targetSpread =
+        (speedMag > 1.5 ? wDef.spreadMove : wDef.spreadStill) *
+        (s.isPlayer ? ARCADE_PLAYER_SPREAD_MULT : 1.0);
       s.currentSpread = damp(s.currentSpread, targetSpread, 9, dt);
 
       // Stealth ambush tracker: standing still / creeping builds surprise ambush readiness
@@ -4681,7 +4701,8 @@ export class TacticalGameEngine {
       if (s.stealthTimer > 0) s.stealthTimer = Math.max(0, s.stealthTimer - dt);
 
       if (s.reloading && !s.downed) {
-        s.reloadTimer -= dt * (s.stimTimer > 0 ? 1.3 : 1.0);
+        s.reloadTimer -=
+          dt * (s.stimTimer > 0 ? 1.3 : 1.0) * (s.isPlayer ? ARCADE_PLAYER_RELOAD_MULT : 1.0);
         if (s.reloadTimer <= 0) {
           const sl = s.slots[s.activeSlot];
           const take = Math.min(WEAPONS[sl.weaponKey].mag - sl.ammo, sl.reserve);
@@ -4914,11 +4935,11 @@ export class TacticalGameEngine {
                   b.x,
                   b.y,
                   b.z,
-                  Math.cos(a) * 5,
+                  Math.cos(a) * 6.5,
                   1.8,
-                  Math.sin(a) * 5,
+                  Math.sin(a) * 6.5,
                   0.22,
-                  0.85,
+                  1.15,
                   b.pierceArmor ? '#60a5fa' : s.armor > 0 ? '#38bdf8' : '#ef4444',
                   10,
                 );
@@ -4942,7 +4963,7 @@ export class TacticalGameEngine {
         // Tracer points along flight: yaw around Y, then pitch around local Z/X.
         _euler.set(0, -b.angle, b.elev);
         _quat.setFromEuler(_euler);
-        _scale.set(b.isRocket ? 1.45 : 1.0, b.isRocket ? 2.6 : 1.0, b.isRocket ? 2.6 : 1.0);
+        _scale.set(b.isRocket ? 1.7 : 1.0, b.isRocket ? 3.0 : 1.0, b.isRocket ? 3.0 : 1.0);
         _mat4.compose(_pos, _quat, _scale);
         this.tracerInst.setMatrixAt(i, _mat4);
         this.tracerInst.setColorAt(i, _color.set(b.colorHex));
@@ -5529,8 +5550,8 @@ export class TacticalGameEngine {
               ? 0.0055
               : 0.0075
             : svinov
-              ? 0.018
-              : 0.032;
+              ? 0.0085
+              : 0.0125;
       this.scene.fog.density = damp(this.scene.fog.density, targetFogDensity, 5, dt);
     }
 
@@ -5540,9 +5561,9 @@ export class TacticalGameEngine {
     this.keyLight.color.setHex(isPlayingDay || isLobbyDay ? 0xfff3dd : 0x9bc0ea);
     this.rimLight.color.setHex(isPlayingDay || isLobbyDay ? 0x9ec5e8 : 0x5c8dc4);
 
-    const targetHemi = isPlayingDay ? 1.05 : isLobbyDay ? 0.95 : isLobbyNight ? 0.44 : 0.035;
-    const targetKey = isPlayingDay ? 1.85 : isLobbyDay ? 1.65 : isLobbyNight ? 0.68 : 0.045;
-    const targetRim = isPlayingDay ? 0.55 : isLobbyDay ? 0.48 : isLobbyNight ? 0.30 : 0.035;
+    const targetHemi = isPlayingDay ? 1.05 : isLobbyDay ? 0.95 : isLobbyNight ? 0.44 : 0.11;
+    const targetKey = isPlayingDay ? 1.85 : isLobbyDay ? 1.65 : isLobbyNight ? 0.68 : 0.14;
+    const targetRim = isPlayingDay ? 0.55 : isLobbyDay ? 0.48 : isLobbyNight ? 0.30 : 0.10;
     this.hemiLight.intensity = damp(this.hemiLight.intensity, targetHemi, 5, dt);
     this.keyLight.intensity = damp(this.keyLight.intensity, targetKey, 5, dt);
     this.rimLight.intensity = damp(this.rimLight.intensity, targetRim, 5, dt);
@@ -5553,7 +5574,7 @@ export class TacticalGameEngine {
     this.wetGroundUniforms.uStormRadius.value = this.zone.r;
     this.wetGroundUniforms.uDarknessStrength.value = damp(
       this.wetGroundUniforms.uDarknessStrength.value,
-      isPlayingNight ? 1.0 : 0.0,
+      isPlayingNight ? 0.86 : 0.0,
       6,
       dt,
     );
@@ -5828,51 +5849,45 @@ export class TacticalGameEngine {
       this.adsBlend = damp(this.adsBlend, wantAds ? 1 : 0, 11, dt);
       const ads = clamp(this.adsBlend, 0, 1);
 
-      // Hip = arcade high look-down; ADS = tighter + less shoulder.
-      const hipDist = 6.15 * (aspect < 1 ? 1.08 : 1.0);
-      const adsDist = (3.35 + scope.zoomMult * 0.7) * (aspect < 1 ? 1.05 : 1.0);
-      const camDist = lerp(hipDist, adsDist, ads);
-      const hipShoulder = 0.55;
-      const adsShoulder = 0.28;
-      const shoulder = lerp(hipShoulder, adsShoulder, ads);
-      const hipLookAhead = 0.7;
-      const adsLookAhead = 1.8 + scope.visionMult * 0.9;
-      const lookAhead = p.alive && !p.downed ? lerp(hipLookAhead, adsLookAhead, ads) : 0.25;
-      const lookHeight = lerp(0.92, 1.2, ads);
+      // Fixed isometric camera: diagonal yaw + steep look-down pitch, follows the player.
+      // Aiming rotates the character, never the camera.
+      this.camYaw = ISO_CAMERA_YAW;
+      this.camPitch = ISO_CAMERA_PITCH;
+
+      const camDist =
+        lerp(ISO_CAMERA_DIST_HIP, ISO_CAMERA_DIST_ADS, ads) * (aspect < 1 ? 1.12 : 1.0);
 
       const shakeAmt = this.trauma * this.trauma * (0.55 - ads * 0.28);
       const sx = (Math.random() - 0.5) * shakeAmt;
       const sy = (Math.random() - 0.5) * shakeAmt * 0.55;
       const sz = (Math.random() - 0.5) * shakeAmt;
 
-      // Smoothly follow player yaw: kameraYaw = lerpAngle(kameraYaw, yaw, 1 - exp(-6.5 * dt)).
-      this.camYaw = updateSmoothedCameraYaw(this.camYaw, p.angle, dt);
-
       const groundY = this.selectedMap === 'svinov' ? sampleSvinovGroundY(p.x, p.z) : 0;
-      // Orbit pivot at upper chest so the full back/shoulders stay framed.
-      const focusY = groundY + 1.22;
-      this.camFocusX = damp(this.camFocusX, p.x, ads > 0.4 ? 14 : 10, dt);
-      this.camFocusZ = damp(this.camFocusZ, p.z, ads > 0.4 ? 14 : 10, dt);
+      const focusY = groundY + 0.95;
+      this.camFocusX = damp(this.camFocusX, p.x, ads > 0.4 ? 14 : 11, dt);
+      this.camFocusZ = damp(this.camFocusZ, p.z, ads > 0.4 ? 14 : 11, dt);
+
+      // Slight look-ahead along the aim direction keeps targets/action readable in iso view.
+      const lookLead = p.alive && !p.downed ? lerp(1.0, 1.7, ads) : 0;
+      const lookX = this.camFocusX + Math.cos(p.angle) * lookLead;
+      const lookZ = this.camFocusZ + Math.sin(p.angle) * lookLead;
 
       const pose = thirdPersonOrbitPose(
-        this.camFocusX,
+        lookX,
         focusY,
-        this.camFocusZ,
+        lookZ,
         this.camYaw,
         this.camPitch,
         camDist,
-        shoulder,
-        lookAhead,
-        lookHeight,
+        0,
+        0,
+        0,
       );
-      const safeCamY = Math.max(groundY + 0.45, pose.camY);
-      const extraLookY = this.camPitch < 0 ? Math.sin(-this.camPitch) * camDist * 1.15 : 0;
+      const safeCamY = Math.max(groundY + 5, pose.camY);
       this.camera.position.set(pose.camX + sx, safeCamY + sy, pose.camZ + sz);
-      this.camera.lookAt(pose.lookX + sx * 0.2, pose.lookY + extraLookY + sy * 0.15, pose.lookZ + sz * 0.2);
+      this.camera.lookAt(pose.lookX + sx * 0.2, pose.lookY + sy * 0.15, pose.lookZ + sz * 0.2);
 
-      const hipFov = 48;
-      const adsFov = clamp(34 * scope.zoomMult * 0.88, 20, 34);
-      const targetFov = lerp(hipFov, adsFov, ads);
+      const targetFov = lerp(ISO_CAMERA_FOV_HIP, ISO_CAMERA_FOV_ADS, ads);
       if (Math.abs(this.camera.fov - targetFov) > 0.05) {
         this.camera.fov = damp(this.camera.fov, targetFov, 10, dt);
         this.camera.updateProjectionMatrix();
