@@ -2,7 +2,7 @@ export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
 
 export type WeaponKey = 'fists' | 'm4a1' | 'ak74' | 'shotgun' | 'smg' | 'dmr' | 'm249' | 'rpg' | 'g18';
 
-export type ClassKey = 'assault' | 'medic' | 'tank' | 'sniper';
+export type ClassKey = 'assault' | 'medic' | 'tank' | 'sniper' | 'havir';
 
 export type MapKey = 'yard' | 'dov' | 'stodolni' | 'bazaly' | 'svinov';
 
@@ -455,27 +455,29 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
 
 export const LOOT_WEAPONS: WeaponKey[] = ['m4a1', 'ak74', 'shotgun', 'smg', 'dmr', 'm249', 'rpg'];
 
+const LACO: ClassDef = {
+  key: 'assault',
+  name: 'Laco Horváth',
+  roleTag: 'More · M4A1',
+  wpnLabel: 'M4A1',
+  abilityName: 'More',
+  desc: '3 s silný štít: −55 % damage.',
+  hp: 105,
+  armor: 85,
+  speed: 4.7,
+  primary: 'm4a1',
+  secondary: 'g18',
+  medkits: 2,
+  grenades: 2,
+  reviveMult: 1.0,
+  abilityCd: 13,
+  abilityDur: 3.0,
+  aiPolicy: 'flanker',
+  accentColor: '#f59e0b',
+};
+
 export const CLASSES: Record<ClassKey, ClassDef> = {
-  assault: {
-    key: 'assault',
-    name: 'Laco Horváth',
-    roleTag: 'More · M4A1',
-    wpnLabel: 'M4A1',
-    abilityName: 'More',
-    desc: '3 s silný štít: −55 % damage.',
-    hp: 105,
-    armor: 85,
-    speed: 4.7,
-    primary: 'm4a1',
-    secondary: 'g18',
-    medkits: 2,
-    grenades: 2,
-    reviveMult: 1.0,
-    abilityCd: 13,
-    abilityDur: 3.0,
-    aiPolicy: 'flanker',
-    accentColor: '#f59e0b',
-  },
+  assault: LACO,
   medic: {
     key: 'medic',
     name: 'Nervózní socka',
@@ -536,7 +538,21 @@ export const CLASSES: Record<ClassKey, ClassDef> = {
     aiPolicy: 'kiter',
     accentColor: '#3b82f6',
   },
+  havir: {
+    ...LACO,
+    key: 'havir',
+    name: 'Havíř',
+    roleTag: 'Šichta · M4A1',
+    abilityName: 'Šichta',
+    accentColor: '#facc15',
+  },
 };
+
+export const CLASS_ORDER = Object.keys(CLASSES) as ClassKey[];
+
+export function isShieldClass(key: ClassKey): boolean {
+  return key === 'assault' || key === 'havir';
+}
 
 export interface MapDef {
   key: MapKey;
@@ -589,9 +605,9 @@ export const MAPS: Record<MapKey, MapDef> = {
     key: 'svinov',
     name: 'Svinov nádraží',
     subtitle: 'Ostrava · 280×280 m · až po mosty',
-    location: '49.823°N, 18.210°E',
+    location: '49.821°N, 18.210°E',
     badge: 'OSTRAVA · ČD',
-    desc: 'Ostrava-Svinov: koleje N–S, Peterkova + kruháče (nám. Dr. Brauna, Bílovecká), Filandr sklo, neobarokní hala, 2 podchody a Svinovské mosty s tramvají.',
+    desc: 'Z Peterkovy přes prosklenou halu nebo jižní průchod na čtyři nástupiště. Severem vede pěší trasa pod Svinovskými mosty.',
     accentColor: '#ea580c',
   },
 };

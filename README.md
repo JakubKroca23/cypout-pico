@@ -94,6 +94,10 @@ Pro generování hlasů/zvuků je potřeba `ELEVENLABS_API_KEY` v `.env`. **Klí
 | `bazaly`   | Bazaly         | Starý stadion Baníku s tribunami a tunely             |
 | `svinov`   | Svinov nádraží | 280×280 m: koleje, mosty, nádražní hala a podchody    |
 
+Svinov vychází z [orientačního plánku ČD](https://www.cd.cz/assets/dalsi-sluzby/sluzby-ve-stanici/ostrava-svinov.pdf)
+a z [plánku zastávek pod mosty od DPO](https://www.dpo.cz/soubory/jr/stan-mhd-svinov-mosty-dolni-zastavka-2025-12-17.pdf).
+Není to model 1:1: oba podchody jsou kvůli izometrickému pohledu hratelné v úrovni terénu. Svinovské mosty jsou kulisa a pěší trasa vede pod nimi.
+
 ## Deploy na GitHub Pages
 
 Workflow `.github/workflows/deploy-pages.yml` při pushi do `main` (nebo ručně) spustí `npm ci`, `npm run typecheck`, `npm test`, `npm run build` a nahraje `dist/` na GitHub Pages.

@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import type { ClassKey, LootType, WeaponKey } from './types';
 
-const CHAR_URL: Record<ClassKey, string> = {
+const CHAR_URL: Record<Exclude<ClassKey, 'havir'>, string> = {
   assault: '/assets/quaternius/chars/char_assault.glb',
   medic: '/assets/quaternius/chars/char_medic.glb',
   tank: '/assets/quaternius/chars/char_tank.glb',
@@ -631,6 +631,17 @@ function classTintKit(classKey: ClassKey, isAlly: boolean, teamId: number): Clas
       iris: 0x334e68,
     };
   }
+  if (classKey === 'havir') {
+    return {
+      uniform: 0x36485e,
+      pants: 0x3e526a,
+      vest: 0x2c3644,
+      helmet: 0xeab308,
+      accent: 0xfacc15,
+      visor: 0xfef08a,
+      iris: 0x3b4e5c,
+    };
+  }
   // Laco Horváth: glossy black/gold 3-stripe tracksuit + rich warm bronze complexion + jet hair
   return {
     uniform: 0x141210,
@@ -914,7 +925,49 @@ function attachTacticalHeadgear(
   let balaclavaRef: THREE.Mesh | null = null;
   const balaclavaBaseY = y - 0.13;
 
-  if (classKey === 'assault') {
+  if (classKey === 'havir') {
+    const hardHatMat = new THREE.MeshStandardMaterial({
+      color: kit.helmet,
+      roughness: 0.28,
+      metalness: 0.18,
+    });
+    const dome = makeGearMesh(
+      new THREE.SphereGeometry(0.41, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.56),
+      hardHatMat,
+      castShadow,
+    );
+    dome.position.set(0, y + 0.14, 0.02);
+    const ridge = makeGearMesh(new THREE.BoxGeometry(0.11, 0.12, 0.68), hardHatMat, castShadow);
+    ridge.position.set(0, y + 0.48, 0.02);
+    const brim = makeGearMesh(new THREE.CylinderGeometry(0.45, 0.46, 0.04, 16), hardHatMat, castShadow);
+    brim.position.set(0, y + 0.15, 0.06);
+    brim.scale.set(0.95, 1, 1.15);
+    const lampBody = makeGearMesh(new THREE.CylinderGeometry(0.085, 0.095, 0.13, 12), darkMetal, castShadow);
+    lampBody.rotation.x = Math.PI / 2;
+    lampBody.position.set(0, y + 0.28, z + 0.04);
+    const lampGlow = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.068, 0.068, 0.03, 12),
+      new THREE.MeshStandardMaterial({
+        color: 0xfffbeb,
+        emissive: 0xfef08a,
+        emissiveIntensity: 1.8,
+        roughness: 0.08,
+      }),
+    );
+    lampGlow.rotation.x = Math.PI / 2;
+    lampGlow.position.set(0, y + 0.28, z + 0.11);
+
+    const sootMat = new THREE.MeshStandardMaterial({ color: 0x1c1917, roughness: 0.95, transparent: true, opacity: 0.65 });
+    const smudgeL = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.055, 0.02), sootMat);
+    smudgeL.position.set(-0.14, y - 0.09, z + 0.01);
+    smudgeL.rotation.z = 0.22;
+    const smudgeR = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.045, 0.02), sootMat);
+    smudgeR.position.set(0.13, y - 0.11, z + 0.01);
+    smudgeR.rotation.z = -0.18;
+    const stache = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.03, 0.03), browMat);
+    stache.position.set(0, mouthY + 0.032, mouthZ + 0.016);
+    head.add(dome, ridge, brim, lampBody, lampGlow, smudgeL, smudgeR, stache);
+  } else if (classKey === 'assault') {
     // === LACO HORVÁTH: Thick black hair + heavy stache + gold tooth glint ===
     const hairMat = new THREE.MeshStandardMaterial({
       color: kit.hair ?? 0x140f0c,
@@ -1097,7 +1150,47 @@ function attachTacticalGear(
   });
   const woodMat = new THREE.MeshStandardMaterial({ color: 0x7c4a26, roughness: 0.82, metalness: 0.04 });
 
-  if (classKey === 'assault') {
+  if (classKey === 'havir') {
+    const hiVisMat = new THREE.MeshStandardMaterial({
+      color: 0xfef08a,
+      emissive: 0xfacc15,
+      emissiveIntensity: 0.45,
+      roughness: 0.35,
+      metalness: 0.25,
+    });
+    const strapMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.78,
+      bumpMap: pbr?.fabricBump ?? null,
+      bumpScale: 0.025,
+    });
+    const chestBand = makeGearMesh(new THREE.BoxGeometry(0.66, 0.09, 0.56), hiVisMat, false);
+    chestBand.position.set(0, 0.14, 0.02);
+    const waistBand = makeGearMesh(new THREE.BoxGeometry(0.64, 0.08, 0.54), hiVisMat, false);
+    waistBand.position.set(0, -0.04, 0.02);
+    const suspL = makeGearMesh(new THREE.BoxGeometry(0.09, 0.52, 0.56), strapMat, false);
+    suspL.position.set(-0.2, 0.26, 0.02);
+    const suspR = suspL.clone();
+    suspR.position.x = 0.2;
+    const battery = makeGearMesh(new THREE.BoxGeometry(0.18, 0.22, 0.14), steelMat, castShadow);
+    battery.position.set(-0.36, -0.06, -0.06);
+    torso.add(chestBand, waistBand, suspL, suspR, battery);
+
+    const pickGroup = new THREE.Group();
+    pickGroup.position.set(0.04, 0.26, -0.34);
+    pickGroup.rotation.z = -0.52;
+    const handle = makeGearMesh(new THREE.CylinderGeometry(0.036, 0.04, 1.38, 8), woodMat, castShadow);
+    const headIron = makeGearMesh(new THREE.BoxGeometry(0.76, 0.11, 0.08), steelMat, castShadow);
+    headIron.position.set(0, 0.58, 0);
+    const tipL = makeGearMesh(new THREE.ConeGeometry(0.055, 0.26, 6), steelMat, castShadow);
+    tipL.rotation.z = Math.PI / 2 + 0.18;
+    tipL.position.set(-0.46, 0.55, 0);
+    const tipR = tipL.clone();
+    tipR.rotation.z = -Math.PI / 2 - 0.18;
+    tipR.position.x = 0.46;
+    pickGroup.add(handle, headIron, tipL, tipR);
+    torso.add(pickGroup);
+  } else if (classKey === 'assault') {
     // === LACO: Gold track stripes + thick bling chain + medallion ===
     const goldMat = new THREE.MeshStandardMaterial({
       color: 0xfbbf24,
@@ -1330,7 +1423,7 @@ function attachTacticalGear(
         ? 0x4b5563
         : classKey === 'tank'
           ? 0x2d2a28
-          : 0x1e293b;
+          : classKey === 'havir' ? 0x3b352c : 0x1e293b;
   const bootSoleColor =
     classKey === 'assault'
       ? 0xf59e0b
@@ -1338,7 +1431,7 @@ function attachTacticalGear(
         ? 0xe2e8f0
         : classKey === 'tank'
           ? 0x0891b2
-          : 0x334155;
+          : classKey === 'havir' ? 0xd97706 : 0x334155;
   const bootUpperMat = new THREE.MeshStandardMaterial({
     color: bootUpperColor,
     emissive: bootUpperColor,
@@ -1379,7 +1472,7 @@ export function createQuaterniusSoldierParts(
   teamId = 0,
 ): QuaterniusSoldierParts | null {
   if (!areQuaterniusAssetsReady()) return null;
-  const tpl = charTemplates.get(classKey);
+  const tpl = charTemplates.get(classKey === 'havir' ? 'assault' : classKey);
   if (!tpl) return null;
 
   const bodyPivot = new THREE.Group();

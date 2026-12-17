@@ -1035,7 +1035,7 @@ export class TacticalAudio {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
     const on = this.lobbyActive && !this.muted;
-    this.lobbyMusicGain?.gain.setTargetAtTime(on ? 0.22 : 0, now, timeConst);
+    this.lobbyMusicGain?.gain.setTargetAtTime(on ? 0.11 : 0, now, timeConst);
     this.lobbyHumGain?.gain.setTargetAtTime(on ? 0.1 : 0, now, timeConst);
   }
 

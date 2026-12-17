@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CLASSES,
+  CLASS_ORDER,
   MAPS,
+  isShieldClass,
   type ClassKey,
   type MapKey,
   type MatchMode,
@@ -28,7 +30,6 @@ interface TitleScreenProps {
   onOpenSettings: () => void;
 }
 
-const CLASS_ORDER: ClassKey[] = ['assault', 'medic', 'tank', 'sniper'];
 const MAP_ORDER: MapKey[] = ['dov', 'yard', 'stodolni', 'bazaly', 'svinov'];
 
 const Chevron: React.FC<{ dir: 'left' | 'right' }> = ({ dir }) => (
@@ -42,8 +43,7 @@ const Chevron: React.FC<{ dir: 'left' | 'right' }> = ({ dir }) => (
 );
 
 const ClassAbilityIcon: React.FC<{ cls: ClassKey; className?: string }> = ({ cls, className = 'w-6 h-6 sm:w-7 sm:h-7' }) => {
-  if (cls === 'assault') {
-    // Shield (More: −55 % damage)
+  if (isShieldClass(cls)) {
     return (
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={className} aria-hidden="true">
         <path d="M12 2.5L4.5 5.8v5.7c0 4.9 3.2 9.2 7.5 10.5 4.3-1.3 7.5-5.6 7.5-10.5V5.8L12 2.5z" strokeLinejoin="round" />

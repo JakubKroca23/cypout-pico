@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { setImmediate } from 'node:timers/promises';
 import test, { type TestContext } from 'node:test';
 import { TacticalAudio } from './audio';
 import { TacticalGameEngine } from './engine';
+import { CLASSES, CLASS_ORDER, isShieldClass } from './types';
 
 type FakeGain = {
   gain: { value: number; targets: number[]; setTargetAtTime(value: number): void };
@@ -269,6 +271,29 @@ test('preloadAllClassQuips loads only the current class and deduplicates work', 
       `should not load ${other} quips`,
     );
   }
+});
+
+test('Havíř and Laco are separate shield operators with their own complete voice sets', async (t) => {
+  const browser = fakeBrowserAudio(t, () => new Response(null, { status: 404 }));
+  const audio = new TacticalAudio();
+  for (const [key, name] of [['havir', 'Havíř'], ['assault', 'Laco Horváth']] as const) {
+    assert.ok(CLASS_ORDER.includes(key));
+    assert.equal(CLASSES[key].name, name);
+    assert.ok(isShieldClass(key));
+    browser.requests.length = 0;
+    audio.setCharacter(key);
+    await audio.preloadAllAssets(() => {});
+    const voices = browser.requests.filter((url) => url.startsWith('/voice/'));
+    assert.equal(new Set(voices).size, 28);
+    assert.ok(voices.every((url) => url.startsWith(`/voice/${key}/`)));
+    await Promise.all(voices.map(async (url) => {
+      const clip = await readFile(new URL(`../../public${url}`, import.meta.url));
+      assert.ok(clip.length > 0, url);
+    }));
+  }
+  const havir = await readFile(new URL('../../public/voice/havir/lobby-1.mp3', import.meta.url));
+  const laco = await readFile(new URL('../../public/voice/assault/lobby-1.mp3', import.meta.url));
+  assert.notDeepEqual(havir, laco);
 });
 
 test('dispose stops playback, closes the context once, and is idempotent', async (t) => {

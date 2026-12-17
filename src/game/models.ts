@@ -263,6 +263,19 @@ function classVisualKit(classKey: ClassKey, isAlly: boolean, teamId: number): Cl
       vestMetal: 0.12,
     };
   }
+  if (classKey === 'havir') {
+    return {
+      uniform: 0x36485e,
+      vest: 0x2c3644,
+      helmet: 0xeab308,
+      boot: 0x3b352c,
+      visor: 0xfef08a,
+      accent: 0xfacc15,
+      torsoScale: 1,
+      vestRough: 0.48,
+      vestMetal: 0.22,
+    };
+  }
   // Laco Horváth fallback kit (non-Quaternius path)
   return {
     uniform: 0x1c1917,
@@ -347,7 +360,7 @@ function attachClassIdentityMeshes(
     }
   }
 
-  if (classKey === 'assault') {
+  if (classKey === 'assault' || classKey === 'havir') {
     const bandMat = new THREE.MeshStandardMaterial({
       color: kit.accent,
       emissive: kit.accent,

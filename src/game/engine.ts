@@ -4,12 +4,14 @@ import { getLogicalViewportSize, toLogicalPoint } from './viewport';
 import {
   CALLSIGNS,
   CLASSES,
+  CLASS_ORDER,
   HALF_WORLD,
   LOOT_WEAPONS,
   MAPS,
   SCOPES,
   WEAPONS,
   WORLD_SIZE,
+  isShieldClass,
   mapWorldSize,
   type ClassKey,
   type GamePhase,
@@ -116,7 +118,8 @@ import {
   createSvinovArchitectureGroup,
   createSvinovGroundTexture,
   createSvinovPropMesh,
-  sampleSvinovGroundY,
+  createSvinovPropObstacle,
+  createSvinovStaticObstacles,
 } from './maps/svinovBuilder';
 import {
   resetQuaterniusSpeechPose,
@@ -441,6 +444,7 @@ export class TacticalGameEngine {
   private stodolniStaticGroup: THREE.Group | null = null;
   private bazalyStaticGroup: THREE.Group | null = null;
   private svinovStaticGroup: THREE.Group | null = null;
+  private svinovOverpasses: THREE.Object3D | undefined;
   private groundMat!: THREE.MeshStandardMaterial;
   private groundMesh: THREE.Mesh | null = null;
   /** Active arena size for the selected map (Svinov is larger). */
@@ -1111,6 +1115,13 @@ export class TacticalGameEngine {
 
   private renderFrame(dt = 0.016): void {
     if (this.phase === 'title') this.syncTitleOperator(dt);
+    if (this.svinovOverpasses && this.selectedMap === 'svinov') {
+      const p = this.player;
+      this.svinovOverpasses.visible = this.phase === 'title' || !p ||
+        !SVINOV_MAP_DATA.highwayBridges.some((b) =>
+          p.x > b.x0 - 12 && p.x < b.x1 + 12 && Math.abs(p.z - b.cz) < b.deckW / 2 + 12,
+        );
+    }
     const useRightBlur =
       this.phase === 'title' &&
       this.titleRig &&
@@ -1724,12 +1735,13 @@ export class TacticalGameEngine {
       }
     } else if (mapKey === 'svinov') {
       // Rebuild when layout revision bumps (Peterkova / mosty realism pass)
-      const SVINOV_ARCH_REV = 4;
+      const SVINOV_ARCH_REV = 5;
       if ((this as { svinovArchRev?: number }).svinovArchRev !== SVINOV_ARCH_REV) {
         if (this.svinovStaticGroup) {
           this.arenaPivot.remove(this.svinovStaticGroup);
           this.disposeObject3D(this.svinovStaticGroup);
           this.svinovStaticGroup = null;
+          this.svinovOverpasses = undefined;
         }
         this.svinovGroundTexture?.dispose();
         this.svinovGroundTexture = null;
@@ -1740,6 +1752,7 @@ export class TacticalGameEngine {
       }
       if (!this.svinovStaticGroup) {
         this.svinovStaticGroup = createSvinovArchitectureGroup(!this.isSoftwareGl);
+        this.svinovOverpasses = this.svinovStaticGroup.getObjectByName('svinov-overpasses');
         this.arenaPivot.add(this.svinovStaticGroup);
       }
       this.svinovStaticGroup.visible = true;
@@ -2421,46 +2434,13 @@ export class TacticalGameEngine {
         bundle: centerSupply,
       });
     } else if (activeMap === 'svinov') {
-      // Station hall, wings, shelters, underpass walls, bridge pillars as indestructible cover
-      for (const b of SVINOV_MAP_DATA.buildings) {
-        // Canopies are visual-only thin roofs — skip solid full-footprint blockers on platforms
-        if (b.kind === 'canopy') continue;
-        const obs = makeRectObstacle(obsId++, 'building', b.cx, b.cz, b.w, b.d, b.height, {
-          blocksVision: true,
-          destructible: false,
-          hp: 999999,
-          serial: b.name,
-        });
-        this.obstacles.push(obs);
-      }
-
-      // Parked trains as heavy cover (outside footbridge walk strip)
-      for (const tr of SVINOV_MAP_DATA.trains) {
-        const obs = makeRectObstacle(obsId++, 'building', tr.cx, tr.cz, tr.w, tr.d, tr.h, {
-          blocksVision: true,
-          destructible: false,
-          hp: 999999,
-          serial: tr.label,
-        });
-        this.obstacles.push(obs);
-      }
+      const stationObstacles = createSvinovStaticObstacles(obsId);
+      this.obstacles.push(...stationObstacles);
+      obsId += stationObstacles.length;
 
       // Forecourt props: taxis, buses, cars, kiosks, benches, carts…
       for (const prop of SVINOV_MAP_DATA.props) {
-        const obsType =
-          prop.kind === 'kiosk' || prop.kind === 'dumpster' || prop.kind === 'bus'
-            ? 'crate'
-            : prop.kind === 'bollard' || prop.kind === 'bench' || prop.kind === 'cart' || prop.kind === 'signpost'
-              ? 'barrier'
-              : 'barrier';
-        const obs = makeRectObstacle(obsId++, obsType, prop.x, prop.z, prop.w, prop.d, prop.h, {
-          blocksVision: prop.blocksVision,
-          destructible: prop.destructible,
-          explosive: prop.explosive,
-          hp: prop.hp,
-          bulletDmgMult: prop.kind === 'planter' || prop.kind === 'bollard' ? 0.55 : 0.85,
-          blastDmgMult: prop.explosive ? 1.4 : 1.1,
-        });
+        const obs = createSvinovPropObstacle(obsId++, prop);
         this.obstacles.push(obs);
         const bundle = createSvinovPropMesh(prop.kind, obs, !this.isSoftwareGl, prop.color);
         this.worldGroup.add(bundle.group);
@@ -2476,7 +2456,7 @@ export class TacticalGameEngine {
         [-25, -30],
         [25, -28],
         [-70, 20],
-        [70, 40],
+        [70, 52],
       ];
       for (const [gx, gz] of gasSpots) {
         if (canPlace(gx, gz, 1.15, 1.15, 0.8)) {
@@ -2492,12 +2472,12 @@ export class TacticalGameEngine {
 
       // Signature supply at fountain on přednádraží
       const plazaSupply = createLootMesh('supply');
-      plazaSupply.group.position.set(0, 0, -36);
+      plazaSupply.group.position.set(-53, 0, -11);
       this.worldGroup.add(plazaSupply.group);
       this.loots.push({
         id: ++this.lootSeq,
-        x: 0,
-        z: -36,
+        x: -53,
+        z: -11,
         type: 'supply',
         phase: 0,
         collected: false,
@@ -2735,7 +2715,7 @@ export class TacticalGameEngine {
     }
 
     // ---- Solo BR: every fighter is their own team ----
-    const clsKeys: ClassKey[] = ['assault', 'medic', 'tank', 'sniper'];
+    const clsKeys = CLASS_ORDER;
     let uid = 1;
     let callIdx = 0;
 
@@ -3892,7 +3872,7 @@ export class TacticalGameEngine {
   ): void {
     if (!target.alive) return;
     const isStormOrFire = weaponName === 'BOUŘE' || weaponName === 'OHEŇ' || weaponName === 'BOUŘE DO PIČI' || weaponName === 'OHEŇ KURVA';
-    const shieldActive = target.classKey === 'assault' && target.abilityTimer > 0;
+    const shieldActive = isShieldClass(target.classKey) && target.abilityTimer > 0;
     const shieldReduction = shieldActive ? 0.55 : 0;
 
     target.hitFlash = 0.1;
@@ -5197,8 +5177,7 @@ export class TacticalGameEngine {
 
   private syncSoldierRigPose(s: SoldierEntity, dt: number): void {
     const rig = s.rig;
-    const groundY = this.selectedMap === 'svinov' ? sampleSvinovGroundY(s.x, s.z) : 0;
-    rig.root.position.set(s.x, groundY, s.z);
+    rig.root.position.set(s.x, 0, s.z);
 
     // Early-out visibility culling for 60 FPS: skip skinning/animation updates on enemies hidden in darkness
     if (!s.isPlayer && s.teamId !== 0 && this.player && this.phase === 'playing') {
@@ -5261,7 +5240,7 @@ export class TacticalGameEngine {
 
     // Ability VFX: More shield dome / Dojezd pulse / Kotel ring
     const showAbilityFx =
-      s.abilityTimer > 0 && (s.classKey === 'assault' || s.classKey === 'tank' || s.classKey === 'sniper');
+      s.abilityTimer > 0 && (isShieldClass(s.classKey) || s.classKey === 'tank' || s.classKey === 'sniper');
     rig.shieldDome.visible = showAbilityFx;
     if (rig.shieldDome.visible) {
       const spin = s.classKey === 'tank' ? 4.2 : s.classKey === 'sniper' ? 2.6 : 1.8;
@@ -5916,8 +5895,7 @@ export class TacticalGameEngine {
       const sy = (Math.random() - 0.5) * shakeAmt * 0.55;
       const sz = (Math.random() - 0.5) * shakeAmt;
 
-      const groundY = this.selectedMap === 'svinov' ? sampleSvinovGroundY(p.x, p.z) : 0;
-      const focusY = groundY + 0.95;
+      const focusY = 0.95;
       this.camFocusX = damp(this.camFocusX, p.x, ads > 0.4 ? 14 : 11, dt);
       this.camFocusZ = damp(this.camFocusZ, p.z, ads > 0.4 ? 14 : 11, dt);
 
@@ -5937,7 +5915,7 @@ export class TacticalGameEngine {
         0,
         0,
       );
-      const safeCamY = Math.max(groundY + 5, pose.camY);
+      const safeCamY = Math.max(5, pose.camY);
       this.camera.position.set(pose.camX + sx, safeCamY + sy, pose.camZ + sz);
       this.camera.lookAt(pose.lookX + sx * 0.2, pose.lookY + sy * 0.15, pose.lookZ + sz * 0.2);
 
@@ -6086,7 +6064,7 @@ export class TacticalGameEngine {
       }
     }
 
-    // On Svinov, render forecourt roads, hall footprint, rails & footbridge strip
+    // On Svinov, draw the E–W passages and their openings over the rail corridor.
     if (this.selectedMap === 'svinov') {
       for (const r of SVINOV_MAP_DATA.roads) {
         ctx.strokeStyle =
@@ -6124,14 +6102,6 @@ export class TacticalGameEngine {
         ctx.arc((rb.x - originX) * sc, (rb.z - originZ) * sc, rb.r * 0.35 * sc, 0, Math.PI * 2);
         ctx.fill();
       }
-      const deck = SVINOV_MAP_DATA.bridgeDeck;
-      ctx.fillStyle = 'rgba(234, 88, 12, 0.28)';
-      ctx.fillRect(
-        (deck.minX - originX) * sc,
-        (deck.minZ - originZ) * sc,
-        (deck.maxX - deck.minX) * sc,
-        (deck.maxZ - deck.minZ) * sc,
-      );
       for (const hb of SVINOV_MAP_DATA.highwayBridges) {
         ctx.fillStyle = 'rgba(148, 163, 184, 0.4)';
         ctx.strokeStyle = '#facc15';
@@ -6141,15 +6111,19 @@ export class TacticalGameEngine {
         ctx.fillRect(bx, bz, (hb.x1 - hb.x0) * sc, hb.deckW * sc);
         ctx.strokeRect(bx, bz, (hb.x1 - hb.x0) * sc, hb.deckW * sc);
       }
-      for (const b of SVINOV_MAP_DATA.buildings) {
-        if (b.kind === 'canopy' || b.kind === 'bridge_pillar') continue;
-        const bx = (b.cx - b.w * 0.5 - originX) * sc;
-        const bz = (b.cz - b.d * 0.5 - originZ) * sc;
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.45)';
+      for (const up of SVINOV_MAP_DATA.underpasses) {
+        ctx.fillRect((up.minX - originX) * sc, (up.minZ - originZ) * sc, (up.maxX - up.minX) * sc, (up.maxZ - up.minZ) * sc);
+      }
+      for (const o of this.obstacles) {
+        if (o.type !== 'building' || !o.blocksVision) continue;
+        const bx = (o.minX - originX) * sc;
+        const bz = (o.minZ - originZ) * sc;
         ctx.fillStyle = 'rgba(30, 41, 59, 0.85)';
         ctx.strokeStyle = '#fb923c';
         ctx.lineWidth = 1.1;
-        ctx.fillRect(bx, bz, b.w * sc, b.d * sc);
-        ctx.strokeRect(bx, bz, b.w * sc, b.d * sc);
+        ctx.fillRect(bx, bz, o.w * sc, o.d * sc);
+        ctx.strokeRect(bx, bz, o.w * sc, o.d * sc);
       }
     }
 
