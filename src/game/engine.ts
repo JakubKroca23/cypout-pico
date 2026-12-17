@@ -5,6 +5,7 @@ import {
   CALLSIGNS,
   CLASSES,
   CLASS_ORDER,
+  defaultSquadMates,
   HALF_WORLD,
   LOOT_WEAPONS,
   MAPS,
@@ -27,6 +28,7 @@ import {
   type ScopeLevel,
   type MatchMode,
   type SquadMateHud,
+  type SquadMates,
   type StickVisualState,
   type TimeOfDay,
   type WeaponKey,
@@ -146,13 +148,13 @@ const _invParentQuat = new THREE.Quaternion();
 const _vFacing = new THREE.Vector3();
 const _titleLocal = new THREE.Vector3();
 
-/** Fixed isometric camera: steep look-down pitch, follows the player. */
+/** Third-person camera: low behind the character, tilted up toward the horizon. */
 const ISO_CAMERA_YAW = -Math.PI * 0.25;
-const ISO_CAMERA_PITCH = 0.99;
-const ISO_CAMERA_DIST_HIP = 19.5;
-const ISO_CAMERA_DIST_ADS = 13;
-const ISO_CAMERA_FOV_HIP = 34;
-const ISO_CAMERA_FOV_ADS = 28;
+const ISO_CAMERA_PITCH = 0.34;
+const ISO_CAMERA_DIST_HIP = 8.6;
+const ISO_CAMERA_DIST_ADS = 6.2;
+const ISO_CAMERA_FOV_HIP = 46;
+const ISO_CAMERA_FOV_ADS = 36;
 
 /** Arcade tuning: snappier movement, tighter spread, faster reloads and punchier visuals. */
 const ARCADE_PLAYER_SPEED_MULT = 1.12;
@@ -419,6 +421,7 @@ export class TacticalGameEngine {
   private titleStage = new THREE.Scene();
   private titleAnchor = new THREE.Group();
   private titleRig: SoldierRig | null = null;
+  private titleRigClass: ClassKey = 'assault';
   private titleAccentLight: THREE.PointLight | null = null;
   private titleBgTarget: THREE.WebGLRenderTarget | null = null;
   private titleBackdropScene: THREE.Scene | null = null;
@@ -456,7 +459,9 @@ export class TacticalGameEngine {
   private svinovGroundTexture: THREE.CanvasTexture | null = null;
   private selectedMap: MapKey = 'dov';
   private matchMode: MatchMode = 'solo';
-  private titleStep: 'mode' | 'class' | 'map' = 'class';
+  private squadMates: SquadMates = defaultSquadMates('assault');
+  private titlePreviewClass: ClassKey = 'medic';
+  private titleStep: 'mode' | 'class' | 'squad' | 'map' = 'class';
   private builtLobbyMap: MapKey | null = null;
   private mapPreviewYaw = 0.65;
   private mapPreviewPitch = 0.66;
@@ -837,24 +842,41 @@ export class TacticalGameEngine {
     }
   }
 
-  public setTitleStep(step: 'mode' | 'class' | 'map'): void {
+  public setTitleStep(step: 'mode' | 'class' | 'squad' | 'map'): void {
     if (this.titleStep === step) return;
     this.titleStep = step;
     if (this.phase === 'title') {
       if (step === 'map' || step === 'mode') {
+        this.audio.setCharacter(this.selectedClass);
         if (this.builtLobbyMap !== this.selectedMap) {
           this.buildArenaAndSquads(this.selectedClass, this.selectedMap);
         }
         this.resetMapPreviewCamera();
       } else {
+        const preview = step === 'squad' ? this.titlePreviewClass : this.selectedClass;
         if (this.builtLobbyMap !== 'dov') {
           this.buildArenaAndSquads(this.selectedClass, 'dov');
         }
+        this.rebuildTitleOperator(preview);
         this.audio.init();
         this.audio.setLobby(true);
-        this.audio.playQuip('lobby', true, this.selectedClass);
+        this.audio.setCharacter(preview);
+        this.audio.playQuip('lobby', true, preview);
       }
     }
+  }
+
+  /** Lobby 3D preview for a squadmate. Does not change the player's class. */
+  public previewTitleClass(cls: ClassKey): void {
+    this.titlePreviewClass = cls;
+    if (this.phase !== 'title' || this.titleStep !== 'squad') return;
+    if (this.titleRigClass === cls) return;
+    this.rebuildTitleOperator(cls);
+    this.audio.init();
+    this.audio.setLobby(true);
+    this.audio.setCharacter(cls);
+    this.audio.playSwitch();
+    this.audio.playQuip('lobby', true, cls);
   }
 
   public resetMapPreviewCamera(): void {
@@ -1047,6 +1069,7 @@ export class TacticalGameEngine {
       this.titleRig = null;
     }
 
+    this.titleRigClass = cls;
     const def = CLASSES[cls];
     if (this.titleAccentLight) this.titleAccentLight.color.set(def.accentColor);
     const rig = createSoldierModel(0, cls, true, this.textures, false);
@@ -1068,8 +1091,12 @@ export class TacticalGameEngine {
     safeDisposeQuaterniusObject(root);
   }
 
+  private titleOperatorVisible(): boolean {
+    return this.titleStep === 'class' || this.titleStep === 'squad';
+  }
+
   private syncTitleOperator(dt = 0.016): void {
-    if (this.phase !== 'title' || !this.titleRig || this.titleStep !== 'class') {
+    if (this.phase !== 'title' || !this.titleRig || !this.titleOperatorVisible()) {
       this.titleAnchor.visible = false;
       return;
     }
@@ -1092,7 +1119,7 @@ export class TacticalGameEngine {
     this.titleRig.root.position.set(0, 0, 0);
     this.titleRig.root.rotation.set(0, 0, 0);
     this.titleRig.bodyPivot.rotation.y = this.titleRig.quaternius ? Math.PI / 2 : 0;
-    const isPiko = this.selectedClass === 'tank';
+    const isPiko = this.titleRigClass === 'tank';
     const twitchX = isPiko ? Math.sin(this.elapsedTime * 27) * 0.012 : 0;
     const twitchZ = isPiko ? Math.cos(this.elapsedTime * 33) * 0.012 : 0;
     this.titleRig.bodyPivot.position.set(
@@ -1125,7 +1152,7 @@ export class TacticalGameEngine {
     const useRightBlur =
       this.phase === 'title' &&
       this.titleRig &&
-      this.titleStep === 'class' &&
+      this.titleOperatorVisible() &&
       this.titleBgTarget &&
       this.titleBackdropScene &&
       this.titleBackdropCamera;
@@ -1148,7 +1175,7 @@ export class TacticalGameEngine {
 
     this.renderer.autoClear = true;
     this.renderer.render(this.scene, this.camera);
-    if (this.phase === 'title' && this.titleRig && this.titleStep === 'class') {
+    if (this.phase === 'title' && this.titleRig && this.titleOperatorVisible()) {
       this.renderer.autoClear = false;
       this.renderer.clearDepth();
       this.renderer.render(this.titleStage, this.camera);
@@ -1174,11 +1201,13 @@ export class TacticalGameEngine {
     mapKey?: MapKey,
     timeOfDay?: TimeOfDay,
     matchMode?: MatchMode,
+    squadMates?: SquadMates,
   ): void {
     if (classKey) this.selectedClass = classKey;
     if (mapKey) this.selectedMap = mapKey;
     if (timeOfDay) this.selectedTimeOfDay = timeOfDay;
     if (matchMode) this.matchMode = matchMode;
+    if (squadMates) this.squadMates = [squadMates[0], squadMates[1]];
     this.audio.setCharacter(this.selectedClass);
     this.audio.init();
     this.audio.preloadAllClassQuips();
@@ -2818,7 +2847,7 @@ export class TacticalGameEngine {
     if (this.matchMode === 'squad') {
       for (let i = 0; i < 2; i++) {
         const a = spawnBaseAngle + (i === 0 ? 0.55 : -0.55);
-        const cKey = clsKeys[(clsKeys.indexOf(playerClass) + 1 + i) % clsKeys.length];
+        const cKey = this.squadMates[i];
         spawnUnit(
           0,
           cKey,
@@ -5883,7 +5912,7 @@ export class TacticalGameEngine {
       this.adsBlend = damp(this.adsBlend, wantAds ? 1 : 0, 11, dt);
       const ads = clamp(this.adsBlend, 0, 1);
 
-      // Fixed isometric pitch; yaw is driven by mouse/touch look so the world orbits the player
+      // Low third-person pitch; yaw is driven by mouse/touch look so the world orbits the player
       // while the player always faces screen-up (forward). ADS only zooms in.
       this.camPitch = ISO_CAMERA_PITCH;
 
@@ -5895,7 +5924,7 @@ export class TacticalGameEngine {
       const sy = (Math.random() - 0.5) * shakeAmt * 0.55;
       const sz = (Math.random() - 0.5) * shakeAmt;
 
-      const focusY = 0.95;
+      const focusY = 1.15;
       this.camFocusX = damp(this.camFocusX, p.x, ads > 0.4 ? 14 : 11, dt);
       this.camFocusZ = damp(this.camFocusZ, p.z, ads > 0.4 ? 14 : 11, dt);
 
@@ -5913,9 +5942,9 @@ export class TacticalGameEngine {
         camDist,
         0,
         0,
-        0,
+        0.55,
       );
-      const safeCamY = Math.max(5, pose.camY);
+      const safeCamY = Math.max(1.8, pose.camY);
       this.camera.position.set(pose.camX + sx, safeCamY + sy, pose.camZ + sz);
       this.camera.lookAt(pose.lookX + sx * 0.2, pose.lookY + sy * 0.15, pose.lookZ + sz * 0.2);
 

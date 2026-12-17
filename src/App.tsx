@@ -7,14 +7,16 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { TacticalGameEngine } from './game/engine';
 import { loadRecords } from './game/records';
 import { loadQuaterniusAssets } from './game/quaterniusAssets';
-import type {
-  ClassKey,
-  HudSnapshot,
-  MapKey,
-  MatchMode,
-  SavedRecords,
-  ScopeLevel,
-  TimeOfDay,
+import {
+  defaultSquadMates,
+  type ClassKey,
+  type HudSnapshot,
+  type MapKey,
+  type MatchMode,
+  type SavedRecords,
+  type ScopeLevel,
+  type SquadMates,
+  type TimeOfDay,
 } from './game/types';
 import { TitleScreen } from './components/TitleScreen';
 import { GameHUD } from './components/GameHUD';
@@ -113,6 +115,8 @@ export default function App() {
   const matchLoadGenRef = useRef(0);
 
   const [selectedClass, setSelectedClass] = useState<ClassKey>('assault');
+  const [squadMates, setSquadMates] = useState<SquadMates>(() => defaultSquadMates('assault'));
+  const squadCustomRef = useRef(false);
   const [selectedMap, setSelectedMap] = useState<MapKey>('dov');
   const [selectedTimeOfDay, setSelectedTimeOfDay] = useState<TimeOfDay>('night');
   const [matchMode, setMatchMode] = useState<MatchMode>('solo');
@@ -274,6 +278,22 @@ export default function App() {
   const handleSelectClass = useCallback((cls: ClassKey) => {
     setSelectedClass(cls);
     engineRef.current?.setSelectedClass(cls);
+    if (!squadCustomRef.current) setSquadMates(defaultSquadMates(cls));
+  }, []);
+
+  const handleSelectSquadMate = useCallback((index: 0 | 1, cls: ClassKey) => {
+    squadCustomRef.current = true;
+    setSquadMates((prev) => {
+      if (prev[index] === cls) return prev;
+      const next: SquadMates = [prev[0], prev[1]];
+      next[index] = cls;
+      return next;
+    });
+    engineRef.current?.previewTitleClass(cls);
+  }, []);
+
+  const handlePreviewClass = useCallback((cls: ClassKey) => {
+    engineRef.current?.previewTitleClass(cls);
   }, []);
 
   const handleSelectMap = useCallback((mapKey: MapKey) => {
@@ -298,7 +318,7 @@ export default function App() {
       requestAnimationFrame(() => {
         if (matchLoadGenRef.current !== gen) return;
         try {
-          engine.startMatch(selectedClass, selectedMap, selectedTimeOfDay, matchMode);
+          engine.startMatch(selectedClass, selectedMap, selectedTimeOfDay, matchMode, squadMates);
         } finally {
           if (matchLoadGenRef.current === gen) {
             setMatchLoading(false);
@@ -306,7 +326,7 @@ export default function App() {
         }
       });
     });
-  }, [selectedClass, selectedMap, selectedTimeOfDay, matchMode, matchLoading]);
+  }, [selectedClass, selectedMap, selectedTimeOfDay, matchMode, squadMates, matchLoading]);
 
   const handleSelectMatchMode = useCallback((mode: MatchMode) => {
     setMatchMode(mode);
@@ -366,12 +386,15 @@ export default function App() {
           selectedMap={selectedMap}
           selectedTimeOfDay={selectedTimeOfDay}
           matchMode={matchMode}
+          squadMates={squadMates}
           records={records}
           isTouchDevice={hud.isTouchDevice}
           onSelectClass={handleSelectClass}
           onSelectMap={handleSelectMap}
           onSelectTimeOfDay={handleSelectTimeOfDay}
           onSelectMatchMode={handleSelectMatchMode}
+          onSelectSquadMate={handleSelectSquadMate}
+          onPreviewClass={handlePreviewClass}
           onStart={handleStart}
           onOrbitOperator={(delta) => engineRef.current?.orbitTitleOperator(delta)}
           onTitleStepChange={(step) => engineRef.current?.setTitleStep(step)}

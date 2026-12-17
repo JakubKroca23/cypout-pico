@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  CLASSES,
   SCOPES,
   WEAPONS,
   type HitmarkerHud,
@@ -391,7 +392,7 @@ const SquadMateBar = React.memo(function SquadMateBar({
         opacity: alive ? 1 : 0.45,
       }}
     >
-      <span className="font-display font-bold text-xs sm:text-sm text-slate-100 truncate w-[4.5rem] sm:w-[5.2rem]">
+      <span className="font-display font-bold text-xs sm:text-sm text-slate-100 truncate max-w-[7.2rem] sm:max-w-[9rem]">
         {name}
       </span>
       <div className="flex-1 h-2 rounded-full bg-slate-800/90 overflow-hidden">
@@ -1139,7 +1140,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             {hud.squad.map((mate, idx) => (
               <SquadMateBar
                 key={`${mate.name}-${idx}`}
-                name={mate.name}
+                name={CLASSES[mate.classKey].name}
                 hp={mate.hp}
                 maxHp={mate.maxHp}
                 alive={mate.alive}

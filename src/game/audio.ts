@@ -141,6 +141,10 @@ export class TacticalAudio {
   private lastWorldQuipEndsAt = 0;
   private worldQuipCooldown = 2.4;
   private worldQuipMinGap = 0.7;
+  /** Combat/SFX bus. Ducked while a voice line is playing so chatter stays intelligible. */
+  private sfxGain: GainNode | null = null;
+  private speechDucked = false;
+  private static readonly SPEECH_DUCK = 0.4;
 
   public init(): void {
     const ua = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation;
@@ -188,6 +192,34 @@ export class TacticalAudio {
       this.masterGain.connect(ctx.destination);
     }
     return this.masterGain;
+  }
+
+  /** Weapons, impacts and other non-voice one-shots. Voice lines bypass this bus. */
+  private sfxOutput(): AudioNode | null {
+    const master = this.output();
+    if (!master || !this.ctx) return null;
+    if (!this.sfxGain) {
+      this.sfxGain = this.ctx.createGain();
+      this.sfxGain.gain.value = this.speechDucked ? TacticalAudio.SPEECH_DUCK : 1;
+      this.sfxGain.connect(master);
+    }
+    return this.sfxGain;
+  }
+
+  private syncSpeechDuck(): void {
+    const now = performance.now() / 1000;
+    const speaking =
+      this.pendingQuipTimer !== null ||
+      (!!this.activeQuip && now < this.activeQuip.endsAt + 0.08) ||
+      (!!this.activeWorldQuip && now < this.activeWorldQuip.endsAt + 0.08);
+    if (speaking === this.speechDucked) return;
+    this.speechDucked = speaking;
+    if (!this.ctx || !this.sfxGain) return;
+    this.sfxGain.gain.setTargetAtTime(
+      speaking ? TacticalAudio.SPEECH_DUCK : 1,
+      this.ctx.currentTime,
+      0.03,
+    );
   }
 
   private applyMasterGain(timeConst = 0.05): void {
@@ -508,7 +540,7 @@ export class TacticalAudio {
     } else {
       src.connect(gain);
     }
-    gain.connect(this.output()!);
+    gain.connect(this.sfxOutput()!);
     src.start(now);
     src.stop(now + buf.duration / Math.max(0.5, rate) + 0.03);
   }
@@ -550,18 +582,18 @@ export class TacticalAudio {
                 : 'rifle';
     const base =
       key === 'shotgun'
-        ? 0.62
+        ? 0.46
         : key === 'rpg'
-          ? 0.68
+          ? 0.5
           : key === 'suppressed'
-            ? 0.3
+            ? 0.22
             : key === 'dmr'
-              ? 0.55
+              ? 0.4
               : key === 'lmg'
-                ? 0.46
+                ? 0.34
                 : key === 'pistol'
-                  ? 0.42
-                  : 0.48;
+                  ? 0.3
+                  : 0.35;
     const maxDist = key === 'suppressed' ? 26 : sound === 'rpg' ? 64 : 52;
     if (this.trySample(key, distMeters, maxDist, base)) return;
     this.synthGunshot(sound, distMeters, suppressed);
@@ -569,19 +601,19 @@ export class TacticalAudio {
 
   public playExplosion(distMeters: number): void {
     if (this.muted || !this.ctx) return;
-    if (this.trySample('explosion', distMeters, 68, 0.75)) return;
+    if (this.trySample('explosion', distMeters, 68, 0.55)) return;
     this.synthExplosion(distMeters);
   }
 
   public playRicochet(distMeters: number): void {
     if (this.muted || !this.ctx) return;
-    if (this.trySample('ricochet', distMeters, 30, 0.4)) return;
+    if (this.trySample('ricochet', distMeters, 30, 0.3)) return;
     this.synthRicochet(distMeters);
   }
 
   public playDestruction(type: 'wood' | 'concrete' | 'metal', distMeters: number): void {
     if (this.muted || !this.ctx) return;
-    if (this.trySample(type, distMeters, 48, 0.6)) return;
+    if (this.trySample(type, distMeters, 48, 0.44)) return;
     this.synthDestruction(type, distMeters);
   }
 
@@ -734,6 +766,7 @@ export class TacticalAudio {
     if (this.activeWorldQuip && wallNow >= this.activeWorldQuip.endsAt - 0.02) {
       this.activeWorldQuip = null;
     }
+    this.syncSpeechDuck();
   }
 
   private fadeStopQuip(
@@ -816,7 +849,7 @@ export class TacticalAudio {
         src.buffer = buf;
         src.playbackRate.setValueAtTime(rate, now);
         const gain = this.ctx.createGain();
-        const vol = kind === 'lobby' ? 0.62 : kind === 'pickup' ? 0.58 : 0.72;
+        const vol = kind === 'lobby' ? 0.82 : kind === 'pickup' ? 0.8 : 0.94;
         gain.gain.setValueAtTime(vol, now);
         src.connect(gain);
         if (!this.voiceAnalyser) {
@@ -837,12 +870,15 @@ export class TacticalAudio {
         src.onended = () => {
           if (this.activeQuip === entry) {
             this.activeQuip = null;
+            this.syncSpeechDuck();
           }
         };
+        this.syncSpeechDuck();
       };
 
       if (delayMs > 0) {
         this.pendingQuipTimer = window.setTimeout(startLine, delayMs);
+        this.syncSpeechDuck();
       } else {
         startLine();
       }
@@ -938,7 +974,7 @@ export class TacticalAudio {
     src.playbackRate.setValueAtTime(rate, now);
 
     const duck = this.activeQuip ? 0.72 : 1.0;
-    const baseVol = isAlly ? 0.56 : 0.52;
+    const baseVol = isAlly ? 0.76 : 0.7;
     const vol = baseVol * atten * duck;
     if (vol <= 0.03) return;
 
@@ -973,9 +1009,11 @@ export class TacticalAudio {
     this.activeWorldQuip = entry;
     this.lastWorldQuipAt = wallNow;
     this.lastWorldQuipEndsAt = wallNow + dur;
+    this.syncSpeechDuck();
     src.onended = () => {
       if (this.activeWorldQuip === entry) {
         this.activeWorldQuip = null;
+        this.syncSpeechDuck();
       }
     };
   }
@@ -1056,17 +1094,17 @@ export class TacticalAudio {
       bp.frequency.exponentialRampToValueAtTime(1150, now + 0.34);
       bp.Q.value = 0.7;
       const g = this.ctx.createGain();
-      g.gain.setValueAtTime(0.36 * atten, now);
+      g.gain.setValueAtTime(0.26 * atten, now);
       g.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
       src.connect(bp);
       bp.connect(g);
-      g.connect(this.output()!);
+      g.connect(this.sfxOutput()!);
       src.start(now);
       src.stop(now + 0.4);
       return;
     }
 
-    const vol = atten * (suppressed ? 0.12 : 0.28);
+    const vol = atten * (suppressed ? 0.08 : 0.2);
     const noise = this.ctx.createBufferSource();
     noise.buffer = this.noiseBuf;
 
@@ -1094,7 +1132,7 @@ export class TacticalAudio {
 
     noise.connect(flt);
     flt.connect(nGain);
-    nGain.connect(this.output()!);
+    nGain.connect(this.sfxOutput()!);
     noise.start(now);
     noise.stop(now + decay + 0.02);
 
@@ -1107,7 +1145,7 @@ export class TacticalAudio {
       oGain.gain.setValueAtTime(vol * 0.72, now);
       oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
       osc.connect(oGain);
-      oGain.connect(this.output()!);
+      oGain.connect(this.sfxOutput()!);
       osc.start(now);
       osc.stop(now + 0.1);
     }
@@ -1126,11 +1164,11 @@ export class TacticalAudio {
     lp.frequency.exponentialRampToValueAtTime(48, now + 0.7);
 
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.55 * atten, now);
+    g.gain.setValueAtTime(0.4 * atten, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.78);
     noise.connect(lp);
     lp.connect(g);
-    g.connect(this.output()!);
+    g.connect(this.sfxOutput()!);
     noise.start(now);
     noise.stop(now + 0.8);
 
@@ -1139,10 +1177,10 @@ export class TacticalAudio {
     sub.frequency.setValueAtTime(92, now);
     sub.frequency.exponentialRampToValueAtTime(26, now + 0.36);
     const sg = this.ctx.createGain();
-    sg.gain.setValueAtTime(0.35 * atten, now);
+    sg.gain.setValueAtTime(0.24 * atten, now);
     sg.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
     sub.connect(sg);
-    sg.connect(this.output()!);
+    sg.connect(this.sfxOutput()!);
     sub.start(now);
     sub.stop(now + 0.4);
   }
@@ -1161,7 +1199,7 @@ export class TacticalAudio {
     g.gain.setValueAtTime(0.045 * atten, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
     osc.connect(g);
-    g.connect(this.output()!);
+    g.connect(this.sfxOutput()!);
     osc.start(now);
     osc.stop(now + 0.09);
   }
@@ -1177,11 +1215,11 @@ export class TacticalAudio {
     flt.frequency.setValueAtTime(type === 'wood' ? 1200 : type === 'concrete' ? 760 : 540, now);
     flt.frequency.exponentialRampToValueAtTime(75, now + 0.42);
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.34 * atten, now);
+    g.gain.setValueAtTime(0.24 * atten, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
     src.connect(flt);
     flt.connect(g);
-    g.connect(this.output()!);
+    g.connect(this.sfxOutput()!);
     src.start(now);
     src.stop(now + 0.48);
   }
@@ -1204,7 +1242,7 @@ export class TacticalAudio {
     g.gain.setValueAtTime(vol, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + dur);
     osc.connect(g);
-    g.connect(this.output()!);
+    g.connect(this.sfxOutput()!);
     osc.start(now);
     osc.stop(now + dur + 0.01);
   }

@@ -550,6 +550,17 @@ export const CLASSES: Record<ClassKey, ClassDef> = {
 
 export const CLASS_ORDER = Object.keys(CLASSES) as ClassKey[];
 
+export type SquadMates = [ClassKey, ClassKey];
+
+/** Next two classes after the player. Used until the lobby squad pick overrides it. */
+export function defaultSquadMates(player: ClassKey): SquadMates {
+  const i = Math.max(0, CLASS_ORDER.indexOf(player));
+  return [
+    CLASS_ORDER[(i + 1) % CLASS_ORDER.length],
+    CLASS_ORDER[(i + 2) % CLASS_ORDER.length],
+  ];
+}
+
 export function isShieldClass(key: ClassKey): boolean {
   return key === 'assault' || key === 'havir';
 }

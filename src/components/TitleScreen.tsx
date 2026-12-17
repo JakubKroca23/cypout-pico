@@ -3,14 +3,17 @@ import {
   CLASSES,
   CLASS_ORDER,
   MAPS,
+  WEAPONS,
   isShieldClass,
   type ClassKey,
   type MapKey,
   type MatchMode,
   type SavedRecords,
+  type SquadMates,
   type TimeOfDay,
 } from '../game/types';
 import { EchoZoneLogo } from './LobbyLogo';
+import { WeaponSilhouette } from './Icons';
 import { toLogicalPoint } from '../game/viewport';
 
 interface TitleScreenProps {
@@ -18,15 +21,18 @@ interface TitleScreenProps {
   selectedMap: MapKey;
   selectedTimeOfDay: TimeOfDay;
   matchMode: MatchMode;
+  squadMates: SquadMates;
   records: SavedRecords;
   isTouchDevice: boolean;
   onSelectClass: (cls: ClassKey) => void;
   onSelectMap: (map: MapKey) => void;
   onSelectTimeOfDay: (time: TimeOfDay) => void;
   onSelectMatchMode: (mode: MatchMode) => void;
+  onSelectSquadMate: (index: 0 | 1, cls: ClassKey) => void;
+  onPreviewClass: (cls: ClassKey) => void;
   onStart: () => void;
   onOrbitOperator: (deltaYaw: number) => void;
-  onTitleStepChange: (step: 'mode' | 'class' | 'map') => void;
+  onTitleStepChange: (step: 'mode' | 'class' | 'squad' | 'map') => void;
   onOpenSettings: () => void;
 }
 
@@ -83,18 +89,22 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   selectedMap,
   selectedTimeOfDay,
   matchMode,
+  squadMates,
   records,
   isTouchDevice,
   onSelectClass,
   onSelectMap,
   onSelectTimeOfDay,
   onSelectMatchMode,
+  onSelectSquadMate,
+  onPreviewClass,
   onStart,
   onOrbitOperator,
   onTitleStepChange,
   onOpenSettings,
 }) => {
-  const [step, setStep] = useState<'class' | 'map'>('class');
+  const [step, setStep] = useState<'class' | 'squad' | 'map'>('class');
+  const [mateSlot, setMateSlot] = useState<0 | 1>(0);
   const dragRef = useRef<{ pointerId: number; lastX: number } | null>(null);
 
   useEffect(() => {
@@ -104,18 +114,42 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const pickMode = useCallback(
     (mode: MatchMode) => {
       onSelectMatchMode(mode);
-      setStep('map');
+      if (mode === 'squad') {
+        setMateSlot(0);
+        onPreviewClass(squadMates[0]);
+        setStep('squad');
+      } else {
+        setStep('map');
+      }
     },
-    [onSelectMatchMode],
+    [onPreviewClass, onSelectMatchMode, squadMates],
   );
 
-  const cycleClass = useCallback(
-    (dir: -1 | 1) => {
-      const idx = CLASS_ORDER.indexOf(selectedClass);
-      const next = CLASS_ORDER[(idx + dir + CLASS_ORDER.length) % CLASS_ORDER.length];
-      onSelectClass(next);
+  const focusMate = useCallback(
+    (slot: 0 | 1) => {
+      setMateSlot(slot);
+      onPreviewClass(squadMates[slot]);
     },
-    [onSelectClass, selectedClass],
+    [onPreviewClass, squadMates],
+  );
+
+  const cyclePicker = useCallback(
+    (dir: -1 | 1) => {
+      const current = step === 'squad' ? squadMates[mateSlot] : selectedClass;
+      const idx = CLASS_ORDER.indexOf(current);
+      const next = CLASS_ORDER[(idx + dir + CLASS_ORDER.length) % CLASS_ORDER.length];
+      if (step === 'squad') onSelectSquadMate(mateSlot, next);
+      else onSelectClass(next);
+    },
+    [mateSlot, onSelectClass, onSelectSquadMate, selectedClass, squadMates, step],
+  );
+
+  const pickListedClass = useCallback(
+    (key: ClassKey) => {
+      if (step === 'squad') onSelectSquadMate(mateSlot, key);
+      else onSelectClass(key);
+    },
+    [mateSlot, onSelectClass, onSelectSquadMate, step],
   );
 
   const cycleMap = useCallback(
@@ -137,12 +171,42 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         }
         if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
           e.preventDefault();
-          cycleClass(-1);
+          cyclePicker(-1);
           return;
         }
         if (e.code === 'ArrowRight' || e.code === 'KeyD') {
           e.preventDefault();
-          cycleClass(1);
+          cyclePicker(1);
+        }
+      } else if (step === 'squad') {
+        if (e.code === 'Enter' || e.code === 'Space') {
+          e.preventDefault();
+          setStep('map');
+          return;
+        }
+        if (e.code === 'Escape' || e.code === 'Backspace') {
+          e.preventDefault();
+          setStep('class');
+          return;
+        }
+        if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
+          e.preventDefault();
+          cyclePicker(-1);
+          return;
+        }
+        if (e.code === 'ArrowRight' || e.code === 'KeyD') {
+          e.preventDefault();
+          cyclePicker(1);
+          return;
+        }
+        if (e.code === 'ArrowUp' || e.code === 'Digit1') {
+          e.preventDefault();
+          focusMate(0);
+          return;
+        }
+        if (e.code === 'ArrowDown' || e.code === 'Digit2') {
+          e.preventDefault();
+          focusMate(1);
         }
       } else {
         if (e.code === 'Enter' || e.code === 'Space') {
@@ -152,7 +216,12 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         }
         if (e.code === 'Escape' || e.code === 'Backspace') {
           e.preventDefault();
-          setStep('class');
+          if (matchMode === 'squad') {
+            onPreviewClass(squadMates[mateSlot]);
+            setStep('squad');
+          } else {
+            setStep('class');
+          }
           return;
         }
         if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
@@ -173,7 +242,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [step, cycleClass, cycleMap, onSelectTimeOfDay, selectedTimeOfDay, onStart, pickMode, matchMode]);
+  }, [step, cyclePicker, cycleMap, focusMate, mateSlot, onPreviewClass, onSelectTimeOfDay, selectedTimeOfDay, onStart, pickMode, matchMode, squadMates]);
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
@@ -195,8 +264,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
     if (dragRef.current?.pointerId === e.pointerId) dragRef.current = null;
   };
 
-  const activeDef = CLASSES[selectedClass];
-  const activeIndex = CLASS_ORDER.indexOf(selectedClass);
+  const pickerClass = step === 'squad' ? squadMates[mateSlot] : selectedClass;
+  const activeDef = CLASSES[pickerClass];
+  const activeWpn = WEAPONS[activeDef.primary];
+  const activeIndex = CLASS_ORDER.indexOf(pickerClass);
   const activeMapDef = MAPS[selectedMap];
   const activeMapIndex = MAP_ORDER.indexOf(selectedMap);
 
@@ -246,7 +317,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         </svg>
       </button>
 
-      {step === 'class' ? (
+      {step !== 'map' ? (
         <>
           <div className="relative h-full flex flex-col justify-between">
             <div className="self-start pointer-events-auto">
@@ -259,66 +330,102 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             {/* Top-center step title */}
             <div className="absolute top-2 sm:top-4 left-1/2 -translate-x-1/2 z-20 pointer-events-none text-center">
               <div className="text-xs sm:text-sm font-mono-num font-bold tracking-[0.22em] text-slate-200/90 uppercase drop-shadow">
-                1/2 · VYBER SI CYPA
+                {step === 'squad' ? `2/3 · PARŤÁK ${mateSlot + 1}` : '1/2 · VYBER SI CYPA'}
               </div>
             </div>
 
             {/* Operator info (left) + vertical stats (middle-right) + switcher underneath */}
             <div className="absolute top-[16%] sm:top-[18%] bottom-[15%] left-0 w-[62%] sm:w-[64%] flex flex-col items-center justify-center px-3 sm:px-7 pointer-events-none">
               <div className="w-full max-w-[540px] sm:max-w-[620px] flex flex-col items-center pointer-events-auto">
-                {/* Two columns: Left = bigger name + ability card, Right = HP / VESTA / RYCHLOST stacked */}
+                {/* Two columns: Left = name, weapon, weapon stats, ability. Right = HP / VESTA / RYCHLOST */}
                 <div className="w-full flex items-start justify-between gap-4 sm:gap-7">
-                  {/* Left: Character name + ability with icon, description & cooldown */}
                   <div className="flex-1 min-w-0 flex flex-col items-start text-left">
-                    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                      <span
-                        className="font-display font-bold text-4xl sm:text-5xl tracking-wide leading-none drop-shadow"
-                        style={{ color: activeDef.accentColor }}
-                      >
-                        {activeDef.name}
-                      </span>
-                      <span className="font-mono-num text-xs sm:text-sm text-slate-400">
-                        {activeDef.wpnLabel}
+                    {step === 'squad' && (
+                      <div className="mb-3 flex w-full gap-2">
+                        {([0, 1] as const).map((i) => {
+                          const key = squadMates[i];
+                          const def = CLASSES[key];
+                          const on = mateSlot === i;
+                          return (
+                            <button
+                              key={i}
+                              type="button"
+                              data-squad-slot={i}
+                              aria-pressed={on}
+                              onClick={() => focusMate(i)}
+                              className="flex-1 min-w-0 px-2.5 py-1.5 rounded-md text-left cursor-pointer"
+                              style={{
+                                background: on ? 'rgba(249, 115, 22, 0.18)' : 'rgba(8, 15, 26, 0.72)',
+                                border: on
+                                  ? '1.5px solid rgba(251, 146, 60, 0.9)'
+                                  : '1px solid rgba(148, 186, 224, 0.28)',
+                              }}
+                            >
+                              <div className="font-mono-num text-[10px] tracking-wider text-slate-400">
+                                PARŤÁK {i + 1}
+                              </div>
+                              <div
+                                className="font-display font-bold text-sm truncate"
+                                style={{ color: def.accentColor }}
+                              >
+                                {def.name}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                    <span
+                      className="font-display font-bold text-3xl sm:text-4xl tracking-wide leading-none drop-shadow"
+                      style={{ color: activeDef.accentColor }}
+                    >
+                      {activeDef.name}
+                    </span>
+
+                    <div className="mt-2 flex items-center gap-2 text-slate-100">
+                      <WeaponSilhouette weapon={activeWpn.key} className="w-11 h-4 text-slate-200" />
+                      <span className="font-display font-semibold text-sm sm:text-base tracking-wide leading-none">
+                        {activeWpn.name}
                       </span>
                     </div>
 
-                    {/* Ability card: icon + ability name + cooldown + what it does */}
-                    <div
-                      className="mt-4 sm:mt-5 w-full flex items-start gap-3 sm:gap-3.5 p-3 sm:p-3.5 rounded-lg backdrop-blur-sm"
-                      style={{
-                        background: 'rgba(8, 15, 26, 0.72)',
-                        border: `1px solid ${activeDef.accentColor}44`,
-                        boxShadow: `0 6px 20px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.06)`,
-                      }}
-                    >
-                      <div
-                        className="w-11 h-11 sm:w-12 sm:h-12 rounded-md shrink-0 flex items-center justify-center"
-                        style={{
-                          background: `${activeDef.accentColor}22`,
-                          color: activeDef.accentColor,
-                          border: `1.5px solid ${activeDef.accentColor}77`,
-                          boxShadow: `0 0 14px ${activeDef.accentColor}30`,
-                        }}
-                      >
-                        <ClassAbilityIcon cls={selectedClass} />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-display font-bold text-base sm:text-lg text-slate-50 tracking-wide truncate">
+                    <div className="mt-2 flex flex-col gap-0.5 text-xs sm:text-sm leading-snug text-slate-200">
+                      <span>
+                        Škoda{' '}
+                        <span className="text-slate-50 font-semibold">
+                          {activeWpn.pellets > 1
+                            ? `${Math.round(activeWpn.dmg * activeWpn.pellets)} (${activeWpn.pellets} broků)`
+                            : activeWpn.dmg}
+                        </span>
+                      </span>
+                      <span>
+                        <span className="text-slate-50 font-semibold">{activeWpn.mag}</span> nábojů v zásobníku
+                      </span>
+                      <span>
+                        <span className="text-slate-50 font-semibold">
+                          {activeWpn.fireRate > 0 ? Math.round(60 / activeWpn.fireRate) : 0}
+                        </span>{' '}
+                        ran za minutu
+                      </span>
+                      <span>
+                        Dostřel <span className="text-slate-50 font-semibold">{activeWpn.range} m</span>
+                      </span>
+                    </div>
+
+                    <div className="mt-3 flex items-start gap-2.5 max-w-[18rem] sm:max-w-[20rem]">
+                      <span className="mt-0.5 shrink-0" style={{ color: activeDef.accentColor }}>
+                        <ClassAbilityIcon cls={pickerClass} className="w-6 h-6 sm:w-7 sm:h-7" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex items-baseline gap-2" style={{ color: activeDef.accentColor }}>
+                          <span className="font-display font-bold text-base sm:text-lg tracking-wide leading-none">
                             {activeDef.abilityName}
                           </span>
-                          <span
-                            className="shrink-0 px-2 py-0.5 rounded font-mono-num text-[11px] sm:text-xs font-bold"
-                            style={{
-                              background: 'rgba(15, 23, 42, 0.9)',
-                              color: activeDef.accentColor,
-                              border: `1px solid ${activeDef.accentColor}55`,
-                            }}
-                          >
-                            CD {activeDef.abilityCd}s
+                          <span className="font-mono-num text-xs text-slate-400 leading-none">
+                            obnova {activeDef.abilityCd} s
                           </span>
                         </div>
-                        <p className="mt-1 text-xs sm:text-sm leading-snug text-slate-200/95">
+                        <p className="mt-1 text-sm leading-snug text-slate-200">
                           {activeDef.desc}
                         </p>
                       </div>
@@ -357,7 +464,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   <button
                     type="button"
                     aria-label="Předchozí operátor"
-                    onClick={() => cycleClass(-1)}
+                    onClick={() => cyclePicker(-1)}
                     className="w-14 h-14 sm:w-16 sm:h-16 flex items-center justify-center rounded-full text-slate-50 transition-all hover:scale-105 active:scale-95 cursor-pointer backdrop-blur-sm"
                     style={{
                       background:
@@ -383,7 +490,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                         type="button"
                         aria-label={CLASSES[key].name}
                         aria-pressed={i === activeIndex}
-                        onClick={() => onSelectClass(key)}
+                        onClick={() => pickListedClass(key)}
                         className="w-2.5 h-2.5 rounded-full cursor-pointer transition-all"
                         style={{
                           background: i === activeIndex ? CLASSES[key].accentColor : 'rgba(148, 186, 224, 0.38)',
@@ -397,7 +504,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   <button
                     type="button"
                     aria-label="Další operátor"
-                    onClick={() => cycleClass(1)}
+                    onClick={() => cyclePicker(1)}
                     className="w-14 h-14 sm:w-16 sm:h-16 flex items-center justify-center rounded-full text-slate-50 transition-all hover:scale-105 active:scale-95 cursor-pointer backdrop-blur-sm"
                     style={{
                       background:
@@ -413,15 +520,43 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </div>
 
             <div className="text-[11px] sm:text-xs text-slate-400/90 tracking-wide pointer-events-auto max-w-[340px]">
-              {isTouchDevice
-                ? 'Táhni a toč cypem · Šipky mění kamoše'
-                : 'Táhni myší · ← → kamoš · Enter mapa'}
+              {step === 'squad'
+                ? isTouchDevice
+                  ? 'Táhni a toč cypem · Šipky mění parťáka'
+                  : 'Táhni myší · ← → třída · ↑ ↓ parťák · Enter mapa'
+                : isTouchDevice
+                  ? 'Táhni a toč cypem · Šipky mění kamoše'
+                  : 'Táhni myší · ← → kamoš · Enter mapa'}
             </div>
           </div>
 
           <div className="absolute bottom-[max(12px,env(safe-area-inset-bottom,0px))] left-0 right-0 flex justify-center pointer-events-none z-10 px-4">
             <div className="flex flex-row gap-3 sm:gap-4 w-full max-w-[24rem] justify-center pointer-events-auto">
-              <button
+              {step === 'squad' ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setStep('class')}
+                    className="flex-1 min-h-[3rem] px-5 py-2.5 rounded-md font-display font-bold text-sm sm:text-base tracking-[0.16em] uppercase text-slate-100 transition-transform active:scale-[0.98] cursor-pointer bg-slate-900/85 border border-slate-500/70"
+                  >
+                    ZPĚT
+                  </button>
+                  <button
+                    type="button"
+                    data-next-step="map"
+                    onClick={() => setStep('map')}
+                    className="flex-1 min-h-[3rem] px-5 py-2.5 rounded-md font-display font-bold text-sm sm:text-base tracking-[0.16em] uppercase text-slate-950 transition-transform active:scale-[0.98] cursor-pointer"
+                    style={{
+                      background: 'linear-gradient(135deg, #fb923c 0%, #f97316 55%, #ea580c 100%)',
+                      boxShadow: '0 8px 24px rgba(249, 115, 22, 0.34), inset 0 1px 0 rgba(255,255,255,0.45)',
+                    }}
+                  >
+                    MAPA
+                  </button>
+                </>
+              ) : (
+                <>
+                <button
                 type="button"
                 data-mode="solo"
                 data-next-step="map"
@@ -440,7 +575,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               <button
                 type="button"
                 data-mode="squad"
-                data-next-step="map"
+                data-next-step="squad"
                 onClick={() => pickMode('squad')}
                 className="flex-1 min-h-[3rem] px-5 py-2.5 rounded-md font-display font-bold text-sm sm:text-base tracking-[0.16em] uppercase text-slate-950 transition-transform active:scale-[0.98] cursor-pointer"
                 style={{
@@ -453,6 +588,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               >
                 SQUAD
               </button>
+                </>
+              )}
             </div>
           </div>
 
@@ -481,7 +618,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           <div className="absolute top-[18%] sm:top-[20%] bottom-[10%] left-0 w-[58%] sm:w-[60%] flex items-center justify-center px-4 sm:px-8 pointer-events-none">
             <div className="w-full max-w-[28rem] sm:max-w-[31rem] flex flex-col items-center text-center pointer-events-auto">
               <div className="text-xs sm:text-sm font-mono-num tracking-[0.18em] text-slate-300/90 uppercase drop-shadow">
-                2/2 · {matchMode === 'squad' ? 'Squad' : 'Solo'} · Vyber si flek
+                {matchMode === 'squad' ? '3/3' : '2/2'} · {matchMode === 'squad' ? 'Squad' : 'Solo'} · Vyber si flek
               </div>
               <div className="mt-1.5 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5">
                 <span
@@ -579,10 +716,17 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           <div className="absolute right-0 top-[10%] sm:top-[12%] bottom-[8%] sm:bottom-[10%] w-[42%] sm:w-[40%] z-20 flex flex-col items-center justify-between px-4 sm:px-6 pointer-events-none">
             <button
               type="button"
-              onClick={() => setStep('class')}
+              onClick={() => {
+                if (matchMode === 'squad') {
+                  onPreviewClass(squadMates[mateSlot]);
+                  setStep('squad');
+                } else {
+                  setStep('class');
+                }
+              }}
               className="pointer-events-auto w-full max-w-[17rem] sm:max-w-[19rem] min-h-[2.85rem] px-5 py-2.5 rounded-lg font-display font-bold text-sm sm:text-base tracking-[0.14em] uppercase text-slate-100 bg-slate-900/85 backdrop-blur-md border border-slate-600/70 hover:border-slate-400 hover:bg-slate-800/90 transition-colors cursor-pointer"
             >
-              ← ZPĚT NA CYPA
+              {matchMode === 'squad' ? '← ZPĚT NA PARŤÁKY' : '← ZPĚT NA CYPA'}
             </button>
 
             <div className="pointer-events-auto w-full max-w-[17rem] sm:max-w-[19rem] flex flex-col gap-2.5 sm:gap-3">
@@ -656,9 +800,13 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           </div>
 
           <div className="text-[11px] sm:text-xs text-slate-300/85 tracking-wide pointer-events-auto max-w-[380px] drop-shadow">
-            {isTouchDevice
-              ? `Operátor: ${activeDef.name} · Šipky mění flek`
-              : `Operátor: ${activeDef.name} · ← → mapa · ↑ ↓ den/noc · Esc zpět · Enter start`}
+            {matchMode === 'squad'
+              ? isTouchDevice
+                ? `Ty: ${CLASSES[selectedClass].name} · ${CLASSES[squadMates[0]].name} + ${CLASSES[squadMates[1]].name}`
+                : `Ty: ${CLASSES[selectedClass].name} · Parťáci: ${CLASSES[squadMates[0]].name}, ${CLASSES[squadMates[1]].name} · Esc zpět`
+              : isTouchDevice
+                ? `Operátor: ${activeDef.name} · Šipky mění flek`
+                : `Operátor: ${activeDef.name} · ← → mapa · ↑ ↓ den/noc · Esc zpět · Enter start`}
           </div>
         </div>
       )}
