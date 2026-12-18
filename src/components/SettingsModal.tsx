@@ -10,9 +10,9 @@ interface SettingsModalProps {
 }
 
 const QUALITY_OPTIONS: { value: QualityLevel; label: string; hint: string }[] = [
-  { value: 'low', label: 'NÍZKÁ', hint: '1× rozlišení, bez stínů' },
-  { value: 'medium', label: 'STŘEDNÍ', hint: 'do 1.5× rozlišení, stíny' },
-  { value: 'high', label: 'VYSOKÁ', hint: 'plné rozlišení, stíny' },
+  { value: 'low', label: 'NÍZKÁ', hint: 'hrubé pixely, bez stínů a odlesků' },
+  { value: 'medium', label: 'STŘEDNÍ', hint: 'normální obraz a stíny' },
+  { value: 'high', label: 'VYSOKÁ', hint: 'ostřejší obraz, měkké stíny' },
 ];
 
 const sliderClass =
@@ -46,12 +46,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     >
       <div className="w-full max-w-[380px] rounded-md p-6 tac-hud-surface flex flex-col gap-5">
         <div className="text-center">
-          <div className="text-[11px] font-mono-num tracking-[0.22em] text-sky-400 uppercase">
-            NASTAVENÍ
-          </div>
           <h2
             id="settings-title"
-            className="mt-1 font-display font-bold text-2xl tracking-wider text-slate-50"
+            className="font-display font-bold text-2xl tracking-wider text-slate-50"
           >
             ŠTELOVÁNÍ
           </h2>
@@ -59,24 +56,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         <label className="flex flex-col gap-2">
           <span className="flex justify-between items-baseline text-[11px] font-mono-num tracking-widest uppercase">
-            <span className="text-slate-400">Hlasitost</span>
-            <span className="text-sky-300 font-bold">{Math.round(settings.masterVolume * 100)} %</span>
-          </span>
-          <input
-            type="range"
-            min={0}
-            max={1}
-            step={0.05}
-            value={settings.masterVolume}
-            onChange={(e) => onChange({ masterVolume: Number(e.target.value) })}
-            className={sliderClass}
-            aria-label="Hlasitost"
-          />
-        </label>
-
-        <label className="flex flex-col gap-2">
-          <span className="flex justify-between items-baseline text-[11px] font-mono-num tracking-widest uppercase">
-            <span className="text-slate-400">Citlivost míření</span>
+            <span className="text-slate-400">Citlivost</span>
             <span className="text-sky-300 font-bold">{settings.lookSensitivity.toFixed(2)}×</span>
           </span>
           <input

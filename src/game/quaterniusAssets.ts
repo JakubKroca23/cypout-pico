@@ -25,7 +25,6 @@ const LOOT_URL: Partial<Record<LootType, string>> = {
   armor: '/assets/quaternius/loot/loot_armor.glb',
   ammo: '/assets/quaternius/loot/loot_ammo.glb',
   grenade: '/assets/quaternius/loot/loot_grenade.glb',
-  scope: '/assets/quaternius/loot/loot_scope.glb',
   stim: '/assets/quaternius/loot/loot_can.glb',
   overcharge: '/assets/quaternius/loot/loot_battery.glb',
   silencer: '/assets/quaternius/loot/loot_silencer.glb',
@@ -558,6 +557,7 @@ export interface QuaterniusSoldierParts {
   leftLeg: THREE.Object3D;
   rightLeg: THREE.Object3D;
   weaponPivot: THREE.Group;
+  leftHand: THREE.Object3D | null;
   mixer: THREE.AnimationMixer;
   idleAction: THREE.AnimationAction | null;
   walkAction: THREE.AnimationAction | null;
@@ -1579,6 +1579,7 @@ export function createQuaterniusSoldierParts(
     leftLeg: upperLegL ?? new THREE.Object3D(),
     rightLeg: upperLegR ?? new THREE.Object3D(),
     weaponPivot,
+    leftHand: modelRoot.getObjectByName('FistL') ?? null,
     mixer,
     idleAction,
     walkAction,

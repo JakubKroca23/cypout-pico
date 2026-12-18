@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
 import type { SavedRecords } from '../game/types';
-import { EchoZoneLogo } from './LobbyLogo';
+import { IntroWordmark } from './LobbyLogo';
 
 interface LoadingScreenProps {
   /** Optional status line under heading */
@@ -16,15 +16,12 @@ interface LoadingScreenProps {
 }
 
 /**
- * Full-screen tactical loading overlay — storm/radar motif matching the dark UI.
- * Purely visual while loading; when `ready` is true, acts as a one-click audio-unlock gate into the lobby.
+ * Intro gate: large logo, loading bar, then the enter button once assets are ready.
  */
 export const LoadingScreen: React.FC<LoadingScreenProps> = ({
-  detail = 'ŠICHTOVÁNÍ ARÉNY',
   progress,
   ready = false,
   onEnterLobby,
-  records,
 }) => {
   useEffect(() => {
     if (!ready || !onEnterLobby) return;
@@ -42,7 +39,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex flex-col items-center justify-center pointer-events-auto ${ready ? 'cursor-pointer' : ''}`}
+      className="fixed inset-0 z-50 flex flex-col items-center justify-center pointer-events-auto px-6"
       style={{
         background:
           'radial-gradient(ellipse at 50% 42%, rgba(14, 28, 44, 0.97) 0%, rgba(7, 11, 16, 0.98) 55%, #070b10 100%)',
@@ -51,23 +48,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
       aria-live="polite"
       aria-busy={!ready}
       data-testid="loading-screen"
-      onClick={ready ? onEnterLobby : undefined}
     >
-      {/* Full brand logo pinned top-left from the very first screen */}
-      <div
-        className="absolute pointer-events-auto z-20"
-        style={{
-          top: 'max(10px, env(safe-area-inset-top, 0px))',
-          left: 'max(18px, calc(env(safe-area-inset-left, 0px) + 10px))',
-        }}
-      >
-        <EchoZoneLogo
-          records={records}
-          className="ez-logo-corner"
-        />
-      </div>
-
-      {/* Soft storm glow */}
       <div
         className="absolute inset-0 pointer-events-none opacity-40"
         style={{
@@ -76,76 +57,39 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
         }}
       />
 
-      <div className="relative flex flex-col items-center gap-5 px-6 w-full max-w-[360px]">
-        {/* Radar / storm sweep dial */}
-        <div className="ez-radar" aria-hidden="true">
-          <div className="ez-radar-ring ez-radar-ring--outer" />
-          <div className="ez-radar-ring ez-radar-ring--mid" />
-          <div className="ez-radar-ring ez-radar-ring--inner" />
-          <div className="ez-radar-crosshair" />
-          <div className="ez-radar-sweep" />
-          <div className="ez-radar-blip ez-radar-blip--a" />
-          <div className="ez-radar-blip ez-radar-blip--b" />
-          <div className="ez-radar-core" />
+      <div className="relative flex flex-col items-center w-full">
+        <IntroWordmark className="ez-logo-loading" />
+
+        <div className="mt-6 w-[min(88vw,420px)] h-2 rounded-full bg-slate-800/90 overflow-hidden border border-slate-700/60">
+          <div
+            className="h-full rounded-full transition-all duration-150"
+            style={{
+              width: pct !== null ? `${pct}%` : '40%',
+              background: ready
+                ? 'linear-gradient(90deg, #38bdf8 0%, #22c55e 100%)'
+                : 'linear-gradient(90deg, #0284c7 0%, #38bdf8 60%, #fb923c 100%)',
+            }}
+          />
         </div>
 
-        <div className="flex flex-col items-center gap-2 text-center w-full">
-          <p className="font-display font-bold text-lg sm:text-xl tracking-[0.28em] text-slate-100 uppercase">
-            {ready ? 'ARÉNA PŘIPRAVENA' : 'ČEKEJ PIČO'}
-          </p>
-          <p className="font-mono-num text-[11px] sm:text-xs tracking-[0.22em] text-sky-300/85 uppercase">
-            {ready ? 'ZVUKY A MODELY NAČTENY' : detail}
-          </p>
-
-          {pct !== null && (
-            <div className="mt-1 w-full max-w-[240px] flex flex-col items-center gap-1">
-              <div className="w-full h-1.5 rounded-full bg-slate-800/90 overflow-hidden border border-slate-700/60">
-                <div
-                  className="h-full rounded-full transition-all duration-150"
-                  style={{
-                    width: `${pct}%`,
-                    background: ready
-                      ? 'linear-gradient(90deg, #38bdf8 0%, #22c55e 100%)'
-                      : 'linear-gradient(90deg, #0284c7 0%, #38bdf8 60%, #fb923c 100%)',
-                  }}
-                />
-              </div>
-              <span className="font-mono-num text-[10px] tracking-[0.18em] text-slate-400">
-                {pct}%
-              </span>
-            </div>
-          )}
-
-          {ready ? (
-            <div className="mt-3 flex flex-col items-center gap-2">
-              <button
-                type="button"
-                data-testid="enter-lobby-btn"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onEnterLobby?.();
-                }}
-                className="min-w-[14rem] px-7 py-3 rounded-md font-display font-bold text-sm sm:text-base tracking-[0.18em] uppercase text-slate-950 transition-transform active:scale-[0.98] cursor-pointer"
-                style={{
-                  background: 'linear-gradient(135deg, #38bdf8 0%, #0ea5e9 55%, #0284c7 100%)',
-                  boxShadow:
-                    '0 0 0 2px rgba(255,255,255,0.38), 0 10px 30px rgba(14, 165, 233, 0.48), inset 0 1px 0 rgba(255,255,255,0.5)',
-                }}
-              >
-                VSTOUPIT DO LOBBY
-              </button>
-              <span className="font-mono-num text-[10px] tracking-[0.16em] text-slate-400/85 uppercase">
-                Klikni nebo stiskni Enter · Zapne hudbu a hlasy
-              </span>
-            </div>
-          ) : (
-            <div className="mt-2 flex items-center gap-1" aria-hidden="true">
-              <span className="ez-load-dot" />
-              <span className="ez-load-dot ez-load-dot--2" />
-              <span className="ez-load-dot ez-load-dot--3" />
-            </div>
-          )}
-        </div>
+        <button
+          type="button"
+          data-testid="enter-lobby-btn"
+          disabled={!ready}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (ready) onEnterLobby?.();
+          }}
+          className="mt-5 min-w-[14rem] px-8 py-3.5 rounded-md font-display font-bold text-base tracking-[0.2em] uppercase text-slate-950 transition-transform active:scale-[0.98] disabled:opacity-40 disabled:cursor-default cursor-pointer"
+          style={{
+            background: 'linear-gradient(135deg, #38bdf8 0%, #0ea5e9 55%, #0284c7 100%)',
+            boxShadow: ready
+              ? '0 0 0 2px rgba(255,255,255,0.38), 0 10px 30px rgba(14, 165, 233, 0.48), inset 0 1px 0 rgba(255,255,255,0.5)'
+              : 'none',
+          }}
+        >
+          VSTOUPIT
+        </button>
       </div>
     </div>
   );

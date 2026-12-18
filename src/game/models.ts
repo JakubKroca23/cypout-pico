@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { WEAPONS, type ClassKey, type LootType, type RectObstacle, type WeaponKey } from './types';
+import { FLASHLIGHTS, WEAPONS, type ClassKey, type FlashlightLevel, type LootType, type RectObstacle, type WeaponKey } from './types';
 import type { ProceduralTextureSet } from './textures';
 import { createHoloBeaconMaterial } from './shaders';
 import {
@@ -17,7 +17,9 @@ export interface SoldierRig {
   leftLeg: THREE.Object3D;
   rightLeg: THREE.Object3D;
   weaponPivot: THREE.Group;
+  supportArm?: THREE.Group;
   weaponMeshes: Record<WeaponKey, THREE.Group>;
+  muzzleOffsets: Record<WeaponKey, THREE.Vector3>;
   muzzleFlash: THREE.Mesh;
   shieldDome: THREE.Mesh;
   reviveRing: THREE.Mesh;
@@ -118,6 +120,20 @@ function buildWeaponSubmodel(key: WeaponKey): THREE.Group {
   const olive = mat(WPN.olive);
   const glass = mat(WPN.glass);
   const brass = mat(WPN.brass);
+
+  if (key === 'molotov') {
+    wcyl(g, olive, 0.075, 0.075, 0.24, 0.12, 0.04, 0);
+    wcyl(g, olive, 0.034, 0.045, 0.11, 0.28, 0.04, 0);
+    wbox(g, tan, 0.07, 0.05, 0.045, 0.34, 0.05, 0);
+    return g;
+  }
+  if (key === 'flamethrower') {
+    wcyl(g, olive, 0.10, 0.10, 0.48, 0.03, -0.02, 0);
+    wbox(g, steel, 0.45, 0.13, 0.13, 0.25, 0.10, 0);
+    wcyl(g, blued, 0.05, 0.04, 0.35, 0.62, 0.10, 0);
+    wbox(g, polymer, 0.08, 0.17, 0.075, 0.27, -0.035, 0);
+    return g;
+  }
 
   if (key === 'rpg') {
     wcyl(g, olive, 0.07, 0.07, 1.28, 0.28, 0.05, 0);
@@ -378,6 +394,21 @@ function attachClassIdentityMeshes(
   }
 }
 
+/** Centered, size-normalized weapon for the lobby showcase. */
+export function createShowcaseWeapon(key: WeaponKey): THREE.Group {
+  const raw = buildWeaponSubmodel(key);
+  raw.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(raw);
+  const center = box.getCenter(new THREE.Vector3());
+  const size = box.getSize(new THREE.Vector3());
+  const maxDim = Math.max(size.x, size.y, size.z, 0.001);
+  raw.position.sub(center);
+  const wrap = new THREE.Group();
+  wrap.add(raw);
+  wrap.scale.setScalar(1.7 / maxDim);
+  return wrap;
+}
+
 function attachSoldierFxAndWeapons(
   root: THREE.Group,
   bodyPivot: THREE.Group,
@@ -389,6 +420,7 @@ function attachSoldierFxAndWeapons(
 ): Pick<
   SoldierRig,
   | 'weaponMeshes'
+  | 'muzzleOffsets'
   | 'muzzleFlash'
   | 'shieldDome'
   | 'reviveRing'
@@ -399,10 +431,16 @@ function attachSoldierFxAndWeapons(
   | 'armorBarBg'
   | 'hpBarGroup'
 > {
-  const weaponKeys: WeaponKey[] = ['fists', 'm4a1', 'ak74', 'shotgun', 'smg', 'dmr', 'm249', 'rpg', 'g18'];
+  const weaponKeys = Object.keys(WEAPONS) as WeaponKey[];
   const weaponMeshes = {} as Record<WeaponKey, THREE.Group>;
+  const muzzleOffsets = {} as Record<WeaponKey, THREE.Vector3>;
+  const bounds = new THREE.Box3();
   for (const wk of weaponKeys) {
     const wm = buildWeaponSubmodel(wk);
+    bounds.setFromObject(wm);
+    muzzleOffsets[wk] = bounds.isEmpty()
+      ? new THREE.Vector3()
+      : new THREE.Vector3(bounds.max.x, THREE.MathUtils.lerp(bounds.min.y, bounds.max.y, 0.74), (bounds.min.z + bounds.max.z) * 0.5);
     wm.visible = false;
     weaponPivot.add(wm);
     weaponMeshes[wk] = wm;
@@ -415,7 +453,7 @@ function attachSoldierFxAndWeapons(
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
-  const muzzleFlash = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.85, 7), muzzleMat);
+  const muzzleFlash = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.46, 7).translate(0, 0.19, 0), muzzleMat);
   muzzleFlash.rotation.z = -Math.PI / 2;
   muzzleFlash.position.set(1.05, 0.04, 0);
   muzzleFlash.visible = false;
@@ -523,6 +561,7 @@ function attachSoldierFxAndWeapons(
 
   return {
     weaponMeshes,
+    muzzleOffsets,
     muzzleFlash,
     shieldDome,
     reviveRing,
@@ -762,6 +801,7 @@ export function createSoldierModel(
     leftLeg,
     rightLeg,
     weaponPivot,
+    supportArm: leftArmGroup,
     torsoMat,
     ...fx,
   };
@@ -985,7 +1025,7 @@ export function createBarrelMesh(obs: RectObstacle, castShadow: boolean): Obstac
   return { group, primaryMat };
 }
 
-function lootLabelText(type: LootType, weaponKey?: WeaponKey): string {
+function lootLabelText(type: LootType, weaponKey?: WeaponKey, flashlightLevel: FlashlightLevel = 2): string {
   switch (type) {
     case 'medkit':
       return 'LÉKÁRNA';
@@ -995,8 +1035,8 @@ function lootLabelText(type: LootType, weaponKey?: WeaponKey): string {
       return 'NÁBOJE';
     case 'grenade':
       return 'GRANÁT';
-    case 'scope':
-      return 'OPTIKA';
+    case 'flashlight':
+      return `BATERKA ${FLASHLIGHTS[flashlightLevel].range} m`;
     case 'stim':
       return 'ENERGÁČ';
     case 'supply':
@@ -1066,7 +1106,7 @@ function createLootLabelSprite(text: string, colorHex: string): THREE.Sprite {
 /**
  * Glowing Holographic 3D Loot Pickups matching the reference concept
  */
-export function createLootMesh(type: LootType, weaponKey?: WeaponKey): LootMeshBundle {
+export function createLootMesh(type: LootType, weaponKey?: WeaponKey, flashlightLevel: FlashlightLevel = 2): LootMeshBundle {
   const group = new THREE.Group();
 
   const colorHex =
@@ -1078,8 +1118,8 @@ export function createLootMesh(type: LootType, weaponKey?: WeaponKey): LootMeshB
           ? '#fb923c'
           : type === 'grenade'
             ? '#f87171'
-            : type === 'scope'
-              ? '#a855f7'
+            : type === 'flashlight'
+              ? FLASHLIGHTS[flashlightLevel].color
               : type === 'stim'
                 ? '#a3e635'
                 : type === 'supply'
@@ -1097,7 +1137,7 @@ export function createLootMesh(type: LootType, weaponKey?: WeaponKey): LootMeshB
   beacon.position.y = 0.035;
   group.add(beacon);
 
-  const label = createLootLabelSprite(lootLabelText(type, weaponKey), colorHex);
+  const label = createLootLabelSprite(lootLabelText(type, weaponKey, flashlightLevel), colorHex);
   group.add(label);
 
   // Tall vertical flare pillar on rare Kontraband supply crates so squads contest them
@@ -1173,11 +1213,12 @@ export function createLootMesh(type: LootType, weaponKey?: WeaponKey): LootMeshB
     const pin = new THREE.Mesh(new THREE.TorusGeometry(0.035, 0.008, 6, 10), WPN.brass);
     pin.position.set(0.04, 0.24, 0.04);
     iconGroup.add(body, collar, spoon, pin);
-  } else if (type === 'scope') {
-    wcyl(iconGroup, WPN.blued, 0.07, 0.08, 0.42, 0, 0.04, 0);
-    wcyl(iconGroup, WPN.glass, 0.075, 0.07, 0.06, 0.2, 0.04, 0);
-    wcyl(iconGroup, WPN.glass, 0.055, 0.05, 0.05, -0.2, 0.04, 0);
-    wbox(iconGroup, WPN.polymer, 0.12, 0.08, 0.08, 0, -0.04, 0);
+  } else if (type === 'flashlight') {
+    const accent = new THREE.MeshStandardMaterial({ color: colorHex, emissive: colorHex, emissiveIntensity: 0.35 });
+    wcyl(iconGroup, WPN.polymer, 0.075, 0.075, 0.36, -0.055, 0, 0);
+    wcyl(iconGroup, WPN.blued, 0.125, 0.08, 0.16, 0.175, 0, 0);
+    wcyl(iconGroup, accent, 0.092, 0.092, 0.022, 0.262, 0, 0);
+    wbox(iconGroup, accent, 0.065, 0.025, 0.047, -0.07, 0.077, 0);
   } else if (type === 'stim') {
     const canMat = new THREE.MeshStandardMaterial({
       color: 0x84cc16,

@@ -48,6 +48,18 @@ export const WeaponSilhouette: React.FC<{ weapon: WeaponKey; className?: string 
           <path d="M4 10l8 2h44l9-5 11 6-11 6-9-5H41v8h-4v-8h-9v6h-4v-6H12l-8 2v-6z" />
         </svg>
       );
+    case 'molotov':
+      return (
+        <svg viewBox="0 0 80 28" fill="currentColor" className={className} aria-hidden="true">
+          <path d="M37 5h6v5l5 4v11H32V14l5-4zM43 3l7-2 2 4-9 2z" />
+        </svg>
+      );
+    case 'flamethrower':
+      return (
+        <svg viewBox="0 0 80 28" fill="currentColor" className={className} aria-hidden="true">
+          <path d="M12 9h53v4H47v4h-8v7h-5v-7H12zm3 10h15v6H15zM68 13l8-5-3 5 4 4z" />
+        </svg>
+      );
     case 'fists':
       return (
         <svg viewBox="0 0 80 28" fill="none" stroke="currentColor" strokeWidth="2" className={className} aria-hidden="true">
@@ -211,16 +223,6 @@ export const AutoFireIcon: React.FC<{ className?: string }> = ({ className = 'w-
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={className} aria-hidden="true">
     <circle cx="12" cy="12" r="7" />
     <circle cx="12" cy="12" r="2" fill="currentColor" />
-    <path d="M12 2v3M12 19v3M2 12h3M19 12h3" strokeLinecap="round" />
-  </svg>
-);
-
-/** ADS / optic zoom glyph. */
-export const AdsIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={className} aria-hidden="true">
-    <circle cx="12" cy="12" r="8" />
-    <circle cx="12" cy="12" r="4.5" />
-    <circle cx="12" cy="12" r="1.4" fill="currentColor" />
     <path d="M12 2v3M12 19v3M2 12h3M19 12h3" strokeLinecap="round" />
   </svg>
 );

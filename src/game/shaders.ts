@@ -6,9 +6,11 @@ export interface WetGroundUniforms {
   uStormRadius: { value: number };
   uPlayerPos: { value: THREE.Vector2 };
   uAimDir: { value: THREE.Vector2 };
-  uConeCos: { value: number };
-  uConeRange: { value: number };
   uNearRadius: { value: number };
+  uBeamRange: { value: number };
+  uHalfCone: { value: number };
+  uBeamStrength: { value: number };
+  uRayDistTex: { value: THREE.DataTexture };
   uDarknessStrength: { value: number };
   uUavActive: { value: number };
   /** World-space camera position for wet-asphalt Fresnel reflections. */
@@ -17,22 +19,36 @@ export interface WetGroundUniforms {
   uWetBoost: { value: number };
 }
 
+export const RAY_DIST_TEX_SIZE = 256;
+
 /**
  * Extends a PBR MeshStandardMaterial via onBeforeCompile to render:
- * 1) Tactical night fog-of-war darkness (only lit within close awareness radius & flashlight beam)
+ * 1) 360° raytraced night visibility & flashlight surface bounce with crisp obstacle shadows
  * 2) Animated concentric raindrop ripples shimmering inside glossy wet puddles
  * 3) Fiery glowing crimson storm ground reflection near & outside the storm perimeter
  */
 export function applyWetAsphaltShader(material: THREE.MeshStandardMaterial): WetGroundUniforms {
+  const initRayData = new Uint8Array(RAY_DIST_TEX_SIZE * 4);
+  initRayData.fill(255);
+  const rayDistTex = new THREE.DataTexture(initRayData, RAY_DIST_TEX_SIZE, 1, THREE.RGBAFormat);
+  rayDistTex.wrapS = THREE.RepeatWrapping;
+  rayDistTex.wrapT = THREE.ClampToEdgeWrapping;
+  rayDistTex.minFilter = THREE.LinearFilter;
+  rayDistTex.magFilter = THREE.LinearFilter;
+  rayDistTex.generateMipmaps = false;
+  rayDistTex.needsUpdate = true;
+
   const uniforms: WetGroundUniforms = {
     uTime: { value: 0 },
     uStormCenter: { value: new THREE.Vector2(0, 0) },
     uStormRadius: { value: 55 },
     uPlayerPos: { value: new THREE.Vector2(0, 0) },
     uAimDir: { value: new THREE.Vector2(1, 0) },
-    uConeCos: { value: 0.85 },
-    uConeRange: { value: 26 },
-    uNearRadius: { value: 6.35 },
+    uNearRadius: { value: 4.4 },
+    uBeamRange: { value: 18 },
+    uHalfCone: { value: 0.50 },
+    uBeamStrength: { value: 1.0 },
+    uRayDistTex: { value: rayDistTex },
     uDarknessStrength: { value: 0.0 },
     uUavActive: { value: 0.0 },
     uCameraPos: { value: new THREE.Vector3(0, 20, 20) },
@@ -45,9 +61,11 @@ export function applyWetAsphaltShader(material: THREE.MeshStandardMaterial): Wet
     shader.uniforms.uStormRadius = uniforms.uStormRadius;
     shader.uniforms.uPlayerPos = uniforms.uPlayerPos;
     shader.uniforms.uAimDir = uniforms.uAimDir;
-    shader.uniforms.uConeCos = uniforms.uConeCos;
-    shader.uniforms.uConeRange = uniforms.uConeRange;
     shader.uniforms.uNearRadius = uniforms.uNearRadius;
+    shader.uniforms.uBeamRange = uniforms.uBeamRange;
+    shader.uniforms.uHalfCone = uniforms.uHalfCone;
+    shader.uniforms.uBeamStrength = uniforms.uBeamStrength;
+    shader.uniforms.uRayDistTex = uniforms.uRayDistTex;
     shader.uniforms.uDarknessStrength = uniforms.uDarknessStrength;
     shader.uniforms.uUavActive = uniforms.uUavActive;
     shader.uniforms.uCameraPos = uniforms.uCameraPos;
@@ -74,9 +92,11 @@ export function applyWetAsphaltShader(material: THREE.MeshStandardMaterial): Wet
         uniform float uStormRadius;
         uniform vec2 uPlayerPos;
         uniform vec2 uAimDir;
-        uniform float uConeCos;
-        uniform float uConeRange;
         uniform float uNearRadius;
+        uniform float uBeamRange;
+        uniform float uHalfCone;
+        uniform float uBeamStrength;
+        uniform sampler2D uRayDistTex;
         uniform float uDarknessStrength;
         uniform float uUavActive;
         uniform vec3 uCameraPos;
@@ -88,39 +108,40 @@ export function applyWetAsphaltShader(material: THREE.MeshStandardMaterial): Wet
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
-        // Compute silky Gaussian personal aura + dazzling multi-zone tactical flashlight beam
         vec2 toFrag = vWorldPos.xz - uPlayerPos;
         float fragDist = length(toFrag);
-        vec2 aimNorm = normalize(uAimDir);
-        vec2 fragDir = fragDist > 0.001 ? toFrag / fragDist : aimNorm;
-        float aimDot = dot(fragDir, aimNorm);
+        vec2 aimNorm = normalize(uAimDir + vec2(1e-5, 0.0));
+        vec2 fragDir = fragDist > 0.001 ? (toFrag / fragDist) : aimNorm;
+        float cosRel = clamp(dot(fragDir, aimNorm), -1.0, 1.0);
+        float sinRel = fragDir.y * aimNorm.x - fragDir.x * aimNorm.y;
+        float relAng = atan(sinRel, cosRel);
+        float rayU = (relAng + 3.14159265) / 6.28318530;
 
-        // Smooth organic personal aura (matches gameplay near-radius; soft edge, no hard ring)
-        float nearCore = exp(-pow(fragDist / max(0.5, uNearRadius * 0.58), 1.9));
-        float nearHalo = exp(-pow(fragDist / max(0.5, uNearRadius * 1.18), 2.35)) * 0.42;
-        float nearVis = clamp(nearCore + nearHalo, 0.0, 1.0);
+        // 3-tap soft-penumbra 360° raytraced shadow lookup (stops cleanly at walls/cover)
+        float dL = texture2D(uRayDistTex, vec2(rayU - 0.0032, 0.5)).r;
+        float dC = texture2D(uRayDistTex, vec2(rayU, 0.5)).r;
+        float dR = texture2D(uRayDistTex, vec2(rayU + 0.0032, 0.5)).r;
+        float rayMaxDist = (dL * 0.25 + dC * 0.5 + dR * 0.25) * max(1.0, uBeamRange);
+        float rayOcc = 1.0 - smoothstep(rayMaxDist - 0.35, rayMaxDist + 0.45, fragDist);
 
-        // Flashlight: soft peripheral spill + hard main beam + central hotspot
-        float distNorm = fragDist / max(1.0, uConeRange);
-        float coneDistFade = exp(-pow(distNorm * 1.05, 2.15)) * (1.0 - smoothstep(0.82, 1.12, distNorm));
-        // Peripheral spill sits outside the hard cone cos so flanks get a faint read
-        float coneSpillAng = smoothstep(uConeCos - 0.20, uConeCos - 0.02, aimDot);
-        float coneMainAng = smoothstep(uConeCos - 0.035, uConeCos + 0.09, aimDot);
-        float coneHotAng = smoothstep(uConeCos + 0.03, min(0.9985, uConeCos + 0.20), aimDot);
+        // Smooth raytraced close-awareness pool (never bleeds behind walls)
+        float nearCore = exp(-pow(fragDist / max(0.5, uNearRadius * 0.72), 1.85));
+        float nearHalo = exp(-pow(fragDist / max(0.5, uNearRadius * 1.32), 2.25)) * 0.45;
+        float nearVis = clamp(nearCore + nearHalo, 0.0, 1.0) * rayOcc;
 
-        float periDistCap = 1.0 - smoothstep(0.52, 0.78, distNorm);
-        float coneSpill = coneSpillAng * coneDistFade * periDistCap * 0.48;
-        float coneMain = coneMainAng * coneDistFade;
-        float invSq = 1.0 / (0.22 + distNorm * distNorm * 4.2);
-        float coneHotspot = coneHotAng * coneDistFade * clamp(invSq * 0.58, 0.0, 1.7);
-        float coneVis = clamp(max(coneSpill, coneMain), 0.0, 1.0);
+        // Optical flashlight ground bounce: bright inner hotspot + smooth wide spill, raytraced
+        float absAng = abs(relAng);
+        float hotCone = 1.0 - smoothstep(uHalfCone * 0.10, uHalfCone * 0.72, absAng);
+        float spillCone = 1.0 - smoothstep(uHalfCone * 0.48, uHalfCone * 1.30, absAng);
+        float radialHot = (1.0 - smoothstep(uBeamRange * 0.16, uBeamRange * 1.02, fragDist))
+          / (1.0 + fragDist * fragDist * 0.0042);
+        float radialSpill = (1.0 - smoothstep(uBeamRange * 0.08, uBeamRange * 0.80, fragDist))
+          / (1.0 + fragDist * fragDist * 0.0095);
+        float beamHot = hotCone * radialHot * rayOcc * uBeamStrength;
+        float beamSpill = spillCone * radialSpill * rayOcc * uBeamStrength;
+        float beamVis = clamp(beamHot * 0.90 + beamSpill * 0.45, 0.0, 1.0);
 
-        // Smooth blend of near aura & flashlight beam into deep tactical night
-        float visFactor = clamp(1.0 - (1.0 - nearVis) * (1.0 - coneVis), 0.0, 1.0);
-        float lightMask = mix(1.0, mix(0.010, 1.0, smoothstep(0.0, 0.92, visFactor)), uDarknessStrength);
-
-        // True tactical night darkness outside player aura & flashlight beam
-        diffuseColor.rgb *= lightMask;
+        float visFactor = mix(1.0, clamp(nearVis * 0.82 + beamVis, 0.0, 1.0), uDarknessStrength);
 
         // Wet puddle specular & asphalt micro-grain glint (uWetBoost for station maps)
         float wetBoost = max(0.5, uWetBoost);
@@ -135,7 +156,6 @@ export function applyWetAsphaltShader(material: THREE.MeshStandardMaterial): Wet
         vec3 viewDir = normalize(uCameraPos - vWorldPos);
         float grazing = pow(1.0 - clamp(abs(viewDir.y), 0.0, 1.0), 3.0);
         float fresnelSheen = grazing * wetness * (0.22 + 0.78 * puddleMask);
-        float beamAng = atan(fragDir.y * aimNorm.x - fragDir.x * aimNorm.y, aimDot);
         vec2 rainCell = floor(vWorldPos.xz * 7.0);
         vec2 rainLocal = fract(vWorldPos.xz * 7.0) - 0.5;
         float cellSeed = fract(sin(dot(rainCell, vec2(12.9898, 78.233))) * 43758.5453);
@@ -148,26 +168,15 @@ export function applyWetAsphaltShader(material: THREE.MeshStandardMaterial): Wet
           puddleMask *
           wetness *
           visFactor;
-        // Long anisotropic specular streak that follows the flashlight beam on wet ground.
-        float streakMask = pow(max(0.0, 1.0 - abs(beamAng) * 2.2), 18.0);
-        float beamRefl = streakMask * smoothstep(0.25, 0.9, wetness) * coneMain * (0.45 + grazing * 0.8);
-
-        // Dazzling warm-white incandescent LED hotspot + cool optical spill + soft personal light pool
-        vec3 hotCol = vec3(1.0, 0.94, 0.80);
-        vec3 beamCol = vec3(0.45, 0.68, 0.92);
-        vec3 nearCol = vec3(0.20, 0.30, 0.42);
-        float beamRay = 0.78 + 0.22 * sin(beamAng * 34.0 + uTime * 1.5) * cos(beamAng * 13.0 - uTime * 0.9);
-        float beamWave = 0.86 + 0.14 * sin(fragDist * 1.9 - uTime * 3.1);
-        float hotBoost = 1.0 + 0.06 * sin(uTime * 13.0);
+        vec3 beamTint = mix(vec3(0.80, 0.90, 1.0), vec3(1.0, 0.96, 0.87), hotCone);
+        // Surface-albedo-modulated light bounce (lights real asphalt cracks & puddles, never flat paint)
+        totalEmissiveRadiance += diffuseColor.rgb * beamTint * (beamHot * 0.52 + beamSpill * 0.22) * (1.0 + wetness * 0.50) * uDarknessStrength;
+        totalEmissiveRadiance += diffuseColor.rgb * vec3(0.74, 0.85, 1.0) * nearVis * (0.26 + wetness * 0.22) * uDarknessStrength;
+        totalEmissiveRadiance += beamTint * (glint * 0.16 + puddleMask * wetness * 0.20) * beamVis * uDarknessStrength;
         totalEmissiveRadiance += vec3(0.03, 0.055, 0.09) * wetness * 0.45 * visFactor * uDarknessStrength;
         totalEmissiveRadiance += vec3(0.55, 0.72, 0.85) * mirrorSheen * (0.55 + 0.45 * uDarknessStrength);
-        totalEmissiveRadiance += vec3(0.48, 0.66, 0.88) * fresnelSheen * (0.22 + coneVis * 0.55) * uDarknessStrength;
-        totalEmissiveRadiance += vec3(0.60, 0.78, 1.0) * rippleRefl * (0.18 + coneVis * 0.55);
-        totalEmissiveRadiance += vec3(0.72, 0.86, 1.0) * beamRefl * uDarknessStrength;
-        totalEmissiveRadiance += hotCol * coneHotspot * (0.72 + wetness * 1.55 + glint * 0.95) * beamWave * hotBoost * uDarknessStrength;
-        totalEmissiveRadiance += beamCol * coneMain * (0.34 + wetness * 0.85 + glint * 0.55) * beamRay * uDarknessStrength;
-        totalEmissiveRadiance += vec3(0.55, 0.72, 0.95) * coneSpill * (0.12 + wetness * 0.36) * uDarknessStrength;
-        totalEmissiveRadiance += nearCol * nearVis * (0.22 + wetness * 0.40 + glint * 0.16) * uDarknessStrength;
+        totalEmissiveRadiance += vec3(0.48, 0.66, 0.88) * fresnelSheen * 0.22 * visFactor;
+        totalEmissiveRadiance += vec3(0.60, 0.78, 1.0) * rippleRefl * 0.18;
 
         // Fiery red-orange electrical storm reflection on wet asphalt (visible even through darkness!)
         float stormDist = length(vWorldPos.xz - uStormCenter);
@@ -179,7 +188,7 @@ export function applyWetAsphaltShader(material: THREE.MeshStandardMaterial): Wet
         totalEmissiveRadiance += stormCol * (stormEdgeGlow * (0.55 + wetness * 0.95) + outsideGlow) * pulse;`,
       );
   };
-  material.customProgramCacheKey = () => 'wet_asphalt_pbr_fow_v8_reflections';
+  material.customProgramCacheKey = () => 'wet_asphalt_pbr_spotlight_v9';
   return uniforms;
 }
 

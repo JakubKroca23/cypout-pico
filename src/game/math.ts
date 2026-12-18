@@ -220,6 +220,106 @@ export function computeConeRaycastPointsXZ(
 }
 
 /**
+ * Raytraces 360° around (ox, oz) relative to `aimAngle` and writes normalized
+ * hit distances into an RGBA Uint8Array (1D texture) plus raw distances in meters.
+ * Bin `i` corresponds to relative angle `-PI + (2 * PI * (i + 0.5)) / rayCount`,
+ * so `u = 0.5` points straight along `aimAngle` and wraps cleanly across `-PI/+PI`.
+ */
+export function fillRaytraced360DistancesXZ(
+  ox: number,
+  oz: number,
+  aimAngle: number,
+  maxRange: number,
+  obstacles: RectObstacle[],
+  outMeters: Float32Array,
+  outRgba?: Uint8Array,
+  visionOnly = true,
+): void {
+  const rayCount = outMeters.length;
+  if (rayCount <= 0) return;
+
+  const nearbySegs: [number, number, number, number][] = [];
+  const pad = maxRange + 2;
+  for (let i = 0; i < obstacles.length; i++) {
+    const o = obstacles[i];
+    if (o.destroyed) continue;
+    if (visionOnly && !o.blocksVision) continue;
+    if (o.minX > ox + pad || o.maxX < ox - pad || o.minZ > oz + pad || o.maxZ < oz - pad) continue;
+    for (let s = 0; s < o.segments.length; s++) {
+      nearbySegs.push(o.segments[s]);
+    }
+  }
+
+  const invRange = maxRange > 0.001 ? 1 / maxRange : 0;
+  const twoPi = Math.PI * 2;
+  for (let i = 0; i < rayCount; i++) {
+    const relAng = -Math.PI + (twoPi * (i + 0.5)) / rayCount;
+    const a = aimAngle + relAng;
+    const dx = Math.cos(a);
+    const dz = Math.sin(a);
+    let closest = maxRange;
+    for (let s = 0; s < nearbySegs.length; s++) {
+      const seg = nearbySegs[s];
+      const t = raySegmentIntersect2D(ox, oz, dx, dz, seg[0], seg[1], seg[2], seg[3]);
+      if (t !== null && t < closest) closest = t;
+    }
+    outMeters[i] = closest;
+    if (outRgba) {
+      const norm = Math.max(0, Math.min(255, Math.round(closest * invRange * 255)));
+      const idx = i * 4;
+      outRgba[idx] = norm;
+      outRgba[idx + 1] = norm;
+      outRgba[idx + 2] = norm;
+      outRgba[idx + 3] = 255;
+    }
+  }
+}
+
+/**
+ * Raytraces an angular firing sector `[-halfAngle, +halfAngle]` around `aimAngle`
+ * out to `maxRange` and writes hit distances in meters into `outMeters`.
+ */
+export function fillRaytracedSectorDistancesXZ(
+  ox: number,
+  oz: number,
+  aimAngle: number,
+  halfAngle: number,
+  maxRange: number,
+  obstacles: RectObstacle[],
+  outMeters: Float32Array,
+  visionOnly = false,
+): void {
+  const count = outMeters.length;
+  if (count <= 0) return;
+
+  const nearbySegs: [number, number, number, number][] = [];
+  const pad = maxRange + 2;
+  for (let i = 0; i < obstacles.length; i++) {
+    const o = obstacles[i];
+    if (o.destroyed) continue;
+    if (visionOnly && !o.blocksVision) continue;
+    if (o.minX > ox + pad || o.maxX < ox - pad || o.minZ > oz + pad || o.maxZ < oz - pad) continue;
+    for (let s = 0; s < o.segments.length; s++) {
+      nearbySegs.push(o.segments[s]);
+    }
+  }
+
+  const denom = Math.max(1, count - 1);
+  for (let i = 0; i < count; i++) {
+    const a = aimAngle - halfAngle + (halfAngle * 2 * i) / denom;
+    const dx = Math.cos(a);
+    const dz = Math.sin(a);
+    let closest = maxRange;
+    for (let s = 0; s < nearbySegs.length; s++) {
+      const seg = nearbySegs[s];
+      const t = raySegmentIntersect2D(ox, oz, dx, dz, seg[0], seg[1], seg[2], seg[3]);
+      if (t !== null && t < closest) closest = t;
+    }
+    outMeters[i] = closest;
+  }
+}
+
+/**
  * Smoothly rotates camera yaw to follow the player's facing angle once
  * the player looks beyond a forward deadzone cone, capped to a comfortable
  * max angular speed so looking around corners feels steady and natural.

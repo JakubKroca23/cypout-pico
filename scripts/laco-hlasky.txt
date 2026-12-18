@@ -1,0 +1,105 @@
+Laco Horváth — hlášky k úpravě
+
+Přepisuj jen text pod klíčem. Klíč (lobby-1 a podobně) nech, ať vím, která hláška to je.
+Řádky s # jsou poznámky, ty nemaž.
+Až budeš hotový, napiš mi to v chatu.
+
+# Kdy to hra řekne: výběr postavy v lobby
+[lobby-1]
+Joooj more, čau čávo! Co čumíš jak na výlohu, ber Laca z Hrušova!
+
+[lobby-2]
+Tož hej more, nemáš cigo? Klikni na mě šak, Laco má rajón v malíku!
+
+[lobby-3]
+Zlatý řetěz, čistý kšeft a em čtyřka more — nikdo tu nemá větší šmrnc!
+
+# Kdy to hra řekne: start zápasu
+[start-1]
+Joooj jedem more! Laco bere flek, držte se za mnou vy čávo!
+
+[start-2]
+Em čtyřka v ruce, hodinky se blýskaj more — kdo nemá cigo, ať zdrhá!
+
+# Kdy to hra řekne: zabití
+[kill-1]
+Čau bambíno more! Laco tě vyřídil jak nic, čistý kšeft!
+
+[kill-2]
+Joooj, viděl si tu ránu more?! Takhle se to hraje v Ostravě, šak!
+
+[kill-3]
+A máš padla čávo! Příště nelez Lacovi do rajónu, ty vole!
+
+# Kdy to hra řekne: schopnost More
+[ability-1]
+More jedu! Štít tvrdej jak můj zlatej řetěz, přes Laca neprojdeš!
+
+[ability-2]
+Tož teď si to zkus more, Laco je dneska z oceli, šak!
+
+# Kdy to hra řekne: sestřelený na zem
+[downed-1]
+Joooj au more, ležím na zemi! Zvedám se sám, Laco přece nechcípne!
+
+# Kdy to hra řekne: smrt
+[death-1]
+Do piči more, taková smůla — to si s nima Laco ještě vyřídí!
+
+# Kdy to hra řekne: výhra
+[win-1]
+Joooj more, rajón je náš! Dneska platí Laco rundu pro celej Hrušov!
+
+# Kdy to hra řekne: prohra
+[lose-1]
+Tož kurva more, tohle nepočítám, příště jim ukážu zač je toho loket!
+
+# Kdy to hra řekne: zóna se stahuje
+[zone-1]
+Zóna leze jak voda do sklepa more! Padej z fleku čávo!
+
+# Kdy to hra řekne: sebrání předmětu
+[pickup-1]
+Joooj hele more, parádní kousek — to si Laco hned schová do kapsy!
+
+# Kdy to hra řekne: hození granátu
+[grenade-1]
+Chytej dárek od Laca more! Granát letí jak ohňostroj na Silvestra!
+
+[grenade-2]
+Bum čávo! Uhněte z cesty more, Laco hází bombu!
+
+# Kdy to hra řekne: léčení
+[heal-1]
+Chvilku more, jen se přelepím a jedu dál, šak to nic není!
+
+[heal-2]
+Laco se oklepe jak nic more, jeden škrábanec mě nezastaví!
+
+# Kdy to hra řekne: přebíjení
+[reload-1]
+Přebíjím more, kryj mě chvíli čávo!
+
+[reload-2]
+Došly patrony more, vteřinku šak, už láduju nový!
+
+# Kdy to hra řekne: oživení parťáka
+[revive-1]
+Vstávej čávo! Laco tě tahá nahoru, tady se neleží more!
+
+[revive-2]
+Zvedej se more, šak jsme jedna parta, jedem dál!
+
+# Kdy to hra řekne: dostal zásah
+[hurt-1]
+Au more! Kdo po mně pálí?! Počkej až tě Laco chytne!
+
+[hurt-2]
+Joooj kurva more, málem mi odřel řetěz! To si odskáčeš!
+
+# Kdy to hra řekne: provokace
+[taunt-1]
+Vylez čávo, nebo se bojíš Laca z Hrušova more?!
+
+[taunt-2]
+Kde se schováváš more?! Pojď ven na flek, Laco čeká!

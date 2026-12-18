@@ -17,6 +17,7 @@ export interface ProceduralTextureSet {
   bloodTexture: THREE.CanvasTexture;
   rubbleTexture: THREE.CanvasTexture;
   footprintTexture: THREE.CanvasTexture;
+  flashlightLensMap: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -381,12 +382,31 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   scorchTexture.wrapT = THREE.ClampToEdgeWrapping;
 
   const [blCv, blCtx] = makeCanvas(128, 128);
-  const blG = blCtx.createRadialGradient(64, 64, 6, 64, 64, 52);
-  blG.addColorStop(0, 'rgba(112, 14, 18, 0.85)');
-  blG.addColorStop(0.65, 'rgba(84, 10, 14, 0.45)');
-  blG.addColorStop(1, 'rgba(60, 6, 10, 0)');
-  blCtx.fillStyle = blG;
-  blCtx.fillRect(0, 0, 128, 128);
+  const bloodPool = blCtx.createRadialGradient(55, 55, 3, 64, 64, 49);
+  bloodPool.addColorStop(0, 'rgba(98, 16, 23, 0.94)');
+  bloodPool.addColorStop(0.7, 'rgba(64, 5, 12, 0.88)');
+  bloodPool.addColorStop(1, 'rgba(49, 3, 9, 0.34)');
+  blCtx.fillStyle = bloodPool;
+  blCtx.beginPath();
+  for (let i = 0; i <= 88; i++) {
+    const a = i / 88 * Math.PI * 2;
+    const r = 30 + Math.sin(a * 5 + 2) * 5 + Math.cos(a * 11) * 3 + Math.sin(a * 23) * 2;
+    const x = 64 + Math.cos(a) * r;
+    const y = 64 + Math.sin(a) * r * 0.78;
+    if (i === 0) blCtx.moveTo(x, y);
+    else blCtx.lineTo(x, y);
+  }
+  blCtx.closePath();
+  blCtx.fill();
+  for (let i = 0; i < 55; i++) {
+    const a = i * 2.39996;
+    const r = 24 + (i * 13 % 34);
+    const size = 0.7 + (i * 11 % 19) * 0.18;
+    blCtx.fillStyle = i % 4 === 0 ? '#731520' : 'rgba(74, 7, 14, 0.75)';
+    blCtx.beginPath();
+    blCtx.ellipse(64 + Math.cos(a) * r, 64 + Math.sin(a) * r, size * 1.65, size, a, 0, Math.PI * 2);
+    blCtx.fill();
+  }
   const bloodTexture = track(configureTexture(blCv, true, 1, 1, 1));
   bloodTexture.wrapS = THREE.ClampToEdgeWrapping;
   bloodTexture.wrapT = THREE.ClampToEdgeWrapping;
@@ -447,6 +467,23 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   footprintTexture.wrapS = THREE.ClampToEdgeWrapping;
   footprintTexture.wrapT = THREE.ClampToEdgeWrapping;
 
+  // Optical tactical LED flashlight lens projection (bright warm hotspot + wide cool spill + vignette)
+  const [lensCv, lensCtx] = makeCanvas(256, 256);
+  lensCtx.fillStyle = '#000000';
+  lensCtx.fillRect(0, 0, 256, 256);
+  const lensGrad = lensCtx.createRadialGradient(128, 128, 6, 128, 128, 126);
+  lensGrad.addColorStop(0.0, 'rgba(255, 252, 242, 1.0)');
+  lensGrad.addColorStop(0.24, 'rgba(255, 246, 228, 0.92)');
+  lensGrad.addColorStop(0.46, 'rgba(232, 240, 255, 0.62)');
+  lensGrad.addColorStop(0.72, 'rgba(186, 212, 248, 0.28)');
+  lensGrad.addColorStop(0.92, 'rgba(148, 184, 232, 0.06)');
+  lensGrad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+  lensCtx.fillStyle = lensGrad;
+  lensCtx.fillRect(0, 0, 256, 256);
+  const flashlightLensMap = track(configureTexture(lensCv, true, 1, 1, 1));
+  flashlightLensMap.wrapS = THREE.ClampToEdgeWrapping;
+  flashlightLensMap.wrapT = THREE.ClampToEdgeWrapping;
+
   return {
     asphaltMap,
     asphaltRoughness,
@@ -464,6 +501,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     bloodTexture,
     rubbleTexture,
     footprintTexture,
+    flashlightLensMap,
     dispose: () => {
       allTextures.forEach((t) => t.dispose());
     },

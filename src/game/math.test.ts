@@ -11,6 +11,8 @@ import {
   calculateDamageImpact,
   computeConeRaycastPointsXZ,
   evaluateMatchOutcome,
+  fillRaytraced360DistancesXZ,
+  fillRaytracedSectorDistancesXZ,
   hasLineOfSightXZ,
   darknessLightFactor,
   isPointVisibleInDarkness,
@@ -29,6 +31,48 @@ import {
   updateFollowCameraYaw,
   yawRotateXZ,
 } from './math';
+import { FLASHLIGHTS, rollFlashlightLevel, type FlashlightLevel } from './types';
+
+test('flashlight loot increases night detection distance without seeing through cover', () => {
+  const wall = makeRectObstacle(1, 'container', 9, 0, 2, 4, 2.8, {
+    blocksVision: true, destructible: false, hp: 100,
+  });
+  const sees = (level: FlashlightLevel, tx: number, obstacles: typeof wall[] = []) => isPointVisibleInDarkness({
+    ox: 0, oz: 0, aimAngle: 0, tx, tz: 0, nearRadius: 4.4,
+    coneRange: FLASHLIGHTS[level].range, halfConeAngle: FLASHLIGHTS[level].halfCone, obstacles, uavActive: false,
+  });
+  assert.equal(rollFlashlightLevel(0.1), 3);
+  assert.equal(rollFlashlightLevel(0.8), 2);
+  assert.equal(sees(1, 17), true);
+  assert.equal(sees(1, 20), false);
+  assert.equal(sees(2, 20), true);
+  assert.equal(sees(2, 28), false);
+  assert.equal(sees(3, 28), true);
+  assert.equal(sees(3, 28, [wall]), false);
+});
+
+test('360° raytracing & sector range raycast stop at obstacles and wrap cleanly', () => {
+  const wall = makeRectObstacle(1, 'container', 8, 0, 2, 4, 2.8, {
+    blocksVision: true, destructible: false, hp: 100,
+  });
+  const lowBarrier = makeRectObstacle(2, 'barrier', 5, 0, 1, 3, 1.1, {
+    blocksVision: false, destructible: false, hp: 100,
+  });
+  const dists = new Float32Array(64);
+  const rgba = new Uint8Array(64 * 4);
+  fillRaytraced360DistancesXZ(0, 0, 0, 20, [wall, lowBarrier], dists, rgba, true);
+  // Center bin (index 32) aims straight ahead (+X), blocked at wall.minX = 7 (ignores non-vision-blocking lowBarrier)
+  assert.ok(dists[32] > 6.8 && dists[32] < 7.2, `Expected ~7m ahead, got ${dists[32]}`);
+  // Rear bin (index 0) aims behind (-X), unobstructed at full 20m
+  assert.equal(dists[0], 20);
+  assert.equal(rgba[0], 255);
+  assert.ok(rgba[32 * 4] < 100);
+
+  // Weapon range sector (visionOnly=false) stops at lowBarrier (x=4.5)
+  const sector = new Float32Array(11);
+  fillRaytracedSectorDistancesXZ(0, 0, 0, 0.3, 18, [wall, lowBarrier], sector, false);
+  assert.ok(sector[5] > 4.3 && sector[5] < 4.7, `Expected bullet sector hit at ~4.5m, got ${sector[5]}`);
+});
 
 test('resolveCircleRectXZ pushes overlapping circle cleanly outside obstacle', () => {
   const wall = makeRectObstacle(1, 'container', 10, 10, 4, 2, 2.8, {

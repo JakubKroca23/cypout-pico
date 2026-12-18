@@ -8,8 +8,11 @@ import {
   defaultSquadMates,
   HALF_WORLD,
   LOOT_WEAPONS,
+  PREMIUM_WEAPONS,
+  STARTER_WEAPONS,
   MAPS,
-  SCOPES,
+  FLASHLIGHTS,
+  rollFlashlightLevel,
   WEAPONS,
   WORLD_SIZE,
   isShieldClass,
@@ -25,12 +28,13 @@ import {
   type ObstacleType,
   type OffscreenMarkerHud,
   type RectObstacle,
-  type ScopeLevel,
+  type FlashlightLevel,
   type MatchMode,
   type SquadMateHud,
   type SquadMates,
   type StickVisualState,
   type TimeOfDay,
+  type TitleStep,
   type WeaponKey,
   type WeaponSlotState,
   type QualityLevel,
@@ -41,12 +45,13 @@ import {
   bulletHitsSoldierCapsule,
   calculateDamageImpact,
   clamp,
-  computeConeRaycastPointsXZ,
   damp,
   dampAngle,
   dist2D,
   distSq2D,
   evaluateMatchOutcome,
+  fillRaytraced360DistancesXZ,
+  fillRaytracedSectorDistancesXZ,
   hasLineOfSightXZ,
   darknessLightFactor,
   isPointVisibleInDarkness,
@@ -58,7 +63,6 @@ import {
   raycastObstaclesXZ,
   resolveArcadeCombatAim,
   resolveCircleRectXZ,
-  SOLDIER_CHEST_Y,
   thirdPersonOrbitPose,
   yawRotateXZ,
 } from './math';
@@ -83,10 +87,9 @@ import { TacticalAudio, triggerHaptic, type QuipKind } from './audio';
 import { createProceduralTextures, type ProceduralTextureSet } from './textures';
 import {
   applyWetAsphaltShader,
-  createAimConeMaterial,
-  createFlashlightConeMaterial,
   createSonarRippleMaterial,
   createStormWallMaterial,
+  RAY_DIST_TEX_SIZE,
   type WetGroundUniforms,
 } from './shaders';
 import {
@@ -97,6 +100,7 @@ import {
   createIndustrialYardDetails,
   createLootMesh,
   createPerimeterCompound,
+  createShowcaseWeapon,
   createSoldierModel,
   type LootMeshBundle,
   type ObstacleMeshBundle,
@@ -134,6 +138,17 @@ import { saveMatchRecord } from './records';
 // Pre-allocated zero-GC scratch objects
 const _mat4 = new THREE.Matrix4();
 const _pos = new THREE.Vector3();
+const muzzlePoint = new THREE.Vector3();
+const aimForward = new THREE.Vector3();
+const aimRight = new THREE.Vector3();
+const aimUp = new THREE.Vector3();
+const aimArmDir = new THREE.Vector3();
+const aimArmTarget = new THREE.Vector3();
+const aimWorldUp = new THREE.Vector3(0, 1, 0);
+const aimBasis = new THREE.Matrix4();
+const aimParentQuat = new THREE.Quaternion();
+const aimDelta = new THREE.Quaternion();
+const aimIdentity = new THREE.Quaternion();
 const _quat = new THREE.Quaternion();
 const _scale = new THREE.Vector3();
 const _euler = new THREE.Euler();
@@ -151,10 +166,8 @@ const _titleLocal = new THREE.Vector3();
 /** Third-person camera: low behind the character, tilted up toward the horizon. */
 const ISO_CAMERA_YAW = -Math.PI * 0.25;
 const ISO_CAMERA_PITCH = 0.34;
-const ISO_CAMERA_DIST_HIP = 8.6;
-const ISO_CAMERA_DIST_ADS = 6.2;
-const ISO_CAMERA_FOV_HIP = 46;
-const ISO_CAMERA_FOV_ADS = 36;
+const ISO_CAMERA_DIST = 8.6;
+const ISO_CAMERA_FOV = 46;
 
 /** Arcade tuning: snappier movement, tighter spread, faster reloads and punchier visuals. */
 const ARCADE_PLAYER_SPEED_MULT = 1.12;
@@ -209,8 +222,7 @@ interface SoldierEntity {
   koTimer: number;
   slots: [WeaponSlotState, WeaponSlotState];
   activeSlot: 0 | 1;
-  ownedScopes: ScopeLevel[];
-  activeScope: ScopeLevel;
+  flashlightLevel: FlashlightLevel;
   reloading: boolean;
   reloadTimer: number;
   fireCooldown: number;
@@ -222,6 +234,9 @@ interface SoldierEntity {
   stealthTimer: number;
   stillTimer: number;
   muzzleTimer: number;
+  weaponRaiseTimer: number;
+  weaponLift: number;
+  shotYaw: number;
   recoil: number;
   hitFlash: number;
   walkDist: number;
@@ -261,6 +276,8 @@ interface BulletEntity {
   structDmgMult: number;
   pierceArmor: boolean;
   isRocket: boolean;
+  isMolotov: boolean;
+  isFlame: boolean;
   blastRadius: number;
   teamId: number;
   ownerId: number;
@@ -292,7 +309,7 @@ interface LootEntity {
   z: number;
   type: LootType;
   weaponKey?: WeaponKey;
-  scopeLevel?: ScopeLevel;
+  flashlightLevel?: FlashlightLevel;
   phase: number;
   collected: boolean;
   bundle: LootMeshBundle;
@@ -420,6 +437,8 @@ export class TacticalGameEngine {
   private titleEnvTex: THREE.Texture | null = null;
   private titleStage = new THREE.Scene();
   private titleAnchor = new THREE.Group();
+  private titleWeaponAnchor = new THREE.Group();
+  private titleWeaponMesh: THREE.Group | null = null;
   private titleRig: SoldierRig | null = null;
   private titleRigClass: ClassKey = 'assault';
   private titleAccentLight: THREE.PointLight | null = null;
@@ -461,7 +480,8 @@ export class TacticalGameEngine {
   private matchMode: MatchMode = 'solo';
   private squadMates: SquadMates = defaultSquadMates('assault');
   private titlePreviewClass: ClassKey = 'medic';
-  private titleStep: 'mode' | 'class' | 'squad' | 'map' = 'class';
+  private titleStep: TitleStep = 'class';
+  private selectedWeapon: WeaponKey = 'm4a1';
   private builtLobbyMap: MapKey | null = null;
   private mapPreviewYaw = 0.65;
   private mapPreviewPitch = 0.66;
@@ -483,10 +503,15 @@ export class TacticalGameEngine {
   private playerNearLight!: THREE.PointLight;
   private muzzleLight!: THREE.PointLight;
   private blastLight!: THREE.PointLight;
-  private flashlightMesh!: THREE.Mesh;
-  private flashlightMat!: THREE.ShaderMaterial;
-  private aimConeMesh!: THREE.Mesh;
-  private aimConeMat!: THREE.ShaderMaterial;
+  private readonly RANGE_ARC_STEPS = 28;
+  private weaponRangeArc!: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+  private weaponAimLine!: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+  private weaponRangeMarker!: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
+  private ray360Distances = new Float32Array(RAY_DIST_TEX_SIZE);
+  private rangeArcDistances = new Float32Array(29);
+  private rangeArcHalfAngle = 0.30;
+  private rangeArcOriginX = 0;
+  private rangeArcOriginZ = 0;
   private grenadeAimRing!: THREE.Mesh;
   private grenadeAimLine!: THREE.Line;
   private grenadeAimState = {
@@ -498,8 +523,8 @@ export class TacticalGameEngine {
     worldX: 0,
     worldZ: 0,
   };
-  /** Close omnidirectional awareness bubble (night FoW) — tiny; the flashlight is the real light. */
-  private readonly NEAR_VISION_RADIUS = 2.4;
+  /** Close omnidirectional awareness bubble (night FoW), raytraced against walls. */
+  private readonly NEAR_VISION_RADIUS = 4.4;
 
   // Pooled GPU InstancedMeshes (zero-GC render loop!)
   private readonly MAX_PARTICLES = 320;
@@ -534,7 +559,7 @@ export class TacticalGameEngine {
     type: LootType;
     id: number;
     weaponKey?: WeaponKey;
-    scopeLevel?: ScopeLevel;
+    flashlightLevel?: FlashlightLevel;
   }[] = [];
   private pendingDecals: { x: number; z: number; size: number; kind: 'scorch' | 'blood' | 'rubble' }[] = [];
   private pendingExplosions: {
@@ -555,6 +580,7 @@ export class TacticalGameEngine {
   private obstacles: RectObstacle[] = [];
   private obstacleMeshes = new Map<number, ObstacleMeshBundle>();
   private soldiers: SoldierEntity[] = [];
+  private readonly armPoseBases = new WeakMap<THREE.Object3D, { rotation: THREE.Quaternion; applied: boolean }>();
   private player: SoldierEntity | null = null;
   private grenades: GrenadeEntity[] = [];
   private loots: LootEntity[] = [];
@@ -567,6 +593,12 @@ export class TacticalGameEngine {
   private elapsedTime = 0;
   private matchStartTime = 0;
   private nextSupplyDropSec = 42;
+  private incomingSupply: {
+    x: number;
+    z: number;
+    marker: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
+    bundle?: LootMeshBundle;
+  } | null = null;
   private lootSeq = 10000;
   private hitstopTimer = 0;
   private trauma = 0;
@@ -586,12 +618,6 @@ export class TacticalGameEngine {
   private rightTapFireTimer = 0;
   /** Touch/UI fire button held — replaces auto-fire. */
   private hudFireHeld = false;
-  /** Touch/UI ADS toggle — behind-shoulder optic zoom. */
-  private hudAdsOn = false;
-  /** Desktop RMB hold — ADS while pressed. */
-  private mouseAdsHeld = false;
-  /** 0 = hip-fire over-shoulder, 1 = full ADS. */
-  private adsBlend = 0;
   /** No auto-aim: reticle lock flag kept false for HUD compatibility. */
   private aimLockActive = false;
   private desktopGrenadeHeld = false;
@@ -625,7 +651,6 @@ export class TacticalGameEngine {
   private camYaw = ISO_CAMERA_YAW;
   /** Isometric look-down pitch in rad (fixed). */
   private camPitch: number = ISO_CAMERA_PITCH;
-  private camZoom = 1.0;
   /** Lossless aim carry buffer shared by touch drag and pointer-lock mouse. */
   private aimCarry = createAimCarryState();
   private lookTouch = createTouchLookState();
@@ -748,22 +773,77 @@ export class TacticalGameEngine {
 
   private getQualityPixelRatioCap(): number {
     if (this.isSoftwareGl) return 1;
-    if (this.qualityLevel === 'low') return 1;
     const dpr = (typeof window !== 'undefined' ? window.devicePixelRatio : 1) || 1;
-    const maxRatio = this.qualityLevel === 'high' ? 2 : 1.5;
-    return Math.max(1, Math.min(dpr, maxRatio));
+    if (this.qualityLevel === 'low') return 0.55;
+    if (this.qualityLevel === 'medium') return 1;
+    return Math.min(2, Math.max(dpr, 1.75));
+  }
+
+  private qualityFogScale(): number {
+    if (this.qualityLevel === 'low') return 1.85;
+    if (this.qualityLevel === 'high') return 0.55;
+    return 1;
+  }
+
+  /** Low drops reflections so metals read flat; medium and high keep the studio IBL. */
+  private desiredEnvironment(lobbyOrDay: boolean): THREE.Texture | null {
+    if (!lobbyOrDay || this.qualityLevel === 'low' || this.isSoftwareGl) return null;
+    return this.titleEnvTex;
+  }
+
+  private releaseKeyShadowMap(): void {
+    const map = this.keyLight?.shadow.map;
+    if (map) {
+      map.dispose();
+      this.keyLight.shadow.map = null;
+    }
+    const spotMap = this.flashlightSpot?.shadow.map;
+    if (spotMap) {
+      spotMap.dispose();
+      this.flashlightSpot.shadow.map = null;
+    }
   }
 
   /** Applies effective pixel ratio (quality cap + adaptive scaling) and shadow state. */
   private applyRendererQuality(): void {
     const cap = this.getQualityPixelRatioCap();
-    const ratio = clamp(this.adaptivePixelRatio || cap, 1, Math.max(1, cap));
+    const floor = this.qualityLevel === 'low' ? cap : 1;
+    const ratio = clamp(this.adaptivePixelRatio || cap, floor, Math.max(floor, cap));
     this.adaptivePixelRatio = ratio;
     this.renderer.setPixelRatio(ratio);
+    this.renderer.domElement.style.imageRendering = this.qualityLevel === 'low' ? 'pixelated' : 'auto';
+
     const shadows = !this.isSoftwareGl && this.qualityLevel !== 'low';
+    const shadowType = this.qualityLevel === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    const shadowSize = this.qualityLevel === 'high' ? 2048 : 1024;
+    if (this.renderer.shadowMap.type !== shadowType) {
+      this.renderer.shadowMap.type = shadowType;
+      this.releaseKeyShadowMap();
+    }
     this.renderer.shadowMap.enabled = shadows;
-    if (this.keyLight) this.keyLight.castShadow = shadows;
+    if (this.keyLight) {
+      this.keyLight.castShadow = shadows;
+      if (this.keyLight.shadow.mapSize.x !== shadowSize) {
+        this.keyLight.shadow.mapSize.set(shadowSize, shadowSize);
+        this.releaseKeyShadowMap();
+      }
+      this.keyLight.shadow.radius = this.qualityLevel === 'high' ? 3 : 1;
+    }
+    if (this.flashlightSpot) {
+      this.flashlightSpot.castShadow = shadows;
+      if (this.flashlightSpot.shadow.mapSize.x !== shadowSize) {
+        this.flashlightSpot.shadow.mapSize.set(shadowSize, shadowSize);
+        this.releaseKeyShadowMap();
+      }
+      this.flashlightSpot.shadow.radius = this.qualityLevel === 'high' ? 3 : 1.5;
+    }
     this.renderer.shadowMap.needsUpdate = true;
+
+    if (this.scene) {
+      const env = this.desiredEnvironment(this.phase === 'title' || this.selectedTimeOfDay === 'day');
+      if (this.scene.environment !== env) this.scene.environment = env;
+      if (this.titleStage.environment !== env) this.titleStage.environment = env;
+    }
   }
 
   public setQuality(q: QualityLevel): void {
@@ -842,7 +922,15 @@ export class TacticalGameEngine {
     }
   }
 
-  public setTitleStep(step: 'mode' | 'class' | 'squad' | 'map'): void {
+  public setSelectedWeapon(key: WeaponKey): void {
+    if (!STARTER_WEAPONS.includes(key)) return;
+    this.selectedWeapon = key;
+    if (this.phase === 'title' && this.titleStep === 'weapon') {
+      this.rebuildTitleWeapon();
+    }
+  }
+
+  public setTitleStep(step: TitleStep): void {
     if (this.titleStep === step) return;
     this.titleStep = step;
     if (this.phase === 'title') {
@@ -858,6 +946,7 @@ export class TacticalGameEngine {
           this.buildArenaAndSquads(this.selectedClass, 'dov');
         }
         this.rebuildTitleOperator(preview);
+        if (step === 'weapon') this.rebuildTitleWeapon();
         this.audio.init();
         this.audio.setLobby(true);
         this.audio.setCharacter(preview);
@@ -961,6 +1050,14 @@ export class TacticalGameEngine {
     // Parent to camera so the operator stays locked in screen space (camera must be in this scene).
     this.titleStage.add(this.camera);
     this.camera.add(this.titleAnchor);
+    this.titleWeaponAnchor.name = 'titleWeapon';
+    this.camera.add(this.titleWeaponAnchor);
+    this.titleWeaponAnchor.visible = false;
+    const weaponKey = new THREE.PointLight(0xfff6ea, 18, 8, 1.2);
+    weaponKey.position.set(0.8, 0.7, 1.2);
+    const weaponRim = new THREE.PointLight(0x9fd4ff, 10, 8, 1.4);
+    weaponRim.position.set(-0.9, 0.2, -0.6);
+    this.titleWeaponAnchor.add(weaponKey, weaponRim);
     this.titleAnchor.position.set(1.06, -0.74, -2.72);
     this.titleAnchor.rotation.set(0, TacticalGameEngine.TITLE_FACE_YAW, 0);
     this.titleAnchor.scale.setScalar(1.05);
@@ -1078,11 +1175,18 @@ export class TacticalGameEngine {
     rig.downedRing.visible = false;
     rig.reviveRing.visible = false;
     rig.uavRing.visible = false;
-    (Object.keys(rig.weaponMeshes) as WeaponKey[]).forEach((k) => {
-      rig.weaponMeshes[k].visible = k === def.primary;
-    });
     this.titleAnchor.add(rig.root);
     this.titleRig = rig;
+    this.applyTitleWeaponVisibility();
+  }
+
+  /** Character pick shows an empty-handed operator. The gun appears only on the weapon step. */
+  private applyTitleWeaponVisibility(): void {
+    if (!this.titleRig) return;
+    const show = this.titleStep === 'weapon' ? this.selectedWeapon : null;
+    (Object.keys(this.titleRig.weaponMeshes) as WeaponKey[]).forEach((k) => {
+      this.titleRig!.weaponMeshes[k].visible = show !== null && k === show;
+    });
   }
 
   private disposeObject3D(root: THREE.Object3D): void {
@@ -1092,11 +1196,40 @@ export class TacticalGameEngine {
   }
 
   private titleOperatorVisible(): boolean {
-    return this.titleStep === 'class' || this.titleStep === 'squad';
+    return this.titleStep === 'class' || this.titleStep === 'weapon' || this.titleStep === 'squad';
+  }
+
+  private rebuildTitleWeapon(): void {
+    if (this.titleWeaponMesh) {
+      this.titleWeaponAnchor.remove(this.titleWeaponMesh);
+      this.disposeObject3D(this.titleWeaponMesh);
+      this.titleWeaponMesh = null;
+    }
+    const mesh = createShowcaseWeapon(this.selectedWeapon);
+    this.titleWeaponAnchor.add(mesh);
+    this.titleWeaponMesh = mesh;
   }
 
   private syncTitleOperator(dt = 0.016): void {
-    if (this.phase !== 'title' || !this.titleRig || !this.titleOperatorVisible()) {
+    if (this.phase !== 'title' || !this.titleOperatorVisible()) {
+      this.titleAnchor.visible = false;
+      this.titleWeaponAnchor.visible = false;
+      return;
+    }
+    if (this.titleStep === 'weapon') {
+      this.titleAnchor.visible = false;
+      this.titleWeaponAnchor.visible = true;
+      if (!this.titleWeaponMesh) this.rebuildTitleWeapon();
+      const anchorDist = 2.58;
+      const halfH = anchorDist * Math.tan(THREE.MathUtils.degToRad(this.camera.fov * 0.5));
+      const halfW = halfH * this.camera.aspect;
+      this.titleWeaponAnchor.position.set(halfW * 0.4, 0.12, -anchorDist);
+      this.titleWeaponAnchor.rotation.set(0.16, this.elapsedTime * 0.55 + this.titleYaw, 0.04);
+      this.titleWeaponAnchor.scale.setScalar(1);
+      return;
+    }
+    this.titleWeaponAnchor.visible = false;
+    if (!this.titleRig) {
       this.titleAnchor.visible = false;
       return;
     }
@@ -1215,7 +1348,6 @@ export class TacticalGameEngine {
     this.audio.pauseAmbience(false);
     this.keys.clear();
     this.mouse.down = false;
-    this.mouseAdsHeld = false;
     this.exitPointerLock();
     this.resetTouchSticks();
 
@@ -1241,11 +1373,8 @@ export class TacticalGameEngine {
     this.hitmarkerTimer = 0;
     this.rightTapFireTimer = 0;
     this.hudFireHeld = false;
-    this.hudAdsOn = false;
-    this.mouseAdsHeld = false;
-    this.adsBlend = 0;
     this.aimLockActive = false;
-    this.camera.fov = ISO_CAMERA_FOV_HIP;
+    this.camera.fov = ISO_CAMERA_FOV;
     this.camera.updateProjectionMatrix();
     this.desktopGrenadeHeld = false;
     this.grenadeAimState.active = false;
@@ -1261,7 +1390,6 @@ export class TacticalGameEngine {
       this.player.targetAngle = this.camYaw;
       this.camFocusX = this.player.x;
       this.camFocusZ = this.player.z;
-      this.camZoom = 1.0;
     }
     this.showToast(
       `${this.matchMode === 'squad' ? 'SQUAD' : 'SOLO'} · ${MAPS[this.selectedMap].name.toUpperCase()} · ${CLASSES[this.selectedClass].name.toUpperCase()}`,
@@ -1280,7 +1408,6 @@ export class TacticalGameEngine {
       document.body.dataset.state = 'paused';
       this.keys.clear();
       this.mouse.down = false;
-      this.mouseAdsHeld = false;
       this.exitPointerLock();
       this.resetTouchSticks();
       this.audio.pauseAmbience(true);
@@ -1305,7 +1432,6 @@ export class TacticalGameEngine {
     document.body.dataset.state = 'title';
     this.keys.clear();
     this.mouse.down = false;
-    this.mouseAdsHeld = false;
     this.exitPointerLock();
     this.resetTouchSticks();
     this.endResult = null;
@@ -1436,37 +1562,6 @@ export class TacticalGameEngine {
     this.hudFireHeld = held && this.phase === 'playing';
   }
 
-  /** Toggle ADS — needs active optic 2x+ for behind-shoulder zoom. */
-  public toggleHudAds(): void {
-    if (this.phase !== 'playing' || !this.player) return;
-    const p = this.player;
-    const canAds =
-      p.alive && !p.downed && p.activeScope >= 2 && WEAPONS[p.slots[p.activeSlot].weaponKey].key !== 'fists';
-    if (!canAds) {
-      this.hudAdsOn = false;
-      return;
-    }
-    this.hudAdsOn = !this.hudAdsOn;
-  }
-
-  public setScope(level: ScopeLevel): void {
-    if (this.phase !== 'playing' || !this.player) return;
-    if (!this.player.ownedScopes.includes(level)) return;
-    this.player.activeScope = level;
-    this.audio.playSwitch();
-    this.showToast(`OPTIKA ${level}x NASADĚNÁ PIČO`);
-    this.emitHud();
-  }
-
-  public cycleScope(): void {
-    if (this.phase !== 'playing' || !this.player) return;
-    const scopes = this.player.ownedScopes;
-    if (scopes.length <= 1) return;
-    const idx = scopes.indexOf(this.player.activeScope);
-    const next = scopes[(idx + 1) % scopes.length];
-    this.setScope(next);
-  }
-
   public triggerMelee(): void {
     if (this.phase !== 'playing' || !this.player) return;
     const p = this.player;
@@ -1541,6 +1636,7 @@ export class TacticalGameEngine {
     this.boundCleanup.forEach((fn) => fn());
     this.audio.setMuted(true);
     this.audio.dispose();
+    this.flashlightSpot.shadow.dispose();
 
     const geometries = new Set<THREE.BufferGeometry>();
     const materials = new Set<THREE.Material>();
@@ -1572,6 +1668,7 @@ export class TacticalGameEngine {
     addTexture(this.bazalyGroundTexture);
     addTexture(this.svinovGroundTexture);
     for (const value of Object.values(this.textures)) addTexture(value);
+    addTexture(this.wetGroundUniforms?.uRayDistTex.value);
 
     const collectMaterial = (mat: THREE.Material | null | undefined): void => {
       if (!mat || mat.userData?.sharedTemplate || materials.has(mat)) return;
@@ -1652,15 +1749,23 @@ export class TacticalGameEngine {
     this.rimLight.position.set(-28, 18, -22);
     this.scene.add(this.rimLight);
 
-    // Real tactical 3D weapon flashlight illuminating containers, barriers & enemies in beam
-    this.flashlightSpot = new THREE.SpotLight(0xfff6e3, 72, 36, Math.PI * 0.24, 0.80, 1.25);
-    this.flashlightSpot.position.set(0, 1.5, 0);
-    this.flashlightSpot.castShadow = false;
+    // Real tactical 3D weapon flashlight with optical lens map & soft shadows on cover/enemies
+    this.flashlightSpot = new THREE.SpotLight(0xfff5e0, 210, 22, 0.56, 0.58, 1.15);
+    this.flashlightSpot.map = this.textures.flashlightLensMap;
+    this.flashlightSpot.position.set(0, 1.54, 0);
+    this.flashlightSpot.castShadow = !this.isSoftwareGl;
+    const spotShadowSize = this.qualityLevel === 'high' ? 2048 : 1024;
+    this.flashlightSpot.shadow.mapSize.set(spotShadowSize, spotShadowSize);
+    this.flashlightSpot.shadow.camera.near = 0.25;
+    this.flashlightSpot.shadow.camera.far = 38;
+    this.flashlightSpot.shadow.bias = -0.0003;
+    this.flashlightSpot.shadow.normalBias = 0.03;
+    this.flashlightSpot.shadow.radius = this.qualityLevel === 'high' ? 3 : 1.5;
     this.arenaPivot.add(this.flashlightSpot, this.flashlightSpot.target);
 
     // Smooth personal close-awareness glow illuminating the immediate area around the operator
-    this.playerNearLight = new THREE.PointLight(0xbadbff, 9.5, 14.5, 1.25);
-    this.playerNearLight.position.set(0, 2.6, 0);
+    this.playerNearLight = new THREE.PointLight(0xbfd9f8, 8.5, 10.5, 1.45);
+    this.playerNearLight.position.set(0, 2.55, 0);
     this.arenaPivot.add(this.playerNearLight);
 
     // Dynamic unshadowed point lights for muzzle flash & explosions
@@ -1824,49 +1929,71 @@ export class TacticalGameEngine {
   }
 
   private setupTacticalVisuals(): void {
-    // Raycasted volumetric flashlight fan
-    const coneVerts = new Float32Array((28 + 2) * 3);
-    const coneIndices: number[] = [];
-    for (let i = 1; i <= 28; i++) {
-      coneIndices.push(0, i, i + 1);
+    // Dynamic raytraced weapon range ribbon (clips cleanly around walls & cover)
+    const arcCount = this.RANGE_ARC_STEPS + 1;
+    const rangeGeo = new THREE.BufferGeometry();
+    rangeGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(arcCount * 2 * 3), 3));
+    rangeGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(arcCount * 2 * 3), 3));
+    const arcIndices: number[] = [];
+    for (let i = 0; i < this.RANGE_ARC_STEPS; i++) {
+      const a = i * 2;
+      const b = a + 1;
+      const c = a + 2;
+      const d = a + 3;
+      arcIndices.push(a, c, b, b, c, d);
     }
-    const coneGeo = new THREE.BufferGeometry();
-    coneGeo.setAttribute('position', new THREE.BufferAttribute(coneVerts, 3));
-    coneGeo.setIndex(coneIndices);
-    this.flashlightMat = createFlashlightConeMaterial();
-    this.flashlightMesh = new THREE.Mesh(coneGeo, this.flashlightMat);
-    this.flashlightMesh.position.y = 0.055;
-    this.flashlightMesh.frustumCulled = false;
-    this.arenaPivot.add(this.flashlightMesh);
+    rangeGeo.setIndex(arcIndices);
+    this.weaponRangeArc = new THREE.Mesh(
+      rangeGeo,
+      new THREE.MeshBasicMaterial({
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.78,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    );
+    this.weaponRangeArc.frustumCulled = false;
+    this.weaponRangeArc.visible = false;
+    this.arenaPivot.add(this.weaponRangeArc);
 
-    // Subtle firing-direction cone on the ground (replaces the old aim arc / laser / crosshair)
-    const aimSegs = 32;
-    const aimPos = new Float32Array((aimSegs + 2) * 3);
-    const aimUv = new Float32Array((aimSegs + 2) * 2);
-    const aimIdx: number[] = [];
-    aimUv[0] = 0;
-    aimUv[1] = 0.5;
-    for (let i = 0; i <= aimSegs; i++) {
-      const t = i / aimSegs;
-      const phi = -0.5 + t;
-      const vi = i + 1;
-      aimPos[vi * 3] = Math.cos(phi);
-      aimPos[vi * 3 + 1] = 0;
-      aimPos[vi * 3 + 2] = Math.sin(phi);
-      aimUv[vi * 2] = 1;
-      aimUv[vi * 2 + 1] = t;
-      if (i < aimSegs) aimIdx.push(0, vi, vi + 1);
-    }
+    // Subtle ground-level raytraced center sightline from muzzle to effective reach / obstacle / target
     const aimGeo = new THREE.BufferGeometry();
-    aimGeo.setAttribute('position', new THREE.BufferAttribute(aimPos, 3));
-    aimGeo.setAttribute('uv', new THREE.BufferAttribute(aimUv, 2));
-    aimGeo.setIndex(aimIdx);
-    this.aimConeMat = createAimConeMaterial();
-    this.aimConeMesh = new THREE.Mesh(aimGeo, this.aimConeMat);
-    this.aimConeMesh.position.y = 0.048;
-    this.aimConeMesh.renderOrder = 4;
-    this.aimConeMesh.frustumCulled = false;
-    this.arenaPivot.add(this.aimConeMesh);
+    aimGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(4 * 3), 3));
+    aimGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(4 * 3), 3));
+    aimGeo.setIndex([0, 2, 1, 1, 2, 3]);
+    this.weaponAimLine = new THREE.Mesh(
+      aimGeo,
+      new THREE.MeshBasicMaterial({
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.65,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    );
+    this.weaponAimLine.frustumCulled = false;
+    this.weaponAimLine.visible = false;
+    this.arenaPivot.add(this.weaponAimLine);
+
+    // End-of-range / wall-impact / target-lock tactical ring on the ground
+    const markerGeo = new THREE.RingGeometry(0.26, 0.40, 24);
+    markerGeo.rotateX(-Math.PI / 2);
+    this.weaponRangeMarker = new THREE.Mesh(
+      markerGeo,
+      new THREE.MeshBasicMaterial({
+        color: '#67e8f9',
+        transparent: true,
+        opacity: 0.82,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    );
+    this.weaponRangeMarker.visible = false;
+    this.arenaPivot.add(this.weaponRangeMarker);
 
     // Live grenade drag-to-aim ground target ring & arc preview
     this.grenadeAimRing = new THREE.Mesh(
@@ -2031,6 +2158,8 @@ export class TacticalGameEngine {
         structDmgMult: 1,
         pierceArmor: false,
         isRocket: false,
+        isMolotov: false,
+        isFlame: false,
         blastRadius: 0,
         teamId: 0,
         ownerId: -1,
@@ -2122,6 +2251,7 @@ export class TacticalGameEngine {
   // ARENA & SQUAD GENERATION
   // =========================================================================
   private clearDynamicWorld(): void {
+    this.clearIncomingSupply();
     while (this.worldGroup.children.length > 0) {
       this.worldGroup.remove(this.worldGroup.children[0]);
     }
@@ -2168,6 +2298,15 @@ export class TacticalGameEngine {
       tr.active = false;
       tr.mesh.visible = false;
     }
+  }
+
+  private clearIncomingSupply(): void {
+    const drop = this.incomingSupply;
+    if (!drop) return;
+    this.fxGroup.remove(drop.marker);
+    drop.marker.geometry.dispose();
+    drop.marker.material.dispose();
+    this.incomingSupply = null;
   }
 
   private buildArenaAndSquads(playerClass: ClassKey, mapOverride?: MapKey): void {
@@ -2229,7 +2368,7 @@ export class TacticalGameEngine {
         serial: `NVLU ${200000 + obsId * 137}`,
       });
       this.obstacles.push(obs);
-      const castShadow = !this.isSoftwareGl && (type === 'container' || type === 'barrier');
+      const castShadow = !this.isSoftwareGl;
       const bundle =
         type === 'container'
           ? createContainerMesh(obs, this.textures, castShadow)
@@ -2605,13 +2744,14 @@ export class TacticalGameEngine {
 
     // ---- Loot: dense starter + cover clusters + ring drops (solo BR needs more ground loot) ----
     let lootId = 1;
-    const lootPositions: { x: number; z: number }[] = [];
+    const lootPositions = this.loots.map(({ x, z }) => ({ x, z }));
     const lootClearOf = (x: number, z: number, minDist: number) =>
       lootPositions.every((p) => dist2D(p.x, p.z, x, z) >= minDist);
 
-    const spawnLoot = (x: number, z: number, type: LootType, weaponKey?: WeaponKey, scopeLevel?: ScopeLevel) => {
+    const spawnLoot = (x: number, z: number, type: LootType, weaponKey?: WeaponKey) => {
       if (!lootClearOf(x, z, 2.1)) return false;
-      const bundle = createLootMesh(type, weaponKey);
+      const flashlightLevel = type === 'flashlight' ? rollFlashlightLevel() : undefined;
+      const bundle = createLootMesh(type, weaponKey, flashlightLevel);
       bundle.group.position.set(x, 0, z);
       this.worldGroup.add(bundle.group);
       this.loots.push({
@@ -2620,7 +2760,7 @@ export class TacticalGameEngine {
         z,
         type,
         weaponKey,
-        scopeLevel,
+        flashlightLevel,
         phase: Math.random() * Math.PI * 2,
         collected: false,
         bundle,
@@ -2635,23 +2775,18 @@ export class TacticalGameEngine {
       radius: number,
       type: LootType,
       weaponKey?: WeaponKey,
-      scopeLevel?: ScopeLevel,
     ) => {
       for (let attempt = 0; attempt < 14; attempt++) {
         const pt = this.findFreeSpotNear(cx, cz, radius);
-        if (spawnLoot(pt.x, pt.z, type, weaponKey, scopeLevel)) return true;
+        if (spawnLoot(pt.x, pt.z, type, weaponKey)) return true;
       }
       return false;
     };
 
-    const rollWeapon = () => LOOT_WEAPONS[Math.floor(Math.random() * LOOT_WEAPONS.length)];
-    // 2x common find, 3x rarer high-tier optic
-    const rollScope = () => {
-      const r = Math.random();
-      if (r < 0.58) return 2 as ScopeLevel;
-      if (r < 0.88) return 3 as ScopeLevel;
-      return 4 as ScopeLevel;
-    };
+    const rollStarter = () => STARTER_WEAPONS[Math.floor(Math.random() * STARTER_WEAPONS.length)];
+    const rollWeapon = () => Math.random() < 0.3
+      ? PREMIUM_WEAPONS[Math.floor(Math.random() * PREMIUM_WEAPONS.length)]
+      : rollStarter();
 
     // Randomize player drop sector around outer ring so every match feels fresh
     const spawnBaseAngle = Math.random() * Math.PI * 2;
@@ -2659,6 +2794,21 @@ export class TacticalGameEngine {
     const playerSpawnRad = (36 + Math.random() * 8) * Math.min(1.65, 0.55 + spawnScale * 0.45);
     const playerSpawnX = Math.cos(spawnBaseAngle) * playerSpawnRad;
     const playerSpawnZ = Math.sin(spawnBaseAngle) * playerSpawnRad;
+
+    // Reserve one map position for the legendary pickup before populating ordinary loot.
+    let legendaryPlaced = false;
+    for (let attempt = 0; attempt < 24 && !legendaryPlaced; attempt++) {
+      const angle = Math.random() * Math.PI * 2;
+      const radius = this.halfWorld * (0.25 + Math.random() * 0.4);
+      legendaryPlaced = trySpawnNear(Math.cos(angle) * radius, Math.sin(angle) * radius, 6, 'weapon', 'flamethrower');
+    }
+    for (let x = -this.halfWorld + 4; x < this.halfWorld - 4 && !legendaryPlaced; x += 3) {
+      for (let z = -this.halfWorld + 4; z < this.halfWorld - 4 && !legendaryPlaced; z += 3) {
+        if (this.obstacles.some((o) => !o.destroyed &&
+          x > o.minX - 1.1 && x < o.maxX + 1.1 && z > o.minZ - 1.1 && z < o.maxZ + 1.1)) continue;
+        legendaryPlaced = spawnLoot(x, z, 'weapon', 'flamethrower');
+      }
+    }
 
     // Starter kit near player's drop (extra weapons/ammo so the first gun is easy to find)
     const starterPool: LootType[] = [
@@ -2674,8 +2824,7 @@ export class TacticalGameEngine {
         playerSpawnZ + Math.sin(a) * dist,
         3.2,
         lt,
-        lt === 'weapon' ? rollWeapon() : undefined,
-        lt === 'scope' ? rollScope() : undefined,
+        lt === 'weapon' ? rollStarter() : undefined,
       );
     }
 
@@ -2694,7 +2843,7 @@ export class TacticalGameEngine {
       .sort(() => Math.random() - 0.5);
     const coverLootTable: LootType[] = [
       'ammo', 'ammo', 'ammo', 'weapon', 'weapon', 'medkit', 'stim', 'armor', 'grenade',
-      'scope', 'overcharge', 'silencer', 'ammo', 'medkit', 'weapon',
+      'flashlight', 'overcharge', 'silencer', 'ammo', 'medkit', 'weapon',
     ];
     let coverLootI = 0;
     const coverLootCap = 58;
@@ -2713,7 +2862,6 @@ export class TacticalGameEngine {
           2.6,
           t,
           t === 'weapon' ? rollWeapon() : undefined,
-          t === 'scope' ? rollScope() : undefined,
         );
         if (placed) coverLootI++;
       }
@@ -2723,9 +2871,9 @@ export class TacticalGameEngine {
     const ringScale = Math.min(2.1, this.playWorldSize / WORLD_SIZE);
     const ringLoot: { r: number; count: number; table: LootType[] }[] = [
       { r: 12 * ringScale, count: 12, table: ['ammo', 'ammo', 'medkit', 'stim', 'weapon', 'weapon', 'armor', 'grenade'] },
-      { r: 22 * ringScale, count: 16, table: ['ammo', 'ammo', 'medkit', 'stim', 'weapon', 'weapon', 'armor', 'overcharge', 'silencer', 'scope'] },
-      { r: 34 * ringScale, count: 18, table: ['weapon', 'weapon', 'scope', 'stim', 'ammo', 'grenade', 'armor', 'overcharge', 'medkit'] },
-      { r: 46 * ringScale, count: 16, table: ['weapon', 'scope', 'medkit', 'stim', 'ammo', 'ammo', 'armor', 'silencer', 'grenade'] },
+      { r: 22 * ringScale, count: 16, table: ['ammo', 'ammo', 'medkit', 'stim', 'weapon', 'weapon', 'armor', 'overcharge', 'silencer', 'flashlight'] },
+      { r: 34 * ringScale, count: 18, table: ['weapon', 'weapon', 'flashlight', 'stim', 'ammo', 'grenade', 'armor', 'overcharge', 'medkit'] },
+      { r: 46 * ringScale, count: 16, table: ['weapon', 'flashlight', 'medkit', 'stim', 'ammo', 'ammo', 'armor', 'silencer', 'grenade'] },
     ];
     for (const ring of ringLoot) {
       for (let i = 0; i < ring.count; i++) {
@@ -2738,7 +2886,6 @@ export class TacticalGameEngine {
           4.5,
           t,
           t === 'weapon' ? rollWeapon() : undefined,
-          t === 'scope' ? rollScope() : undefined,
         );
       }
     }
@@ -2761,8 +2908,8 @@ export class TacticalGameEngine {
       const rig = createSoldierModel(teamId, cKey, isPl, this.textures, !this.isSoftwareGl);
       rig.root.position.set(pos.x, 0, pos.z);
       this.worldGroup.add(rig.root);
-      const primaryDef = WEAPONS[cls.primary];
-      const secDef = WEAPONS[cls.secondary];
+      const primaryKey = isPl ? this.selectedWeapon : STARTER_WEAPONS.includes(cls.primary) ? cls.primary : rollStarter();
+      const primaryDef = WEAPONS[primaryKey];
       const aimAng = isPl ? -Math.PI * 0.25 : Math.atan2(-pos.z, -pos.x);
       const unit: SoldierEntity = {
         id: uid++,
@@ -2793,15 +2940,14 @@ export class TacticalGameEngine {
         koTimer: 0,
         slots: [
           {
-            weaponKey: cls.primary,
-            ammo: WEAPONS[cls.primary].mag,
-            reserve: WEAPONS[cls.primary].isExplosive ? 4 : WEAPONS[cls.primary].mag * 3,
+            weaponKey: primaryKey,
+            ammo: primaryDef.mag,
+            reserve: primaryDef.isExplosive ? 4 : primaryDef.mag * 3,
           },
           { weaponKey: 'fists', ammo: 0, reserve: 0 },
         ],
         activeSlot: 0,
-        ownedScopes: [1],
-        activeScope: 1,
+        flashlightLevel: 1,
         reloading: false,
         reloadTimer: 0,
         fireCooldown: 0,
@@ -2813,6 +2959,9 @@ export class TacticalGameEngine {
         stealthTimer: 0,
         stillTimer: 0,
         muzzleTimer: 0,
+        weaponRaiseTimer: 0,
+        weaponLift: 0,
+        shotYaw: aimAng,
         recoil: 0,
         hitFlash: 0,
         walkDist: 0,
@@ -3052,17 +3201,11 @@ export class TacticalGameEngine {
   } | null {
     const p = this.player;
     if (!p) return null;
-    const wDef = WEAPONS[p.slots[p.activeSlot].weaponKey];
-    const scope = SCOPES[p.activeScope];
-    const baseRange = Math.max(12.5, wDef.range * 0.92);
-    // Optic range/cone only while ADS; hip-fire stays wide top-down awareness.
-    const ads = clamp(this.adsBlend, 0, 1);
-    const visionMult = lerp(1, scope.visionMult, ads);
-    const coneNarrow = lerp(1, scope.coneNarrow, ads);
+    const fl = FLASHLIGHTS[p.flashlightLevel];
     return {
       nearRadius: this.NEAR_VISION_RADIUS,
-      visRange: baseRange * visionMult,
-      halfCone: wDef.coneAngle * 0.85 * coneNarrow,
+      visRange: fl.range,
+      halfCone: fl.halfCone,
     };
   }
 
@@ -3176,7 +3319,7 @@ export class TacticalGameEngine {
     }
     while (spent < budget && this.pendingDeathDrops.length > 0) {
       const drop = this.pendingDeathDrops.shift()!;
-      const b = createLootMesh(drop.type, drop.weaponKey);
+      const b = createLootMesh(drop.type, drop.weaponKey, drop.flashlightLevel);
       b.group.position.set(drop.x, 0, drop.z);
       this.worldGroup.add(b.group);
       this.loots.push({
@@ -3185,7 +3328,7 @@ export class TacticalGameEngine {
         z: drop.z,
         type: drop.type,
         weaponKey: drop.weaponKey,
-        scopeLevel: drop.scopeLevel,
+        flashlightLevel: drop.flashlightLevel,
         phase: 0,
         collected: false,
         bundle: b,
@@ -3230,6 +3373,70 @@ export class TacticalGameEngine {
     return aimDirectionFromYawPitch(s.angle, 0);
   }
 
+  private resetAimArms(rig: SoldierRig): void {
+    const speech = rig.quaternius?.speech;
+    if (!speech) return;
+    for (const arm of [speech.upperArmL, speech.upperArmR]) {
+      if (!arm) continue;
+      const base = this.armPoseBases.get(arm);
+      if (base?.applied) {
+        arm.quaternion.copy(base.rotation);
+        base.applied = false;
+      }
+    }
+  }
+
+  private raiseAimArm(arm: THREE.Object3D | null, hand: THREE.Object3D | null, lift: number): void {
+    if (!arm?.parent || !hand || lift < 0.01) return;
+    hand.getWorldPosition(aimArmDir);
+    arm.getWorldPosition(aimArmTarget);
+    aimArmDir.sub(aimArmTarget);
+    if (aimArmDir.lengthSq() < 0.001) return;
+    arm.parent.getWorldQuaternion(aimParentQuat).invert();
+    aimArmDir.normalize().applyQuaternion(aimParentQuat);
+    aimArmTarget.copy(aimForward).addScaledVector(aimWorldUp, -0.22).normalize().applyQuaternion(aimParentQuat);
+    aimDelta.setFromUnitVectors(aimArmDir, aimArmTarget).slerp(aimIdentity, 1 - lift);
+    let base = this.armPoseBases.get(arm);
+    if (!base) {
+      base = { rotation: new THREE.Quaternion(), applied: false };
+      this.armPoseBases.set(arm, base);
+    }
+    base.rotation.copy(arm.quaternion);
+    base.applied = true;
+    arm.quaternion.premultiply(aimDelta);
+  }
+
+  private poseSoldierWeapon(s: SoldierEntity, yaw: number): void {
+    const { rig } = s;
+    const key = s.slots[s.activeSlot].weaponKey;
+    const lift = key === 'fists' || s.downed ? 0 : s.weaponLift;
+    const pitch = -0.68 * (1 - lift) + s.recoil * 0.16;
+    rig.muzzleFlash.position.copy(rig.muzzleOffsets[key]);
+    if (!rig.quaternius) {
+      rig.weaponPivot.position.x = 0.16 - s.recoil * 0.25;
+      rig.weaponPivot.position.y = 1.02 + lift * 0.19;
+      rig.weaponPivot.rotation.set(0, s.angle - yaw, pitch, 'YZX');
+      if (rig.supportArm) rig.supportArm.rotation.z = pitch * 0.8;
+      return;
+    }
+
+    this.resetAimArms(rig);
+    const worldYaw = yaw - this.arenaPivot.rotation.y;
+    aimForward.set(Math.cos(worldYaw), 0, Math.sin(worldYaw));
+    const { speech, leftHand } = rig.quaternius;
+    this.raiseAimArm(speech.upperArmR, rig.weaponPivot.parent, lift);
+    this.raiseAimArm(speech.upperArmL, leftHand, lift * (key === 'g18' || key === 'molotov' ? 0 : 0.9));
+    aimForward.set(Math.cos(worldYaw) * Math.cos(pitch), Math.sin(pitch), Math.sin(worldYaw) * Math.cos(pitch));
+    aimRight.crossVectors(aimForward, aimWorldUp).normalize();
+    aimUp.crossVectors(aimRight, aimForward);
+    aimBasis.makeBasis(aimForward, aimUp, aimRight);
+    rig.weaponPivot.quaternion.setFromRotationMatrix(aimBasis);
+    if (rig.weaponPivot.parent) {
+      rig.weaponPivot.parent.getWorldQuaternion(aimParentQuat).invert();
+      rig.weaponPivot.quaternion.premultiply(aimParentQuat);
+    }
+  }
+
   private fireWeapon(s: SoldierEntity): void {
     if (!s.alive || s.downed || s.reloading || s.fireCooldown > 0) return;
     const slot = s.slots[s.activeSlot];
@@ -3271,9 +3478,21 @@ export class TacticalGameEngine {
     s.recoil = Math.min(0.45, w.recoil);
 
     const aim = this.getSoldierAimDirection(s);
-    const mx = s.x + aim.x * 1.15;
-    const my = SOLDIER_CHEST_Y + aim.y * 0.35;
-    const mz = s.z + aim.z * 1.15;
+    s.weaponRaiseTimer = 0.32;
+    s.weaponLift = 1;
+    s.shotYaw = Math.atan2(aim.z, aim.x);
+    s.rig.root.position.set(s.x, 0, s.z);
+    if (s.rig.quaternius) s.rig.root.rotation.y = -s.angle;
+    else s.rig.bodyPivot.rotation.y = -s.angle;
+    this.poseSoldierWeapon(s, s.shotYaw);
+    s.rig.muzzleFlash.getWorldPosition(muzzlePoint);
+    this.arenaPivot.worldToLocal(muzzlePoint);
+    const muzzleBlock = raycastObstaclesXZ(s.x, s.z, muzzlePoint.x, muzzlePoint.z, this.obstacles, false);
+    if (muzzleBlock && muzzleBlock.obs.h >= muzzlePoint.y) {
+      muzzlePoint.x = muzzleBlock.x + muzzleBlock.nx * 0.025;
+      muzzlePoint.z = muzzleBlock.z + muzzleBlock.nz * 0.025;
+    }
+    const { x: mx, y: my, z: mz } = muzzlePoint;
     const kotelActive = s.classKey === 'sniper' && s.abilityTimer > 0;
     const isAmbush = s.isPlayer && (s.stillTimer >= 0.8 || s.stealthTimer > 0);
     const ambushMult = isAmbush ? (s.stealthTimer > 0 ? 1.22 : 1.3) : 1.0;
@@ -3329,7 +3548,7 @@ export class TacticalGameEngine {
       b.prevY = my;
       b.prevZ = mz;
       b.vx = dx * spd;
-      b.vy = dy * spd;
+      b.vy = w.key === 'molotov' ? Math.max(dy * spd, -3) + 4 : dy * spd;
       b.vz = dz * spd;
       b.angle = Math.atan2(dz, dx);
       b.elev = Math.atan2(dy, Math.hypot(dx, dz));
@@ -3338,6 +3557,8 @@ export class TacticalGameEngine {
       b.structDmgMult = w.structDmgMult ?? 1.0;
       b.pierceArmor = kotelActive;
       b.isRocket = !!w.isExplosive;
+      b.isMolotov = w.key === 'molotov';
+      b.isFlame = w.key === 'flamethrower';
       b.blastRadius = w.blastRadius ?? 0;
       b.teamId = s.teamId;
       b.ownerId = s.id;
@@ -3751,7 +3972,7 @@ export class TacticalGameEngine {
         this.queueDecal(obs.x, obs.z, 2.8, 'rubble');
         // Defer loot mesh creation off the destruction frame (avoids hitch in blast chains)
         if (Math.random() < 0.8) {
-          const dropList: LootType[] = ['medkit', 'armor', 'ammo', 'ammo', 'grenade', 'weapon', 'scope', 'stim'];
+          const dropList: LootType[] = ['medkit', 'armor', 'ammo', 'ammo', 'grenade', 'weapon', 'flashlight', 'stim'];
           const pick = dropList[Math.floor(Math.random() * dropList.length)];
           this.pendingDeathDrops.push({
             x: obs.x,
@@ -3759,10 +3980,7 @@ export class TacticalGameEngine {
             type: pick,
             id: 9000 + obs.id,
             weaponKey: pick === 'weapon' ? LOOT_WEAPONS[Math.floor(Math.random() * LOOT_WEAPONS.length)] : undefined,
-            scopeLevel:
-              pick === 'scope'
-                ? ((Math.random() < 0.55 ? 2 : Math.random() < 0.7 ? 3 : 4) as ScopeLevel)
-                : undefined,
+            flashlightLevel: pick === 'flashlight' ? rollFlashlightLevel() : undefined,
           });
         }
       } else if (obs.type === 'barrier') {
@@ -3873,7 +4091,8 @@ export class TacticalGameEngine {
         const a = Math.atan2(s.z - z, s.x - x);
         s.knockVx += Math.cos(a) * 18 * falloff;
         s.knockVz += Math.sin(a) * 18 * falloff;
-        this.damageSoldier(s, maxDmg * falloff, owner, label, x, z);
+        const closeBlast = maxDmg >= 80 && d < radius * 0.48;
+        this.damageSoldier(s, maxDmg * falloff, owner, label, x, z, false, closeBlast ? { x, z } : undefined);
       }
     }
 
@@ -3898,6 +4117,7 @@ export class TacticalGameEngine {
     srcX: number | null,
     srcZ: number | null,
     pierceArmor = false,
+    blastOrigin?: { x: number; z: number },
   ): void {
     if (!target.alive) return;
     const isStormOrFire = weaponName === 'BOUŘE' || weaponName === 'OHEŇ' || weaponName === 'BOUŘE DO PIČI' || weaponName === 'OHEŇ KURVA';
@@ -3954,7 +4174,7 @@ export class TacticalGameEngine {
       }
       target.bleedHp -= amount * 1.1;
       if (target.bleedHp <= 0) {
-        this.eliminateSoldier(target, attacker, weaponName);
+        this.eliminateSoldier(target, attacker, weaponName, blastOrigin);
       }
       return;
     }
@@ -3985,6 +4205,10 @@ export class TacticalGameEngine {
     }
 
     if (res.downedOrEliminated) {
+      if (blastOrigin) {
+        this.eliminateSoldier(target, attacker, weaponName, blastOrigin);
+        return;
+      }
       // Solo BR: always go downed (self-rez 1× / life, otherwise bleed-out)
       target.downed = true;
       target.bleedHp = 100;
@@ -4012,7 +4236,42 @@ export class TacticalGameEngine {
     }
   }
 
-  private eliminateSoldier(target: SoldierEntity, attacker: SoldierEntity | null, weaponName: string): void {
+  private sprayBlood(x: number, y: number, z: number, angle: number, count: number): void {
+    for (let i = 0; i < count; i++) {
+      const a = angle + (Math.random() - 0.5) * 1.65;
+      const speed = 1.5 + Math.random() * 5.5;
+      this.spawnParticle(x, y, z, Math.cos(a) * speed, 0.7 + Math.random() * 2.4, Math.sin(a) * speed,
+        0.24 + Math.random() * 0.27, 0.32 + Math.random() * 0.42, i % 3 === 0 ? '#951925' : '#630d17', 13);
+    }
+    this.queueDecal(x + Math.cos(angle) * 0.45, z + Math.sin(angle) * 0.45, 0.55 + count * 0.04, 'blood');
+  }
+
+  private scatterBlastFragments(target: SoldierEntity, origin: { x: number; z: number }): void {
+    const facing = target.angle;
+    const direction = Math.atan2(target.z - origin.z, target.x - origin.x);
+    const cloth = `#${target.rig.torsoMat.color.getHexString()}`;
+    const fragments = [
+      [0, 1.43, 0.27, 0.27, 0.27], [0, 1.01, 0.46, 0.5, 0.28],
+      [-0.29, 0.96, 0.17, 0.48, 0.17], [0.29, 0.96, 0.17, 0.48, 0.17],
+      [-0.12, 0.50, 0.21, 0.57, 0.2], [0.12, 0.50, 0.21, 0.57, 0.2],
+    ];
+    for (const [offset, y, sx, sy, sz] of fragments) {
+      const angle = direction + (Math.random() - 0.5) * 2.4;
+      const speed = 3 + Math.random() * 6;
+      this.spawnDebris(target.x - Math.sin(facing) * offset, y, target.z + Math.cos(facing) * offset,
+        Math.cos(angle) * speed, 2.2 + Math.random() * 4.5, Math.sin(angle) * speed,
+        sx, sy, sz, y > 1.4 ? '#96735d' : cloth, 5);
+    }
+    this.sprayBlood(target.x, 0.96, target.z, direction, 23);
+    this.queueDecal(target.x, target.z, 3.2, 'blood');
+  }
+
+  private eliminateSoldier(
+    target: SoldierEntity,
+    attacker: SoldierEntity | null,
+    weaponName: string,
+    blastOrigin?: { x: number; z: number },
+  ): void {
     if (!target.alive) return;
     target.alive = false;
     target.downed = false;
@@ -4030,12 +4289,11 @@ export class TacticalGameEngine {
       this.emitSoldierQuip(target, 'death');
     }
 
-    // Lightweight pooled particles only — decals + loot meshes are deferred off this frame
-    this.queueDecal(target.x, target.z, 2.2, 'blood');
-    for (let i = 0; i < 8; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const sp = 2.5 + Math.random() * 6.5;
-      this.spawnParticle(target.x, 0.9, target.z, Math.cos(a) * sp, 2 + Math.random() * 4, Math.sin(a) * sp, 0.42, 1.0, '#ef4444', 12);
+    if (blastOrigin) {
+      target.rig.root.visible = false;
+      this.scatterBlastFragments(target, blastOrigin);
+    } else {
+      this.queueDecal(target.x, target.z, 2.2, 'blood');
     }
 
     // Queue richer death loot burst (ammo + medkit/armor + chance of stim/grenade)
@@ -4111,7 +4369,6 @@ export class TacticalGameEngine {
     document.body.dataset.state = 'gameover';
     this.keys.clear();
     this.mouse.down = false;
-    this.mouseAdsHeld = false;
     this.exitPointerLock();
     this.resetTouchSticks();
     this.audio.setInStorm(false);
@@ -4176,18 +4433,6 @@ export class TacticalGameEngine {
       this.audio.playPickup(true);
       this.audio.playQuip('pickup');
       this.showToast(`ČÓRNOUTO: ${newW.name}`);
-      this.nearbyPickup = null;
-      this.emitHud();
-    } else if (loot.type === 'scope' && loot.scopeLevel) {
-      if (!s.ownedScopes.includes(loot.scopeLevel)) {
-        s.ownedScopes.push(loot.scopeLevel);
-        s.ownedScopes.sort((a, b) => a - b);
-      }
-      s.activeScope = loot.scopeLevel;
-      loot.collected = true;
-      this.worldGroup.remove(loot.bundle.group);
-      this.audio.playPickup(true);
-      this.showToast(`OPTIKA ${loot.scopeLevel}x NASADĚNÁ TY VOLE`);
       this.nearbyPickup = null;
       this.emitHud();
     }
@@ -4406,8 +4651,8 @@ export class TacticalGameEngine {
     if (this.isSoftwareGl || this.glContextLost) return;
     const cap = this.getQualityPixelRatioCap();
     if (cap <= 1.0001) {
-      if (this.adaptivePixelRatio !== 1) {
-        this.adaptivePixelRatio = 1;
+      if (Math.abs(this.adaptivePixelRatio - cap) > 0.001) {
+        this.adaptivePixelRatio = cap;
         this.applyRendererQuality();
         this.handleResize();
       }
@@ -4750,6 +4995,7 @@ export class TacticalGameEngine {
       // Cooldowns & Reload
       if (s.fireCooldown > 0) s.fireCooldown -= dt;
       if (s.muzzleTimer > 0) s.muzzleTimer -= dt;
+      s.weaponRaiseTimer = Math.max(0, s.weaponRaiseTimer - dt);
       if (s.revealTimer > 0) s.revealTimer = Math.max(0, s.revealTimer - dt);
       if (s.recoil > 0) s.recoil = Math.max(0, s.recoil - dt * 2.2);
       if (s.hitFlash > 0) s.hitFlash -= dt;
@@ -4808,27 +5054,21 @@ export class TacticalGameEngine {
                     this.nearbyPickup = l;
                   }
                 }
-              } else if (Math.random() < 0.08) {
+              } else if (l.weaponKey !== 'flamethrower' && Math.random() < 0.08) {
                 const nw = WEAPONS[l.weaponKey];
                 s.slots[0] = { weaponKey: l.weaponKey, ammo: nw.mag, reserve: nw.mag * 4 };
                 this.syncSoldierWeaponMesh(s);
                 l.collected = true;
                 this.worldGroup.remove(l.bundle.group);
               }
-            } else if (l.type === 'scope' && l.scopeLevel) {
-              if (s.isPlayer) {
-                if (!s.ownedScopes.includes(l.scopeLevel)) {
-                  s.ownedScopes.push(l.scopeLevel);
-                  s.ownedScopes.sort((a, b) => a - b);
-                  s.activeScope = l.scopeLevel;
-                  l.collected = true;
-                  this.worldGroup.remove(l.bundle.group);
-                  this.audio.playPickup(true);
-                  this.showToast(`OPTIKA ${l.scopeLevel}x ČÓRNUTÁ!`);
-                }
-              } else {
+            } else if (l.type === 'flashlight') {
+              if (s.isPlayer && l.flashlightLevel && l.flashlightLevel > s.flashlightLevel) {
+                s.flashlightLevel = l.flashlightLevel;
                 l.collected = true;
                 this.worldGroup.remove(l.bundle.group);
+                this.audio.playPickup(true);
+                this.showToast(`SILNĚJŠÍ BATERKA · ${FLASHLIGHTS[s.flashlightLevel].range} m`);
+                this.hudDirty = true;
               }
             } else if (l.type === 'supply') {
               // Contested golden Kontraband supply crate: huge dopamine reward + top-tier weapon drop!
@@ -4842,8 +5082,7 @@ export class TacticalGameEngine {
               this.worldGroup.remove(l.bundle.group);
 
               // Pop a top-tier weapon right beside the opened Kontraband crate
-              const topTier: WeaponKey[] = ['rpg', 'm249', 'dmr', 'ak74'];
-              const rewardWpn = topTier[Math.floor(Math.random() * topTier.length)];
+              const rewardWpn = PREMIUM_WEAPONS[Math.floor(Math.random() * PREMIUM_WEAPONS.length)];
               const wBundle = createLootMesh('weapon', rewardWpn);
               const wx = l.x + 1.1;
               const wz = l.z + 0.8;
@@ -4936,17 +5175,20 @@ export class TacticalGameEngine {
       b.prevY = b.y;
       b.prevZ = b.z;
       b.x += b.vx * dt;
+      if (b.isMolotov) b.vy -= 14 * dt;
       b.y += b.vy * dt;
       b.z += b.vz * dt;
       b.life -= dt;
 
       if (b.isRocket) {
         this.spawnParticle(b.x, b.y, b.z, -b.vx * 0.08, 0.5, -b.vz * 0.08, 0.25, 1.15, '#ffae42', -1.5);
+      } else if (b.isFlame && Math.random() < dt * 20) {
+        this.spawnParticle(b.x, b.y, b.z, b.vx * 0.15, 0.8, b.vz * 0.15, 0.24, 1.05, '#ff762f', -1.2);
       }
 
       let remove =
         b.life <= 0 ||
-        b.y < -0.5 ||
+        b.y < (b.isMolotov ? 0.12 : -0.5) ||
         b.y > 28 ||
         Math.abs(b.x) > this.halfWorld ||
         Math.abs(b.z) > this.halfWorld;
@@ -4988,21 +5230,13 @@ export class TacticalGameEngine {
             } else {
               s.knockVx += Math.cos(b.angle) * b.knock;
               s.knockVz += Math.sin(b.angle) * b.knock;
+              const hpBefore = s.hp;
+              const bleedBefore = s.bleedHp;
               this.damageSoldier(s, b.dmg, owner, b.weaponName, owner?.x ?? b.prevX, owner?.z ?? b.prevZ, b.pierceArmor);
-              for (let k = 0; k < 5; k++) {
-                const a = b.angle + (Math.random() - 0.5) * 1.1;
-                this.spawnParticle(
-                  b.x,
-                  b.y,
-                  b.z,
-                  Math.cos(a) * 6.5,
-                  1.8,
-                  Math.sin(a) * 6.5,
-                  0.22,
-                  1.15,
-                  b.pierceArmor ? '#60a5fa' : s.armor > 0 ? '#38bdf8' : '#ef4444',
-                  10,
-                );
+              if (!b.isFlame && (s.hp < hpBefore || s.bleedHp < bleedBefore)) {
+                this.sprayBlood(b.x, b.y, b.z, b.angle, Math.ceil(clamp(b.dmg / 4, 2, 10)));
+              } else if (!b.isFlame) {
+                this.spawnParticle(b.x, b.y, b.z, -b.vx * 0.12, 1.8, -b.vz * 0.12, 0.18, 0.7, '#93c5fd', 10);
               }
             }
             break;
@@ -5094,30 +5328,51 @@ export class TacticalGameEngine {
       }
     }
 
-    // Periodic Kontraband airdrop inside the safe zone
-    if (this.phase === 'playing' && this.elapsedTime - this.matchStartTime >= this.nextSupplyDropSec) {
-      this.nextSupplyDropSec += 34;
-      const ang = Math.random() * Math.PI * 2;
-      const rr = Math.random() * Math.max(6, this.zone.r * 0.55);
-      const dropSpot = this.findFreeSpotNear(
-        this.zone.x + Math.cos(ang) * rr,
-        this.zone.z + Math.sin(ang) * rr,
-        6,
-      );
-      const sBundle = createLootMesh('supply');
-      sBundle.group.position.set(dropSpot.x, 0, dropSpot.z);
-      this.worldGroup.add(sBundle.group);
-      this.loots.push({
-        id: ++this.lootSeq,
-        x: dropSpot.x,
-        z: dropSpot.z,
-        type: 'supply',
-        phase: 0,
-        collected: false,
-        bundle: sBundle,
-      });
-      this.spawnShockRing(dropSpot.x, dropSpot.z, 9.0, '#f59e0b');
-      this.showToast('KONTRABAND SHÁZENÝ DO ZÓNY — JDI PRO NĚJ!');
+    if (this.phase === 'playing') {
+      const remaining = this.nextSupplyDropSec - (this.elapsedTime - this.matchStartTime);
+      if (!this.incomingSupply && remaining <= 12) {
+        const angle = Math.random() * Math.PI * 2;
+        const radius = this.zone.r * (0.15 + Math.random() * 0.4);
+        const spot = this.findFreeSpotNear(
+          this.zone.x + Math.cos(angle) * radius,
+          this.zone.z + Math.sin(angle) * radius,
+          Math.min(6, this.zone.r * 0.25),
+        );
+        const marker = new THREE.Mesh(
+          new THREE.RingGeometry(2.35, 2.65, 36),
+          new THREE.MeshBasicMaterial({ color: '#fbbf24', transparent: true, depthWrite: false }),
+        );
+        marker.rotation.x = -Math.PI / 2;
+        marker.position.set(spot.x, 0.12, spot.z);
+        this.fxGroup.add(marker);
+        this.incomingSupply = { ...spot, marker };
+        this.showToast('ZÁSILKA NA CESTĚ — MÍSTO DOPADU JE NA RADARU');
+      }
+
+      const drop = this.incomingSupply;
+      if (drop) drop.marker.material.opacity = 0.65 + Math.sin(this.elapsedTime * 5) * 0.25;
+      if (drop && remaining <= 3) {
+        if (!drop.bundle) {
+          drop.bundle = createLootMesh('supply');
+          this.worldGroup.add(drop.bundle.group);
+        }
+        drop.bundle.group.position.set(drop.x, Math.max(0, remaining) * 7, drop.z);
+        if (remaining <= 0) {
+          this.loots.push({
+            id: ++this.lootSeq,
+            x: drop.x,
+            z: drop.z,
+            type: 'supply',
+            phase: 0,
+            collected: false,
+            bundle: drop.bundle,
+          });
+          this.clearIncomingSupply();
+          this.nextSupplyDropSec = this.elapsedTime - this.matchStartTime + 34;
+          this.spawnShockRing(drop.x, drop.z, 9.0, '#f59e0b');
+          this.showToast('ZÁSILKA DOPADLA — KONTRABAND JE NA ZEMI!');
+        }
+      }
     }
 
     const pl = this.player;
@@ -5232,6 +5487,7 @@ export class TacticalGameEngine {
 
     const speedMag = Math.hypot(s.vx, s.vz);
     if (rig.quaternius) {
+      this.resetAimArms(rig);
       updateQuaterniusLocomotion(rig.quaternius, s.downed ? 0 : speedMag, dt);
     } else {
       const strideAmp = clamp(speedMag / 8, 0, 1) * (s.downed ? 0.25 : 0.65);
@@ -5249,10 +5505,11 @@ export class TacticalGameEngine {
       rig.bodyPivot.position.y = Math.abs(Math.sin(s.walkDist * 2.4)) * 0.06 * clamp(speedMag / 8, 0, 1);
     }
 
-    if (!rig.quaternius) {
-      rig.weaponPivot.position.x = 0.16 - s.recoil * 0.45;
-    }
-    rig.muzzleFlash.visible = s.muzzleTimer > 0 && !s.downed;
+    const activeWeapon = s.slots[s.activeSlot].weaponKey;
+    const raised = !s.downed && !s.reloading && s.weaponRaiseTimer > 0;
+    s.weaponLift = damp(s.weaponLift, raised ? 1 : 0, raised ? 22 : 9, dt);
+    this.poseSoldierWeapon(s, s.weaponRaiseTimer > 0 && !s.isPlayer ? s.shotYaw : s.angle);
+    rig.muzzleFlash.visible = s.muzzleTimer > 0 && !s.downed && activeWeapon !== 'molotov' && activeWeapon !== 'fists';
     if (rig.muzzleFlash.visible) {
       rig.muzzleFlash.rotation.x = Math.random() * Math.PI * 2;
       rig.muzzleFlash.scale.setScalar(0.85 + Math.random() * 0.45);
@@ -5608,9 +5865,12 @@ export class TacticalGameEngine {
     const isLobbyDay = isLobby && isDay;
     const isLobbyNight = isLobby && !isDay;
     // Disable global IBL in night match so ONLY player aura & flashlight illuminate; keep IBL in daytime match & lobby
-    const desiredEnv = isPlayingDay || isLobby ? this.titleEnvTex : null;
+    const desiredEnv = this.desiredEnvironment(isPlayingDay || isLobby);
     if (this.scene.environment !== desiredEnv) {
       this.scene.environment = desiredEnv;
+    }
+    if (this.titleStage.environment !== desiredEnv) {
+      this.titleStage.environment = desiredEnv;
     }
 
     // Sky & fog color/density: bright daylight in day match, moody night in night lobby, pitch-dark in night match
@@ -5644,7 +5904,7 @@ export class TacticalGameEngine {
             : svinov
               ? 0.015
               : 0.024;
-      this.scene.fog.density = damp(this.scene.fog.density, targetFogDensity, 5, dt);
+      this.scene.fog.density = damp(this.scene.fog.density, targetFogDensity * this.qualityFogScale(), 5, dt);
     }
 
     // Atmosphere lighting balance: full daylight in day match, day/night lobby preview, pitch-dark in night match
@@ -5653,9 +5913,9 @@ export class TacticalGameEngine {
     this.keyLight.color.setHex(isPlayingDay || isLobbyDay ? 0xfff3dd : 0x9bc0ea);
     this.rimLight.color.setHex(isPlayingDay || isLobbyDay ? 0x9ec5e8 : 0x5c8dc4);
 
-    const targetHemi = isPlayingDay ? 1.05 : isLobbyDay ? 0.95 : isLobbyNight ? 0.44 : 0.012;
-    const targetKey = isPlayingDay ? 1.85 : isLobbyDay ? 1.65 : isLobbyNight ? 0.68 : 0.018;
-    const targetRim = isPlayingDay ? 0.55 : isLobbyDay ? 0.48 : isLobbyNight ? 0.30 : 0.012;
+    const targetHemi = isPlayingDay ? 1.05 : isLobbyDay ? 0.95 : isLobbyNight ? 0.44 : 0.045;
+    const targetKey = isPlayingDay ? 1.85 : isLobbyDay ? 1.65 : isLobbyNight ? 0.68 : 0.065;
+    const targetRim = isPlayingDay ? 0.55 : isLobbyDay ? 0.48 : isLobbyNight ? 0.30 : 0.04;
     this.hemiLight.intensity = damp(this.hemiLight.intensity, targetHemi, 5, dt);
     this.keyLight.intensity = damp(this.keyLight.intensity, targetKey, 5, dt);
     this.rimLight.intensity = damp(this.rimLight.intensity, targetRim, 5, dt);
@@ -5687,7 +5947,6 @@ export class TacticalGameEngine {
       this.groundMat.metalness = damp(this.groundMat.metalness, 0.14, 4, dt);
     }
     this.stormWallMat.uniforms.uTime.value = this.elapsedTime;
-    this.flashlightMat.uniforms.uTime.value = this.elapsedTime;
 
     this.stormWallMesh.visible = !isLobby;
     this.nextZoneRing.visible = !isLobby;
@@ -5702,73 +5961,213 @@ export class TacticalGameEngine {
       const vis = this.getPlayerVisionParams()!;
       const visRange = vis.visRange;
       const halfCone = vis.halfCone;
-      const pts = computeConeRaycastPointsXZ(p.x, p.z, p.angle, halfCone, visRange, this.obstacles, 28);
 
-      // Fog-of-war samples world XZ (arena spin included)
+      // Fog-of-war & 360° raytracing uniforms (world XZ, arena spin included)
       this.simXZToWorld(p.x, p.z, this.wetGroundUniforms.uPlayerPos.value);
-      const aimWorld = yawRotateXZ(Math.cos(p.angle), Math.sin(p.angle), this.arenaPivot.rotation.y);
-      this.wetGroundUniforms.uAimDir.value.set(aimWorld.x, aimWorld.z);
-      this.wetGroundUniforms.uConeCos.value = Math.cos(halfCone);
-      this.wetGroundUniforms.uConeRange.value = visRange;
+      const worldAimAngle = p.angle - this.arenaPivot.rotation.y;
+      this.wetGroundUniforms.uAimDir.value.set(Math.cos(worldAimAngle), Math.sin(worldAimAngle));
       this.wetGroundUniforms.uNearRadius.value = vis.nearRadius;
+      this.wetGroundUniforms.uBeamRange.value = visRange;
+      this.wetGroundUniforms.uHalfCone.value = halfCone;
 
-      // Real 3D weapon flashlight & silky close awareness glow (night mode only)
+      // Real 3D weapon flashlight, 360° raytraced ground occlusion & close awareness glow (night mode)
       if (isPlayingDay) {
         this.flashlightSpot.visible = false;
         this.playerNearLight.visible = false;
-        this.flashlightMesh.visible = false;
+        this.wetGroundUniforms.uBeamStrength.value = 0;
       } else {
+        const rayTex = this.wetGroundUniforms.uRayDistTex.value;
+        const rayRgba = rayTex.image.data as Uint8Array;
+        fillRaytraced360DistancesXZ(
+          p.x,
+          p.z,
+          p.angle,
+          visRange,
+          this.obstacles,
+          this.ray360Distances,
+          rayRgba,
+          true,
+        );
+        rayTex.needsUpdate = true;
+
+        this.wetGroundUniforms.uBeamStrength.value = isPlayingNight
+          ? p.flashlightLevel === 3
+            ? 1.32
+            : p.flashlightLevel === 2
+              ? 1.15
+              : 1.0
+          : 0.45;
+
         this.flashlightSpot.visible = true;
-        this.flashlightSpot.angle = clamp(halfCone * 1.18, 0.32, 1.05);
-        this.flashlightSpot.penumbra = 0.9;
-        this.flashlightSpot.distance = visRange * 1.55;
-        this.flashlightSpot.intensity = isPlayingNight ? 380 : 44;
+        this.flashlightSpot.angle = Math.min(Math.PI * 0.44, halfCone * 1.15);
+        this.flashlightSpot.penumbra = 0.58;
+        this.flashlightSpot.decay = 1.15;
+        const wall = !this.renderer.shadowMap.enabled && raycastObstaclesXZ(
+          p.x, p.z, p.x + Math.cos(p.angle) * visRange, p.z + Math.sin(p.angle) * visRange, this.obstacles, true,
+        );
+        const spotReach = wall && wall.obs.h > 0.9
+          ? Math.min(visRange * 1.18, dist2D(p.x, p.z, wall.x, wall.z) + 1.8)
+          : visRange * 1.18;
+        this.flashlightSpot.distance = spotReach;
+        this.flashlightSpot.shadow.camera.far = Math.max(24, visRange * 1.25);
+        this.flashlightSpot.intensity = isPlayingNight ? FLASHLIGHTS[p.flashlightLevel].intensity : 45;
         this.flashlightSpot.position.set(
-          p.x + Math.cos(p.angle) * 0.42,
-          2.2,
-          p.z + Math.sin(p.angle) * 0.42,
+          p.x + Math.cos(p.angle) * 0.46,
+          1.54,
+          p.z + Math.sin(p.angle) * 0.46,
         );
         this.flashlightSpot.target.position.set(
-          p.x + Math.cos(p.angle) * (visRange * 0.55),
-          0.7,
-          p.z + Math.sin(p.angle) * (visRange * 0.55),
+          p.x + Math.cos(p.angle) * (visRange * 0.58),
+          0.55,
+          p.z + Math.sin(p.angle) * (visRange * 0.58),
         );
         this.flashlightSpot.target.updateMatrixWorld();
 
-        // Faint personal pool so the player silhouette reads; the beam does the real work.
+        // Generous close-awareness fill around operator (raytraced on ground)
         this.playerNearLight.visible = true;
-        this.playerNearLight.distance = vis.nearRadius * 1.9;
-        this.playerNearLight.decay = 1.7;
-        this.playerNearLight.intensity = isPlayingNight ? 2.8 : 4.0;
+        this.playerNearLight.distance = vis.nearRadius * 2.15;
+        this.playerNearLight.decay = 1.45;
+        this.playerNearLight.intensity = isPlayingNight ? 8.5 : 5.0;
         this.playerNearLight.position.set(p.x, 2.55, p.z);
-
-        // Raycasted volumetric flashlight cone with hotspot + rain/mist shafts
-        const posAttr = this.flashlightMesh.geometry.getAttribute('position') as THREE.BufferAttribute;
-        posAttr.setXYZ(0, 0, 0, 0);
-        for (let i = 0; i < pts.length; i++) {
-          posAttr.setXYZ(i + 1, pts[i].x - p.x, 0, pts[i].z - p.z);
-        }
-        posAttr.needsUpdate = true;
-        this.flashlightMesh.position.set(p.x, 0.055, p.z);
-        this.flashlightMat.uniforms.uRange.value = visRange;
-        this.flashlightMat.uniforms.uAimDir.value.set(Math.cos(p.angle), Math.sin(p.angle));
-        this.flashlightMat.uniforms.uHalfCone.value = halfCone;
-        this.flashlightMat.uniforms.uIntensity.value = isPlayingNight ? 1.95 : 1.15;
-        this.flashlightMesh.visible = true;
       }
 
-      // Subtle firing-direction cone on the ground; turns warmer when a target sits in range & LOS.
-      const hasTargetInRange =
-        this.findAutoAimTarget(p, p.angle, halfCone, wDef.range) !== null;
-      const coneHalf = clamp(wDef.coneAngle * 0.5 + p.currentSpread * 1.4, 0.12, 1.15);
-      const coneZScale = Math.tan(coneHalf) / Math.tan(0.5);
-      this.aimConeMesh.position.set(p.x, 0.048, p.z);
-      this.aimConeMesh.rotation.y = -p.angle;
-      this.aimConeMesh.scale.set(wDef.range, 1, wDef.range * coneZScale);
-      this.aimConeMat.uniforms.uTime.value = this.elapsedTime;
-      this.aimConeMat.uniforms.uHot.value = hasTargetInRange ? 1 : 0;
-      this.aimConeMat.uniforms.uOpacity.value = isPlayingNight ? 0.26 : 0.20;
-      this.aimConeMesh.visible = true;
+      // Raytraced weapon range arc + center sightline + impact/target reticle
+      if (this.phase === 'playing') {
+        let ox = p.x;
+        let oz = p.z;
+        if (wDef.key !== 'fists') {
+          p.rig.muzzleFlash.getWorldPosition(muzzlePoint);
+          this.arenaPivot.worldToLocal(muzzlePoint);
+          const muzzleBlock = raycastObstaclesXZ(p.x, p.z, muzzlePoint.x, muzzlePoint.z, this.obstacles, false);
+          if (!muzzleBlock) {
+            ox = muzzlePoint.x;
+            oz = muzzlePoint.z;
+          }
+        }
+        const arcHalf = clamp(wDef.coneAngle * 0.48, 0.20, 0.46);
+        this.rangeArcHalfAngle = arcHalf;
+        this.rangeArcOriginX = ox;
+        this.rangeArcOriginZ = oz;
+        fillRaytracedSectorDistancesXZ(
+          ox,
+          oz,
+          p.angle,
+          arcHalf,
+          wDef.range,
+          this.obstacles,
+          this.rangeArcDistances,
+          false,
+        );
+
+        // Check center aim ray against obstacles AND visible enemies within weapon range
+        const aimDx = Math.cos(p.angle);
+        const aimDz = Math.sin(p.angle);
+        const centerIdx = this.RANGE_ARC_STEPS >> 1;
+        const obsCenterDist = this.rangeArcDistances[centerIdx];
+        let endDist = obsCenterDist;
+        let enemyOnRay = false;
+        const wallBlocked = obsCenterDist < wDef.range - 0.25;
+        for (const e of this.soldiers) {
+          if (!e.alive || e.teamId === p.teamId) continue;
+          if (!this.isEnemyVisibleToPlayer(e)) continue;
+          const ex = e.x - ox;
+          const ez = e.z - oz;
+          const proj = ex * aimDx + ez * aimDz;
+          if (proj <= 0.4 || proj > obsCenterDist) continue;
+          const perpSq = ex * ex + ez * ez - proj * proj;
+          if (perpSq <= 0.68 * 0.68 && proj < endDist) {
+            endDist = proj;
+            enemyOnRay = true;
+          }
+        }
+
+        // Update raytraced range ribbon vertices & vertex colors
+        const arcPos = this.weaponRangeArc.geometry.getAttribute('position') as THREE.BufferAttribute;
+        const arcCol = this.weaponRangeArc.geometry.getAttribute('color') as THREE.BufferAttribute;
+        const count = this.RANGE_ARC_STEPS + 1;
+        const bandHalf = wDef.key === 'fists' ? 0.11 : 0.14;
+        for (let i = 0; i < count; i++) {
+          const frac = i / this.RANGE_ARC_STEPS;
+          const a = p.angle - arcHalf + arcHalf * 2 * frac;
+          const ca = Math.cos(a);
+          const sa = Math.sin(a);
+          const r = clamp(this.rangeArcDistances[i], 0.4, wDef.range);
+          const rIn = Math.max(0.25, r - bandHalf);
+          const rOut = r + bandHalf;
+          const vi = i * 2;
+          arcPos.setXYZ(vi, ox + ca * rIn, 0.085, oz + sa * rIn);
+          arcPos.setXYZ(vi + 1, ox + ca * rOut, 0.085, oz + sa * rOut);
+
+          const tipFade = Math.pow(Math.sin(frac * Math.PI), 0.55);
+          const segBlocked = r < wDef.range - 0.25;
+          let cr: number;
+          let cg: number;
+          let cb: number;
+          if (enemyOnRay) {
+            cr = 1.0 * tipFade;
+            cg = 0.44 * tipFade;
+            cb = 0.52 * tipFade;
+          } else if (segBlocked) {
+            cr = 0.98 * tipFade;
+            cg = 0.75 * tipFade;
+            cb = 0.26 * tipFade;
+          } else {
+            cr = 0.40 * tipFade;
+            cg = 0.91 * tipFade;
+            cb = 0.98 * tipFade;
+          }
+          arcCol.setXYZ(vi, cr, cg, cb);
+          arcCol.setXYZ(vi + 1, cr, cg, cb);
+        }
+        arcPos.needsUpdate = true;
+        arcCol.needsUpdate = true;
+        this.weaponRangeArc.visible = true;
+
+        // Update center sightline & end-of-range marker (non-melee weapons)
+        if (wDef.key !== 'fists' && endDist > 1.05) {
+          const startD = 0.85;
+          const px = -aimDz * 0.032;
+          const pz = aimDx * 0.032;
+          const sx = ox + aimDx * startD;
+          const sz = oz + aimDz * startD;
+          const ex = ox + aimDx * endDist;
+          const ez = oz + aimDz * endDist;
+          const linePos = this.weaponAimLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+          const lineCol = this.weaponAimLine.geometry.getAttribute('color') as THREE.BufferAttribute;
+          linePos.setXYZ(0, sx - px, 0.085, sz - pz);
+          linePos.setXYZ(1, sx + px, 0.085, sz + pz);
+          linePos.setXYZ(2, ex - px, 0.085, ez - pz);
+          linePos.setXYZ(3, ex + px, 0.085, ez + pz);
+
+          const baseR = enemyOnRay ? 1.0 : wallBlocked ? 0.98 : 0.40;
+          const baseG = enemyOnRay ? 0.42 : wallBlocked ? 0.74 : 0.91;
+          const baseB = enemyOnRay ? 0.50 : wallBlocked ? 0.24 : 0.98;
+          const nearA = enemyOnRay ? 0.28 : 0.14;
+          const farA = enemyOnRay ? 0.92 : wallBlocked ? 0.58 : 0.48;
+          lineCol.setXYZ(0, baseR * nearA, baseG * nearA, baseB * nearA);
+          lineCol.setXYZ(1, baseR * nearA, baseG * nearA, baseB * nearA);
+          lineCol.setXYZ(2, baseR * farA, baseG * farA, baseB * farA);
+          lineCol.setXYZ(3, baseR * farA, baseG * farA, baseB * farA);
+          linePos.needsUpdate = true;
+          lineCol.needsUpdate = true;
+          this.weaponAimLine.visible = true;
+
+          this.weaponRangeMarker.position.set(ex, 0.09, ez);
+          this.weaponRangeMarker.material.color.setHex(
+            enemyOnRay ? 0xfb7185 : wallBlocked ? 0xfbbf24 : 0x67e8f9,
+          );
+          const markerScale = enemyOnRay ? 1.15 + Math.sin(this.elapsedTime * 14) * 0.16 : wallBlocked ? 0.85 : 1.0;
+          this.weaponRangeMarker.scale.setScalar(markerScale);
+          this.weaponRangeMarker.visible = true;
+        } else {
+          this.weaponAimLine.visible = false;
+          this.weaponRangeMarker.visible = false;
+        }
+      } else {
+        this.weaponRangeArc.visible = false;
+        this.weaponAimLine.visible = false;
+        this.weaponRangeMarker.visible = false;
+      }
 
       // Live grenade drag-to-aim (touch) or G-hold cursor-aim (desktop) 3D preview arc & landing ring
       if (this.grenadeAimState.active && p.grenades > 0) {
@@ -5814,15 +6213,16 @@ export class TacticalGameEngine {
       }
     } else {
       this.flashlightSpot.visible = false;
+      this.wetGroundUniforms.uBeamStrength.value = 0;
       this.playerNearLight.visible = !!p && p.alive;
       if (p) {
         this.playerNearLight.intensity = this.phase === 'title' ? 6.4 : this.playerNearLight.intensity;
         this.playerNearLight.position.set(p.x, 2.0, p.z);
         this.simXZToWorld(p.x, p.z, this.wetGroundUniforms.uPlayerPos.value);
-        this.wetGroundUniforms.uConeRange.value = 0.1;
       }
-      this.flashlightMesh.visible = false;
-      this.aimConeMesh.visible = false;
+      this.weaponRangeArc.visible = false;
+      this.weaponAimLine.visible = false;
+      this.weaponRangeMarker.visible = false;
       this.grenadeAimRing.visible = false;
       this.grenadeAimLine.visible = false;
     }
@@ -5900,36 +6300,23 @@ export class TacticalGameEngine {
       this.camera.position.set(px, py, pz);
       this.camera.lookAt(this.camFocusX, lookY, this.camFocusZ);
     } else if (p) {
-      const scope = SCOPES[p.activeScope];
-      const canAds =
-        p.alive && !p.downed && p.activeScope >= 2 && WEAPONS[p.slots[p.activeSlot].weaponKey].key !== 'fists';
-      if (!canAds) {
-        this.hudAdsOn = false;
-        this.mouseAdsHeld = false;
-      }
-      // Touch: HUD toggle. Desktop: RMB hold (Shift still toggles hudAdsOn).
-      const wantAds = canAds && (this.hudAdsOn || this.mouseAdsHeld);
-      this.adsBlend = damp(this.adsBlend, wantAds ? 1 : 0, 11, dt);
-      const ads = clamp(this.adsBlend, 0, 1);
-
       // Low third-person pitch; yaw is driven by mouse/touch look so the world orbits the player
-      // while the player always faces screen-up (forward). ADS only zooms in.
+      // while the player always faces screen-up (forward).
       this.camPitch = ISO_CAMERA_PITCH;
 
-      const camDist =
-        lerp(ISO_CAMERA_DIST_HIP, ISO_CAMERA_DIST_ADS, ads) * (aspect < 1 ? 1.12 : 1.0);
+      const camDist = ISO_CAMERA_DIST * (aspect < 1 ? 1.12 : 1.0);
 
-      const shakeAmt = this.trauma * this.trauma * (0.55 - ads * 0.28);
+      const shakeAmt = this.trauma * this.trauma * 0.55;
       const sx = (Math.random() - 0.5) * shakeAmt;
       const sy = (Math.random() - 0.5) * shakeAmt * 0.55;
       const sz = (Math.random() - 0.5) * shakeAmt;
 
       const focusY = 1.15;
-      this.camFocusX = damp(this.camFocusX, p.x, ads > 0.4 ? 14 : 11, dt);
-      this.camFocusZ = damp(this.camFocusZ, p.z, ads > 0.4 ? 14 : 11, dt);
+      this.camFocusX = damp(this.camFocusX, p.x, 11, dt);
+      this.camFocusZ = damp(this.camFocusZ, p.z, 11, dt);
 
       // Slight look-ahead along the aim direction keeps targets/action readable in iso view.
-      const lookLead = p.alive && !p.downed ? lerp(1.0, 1.7, ads) : 0;
+      const lookLead = p.alive && !p.downed ? 1 : 0;
       const lookX = this.camFocusX + Math.cos(p.angle) * lookLead;
       const lookZ = this.camFocusZ + Math.sin(p.angle) * lookLead;
 
@@ -5948,12 +6335,6 @@ export class TacticalGameEngine {
       this.camera.position.set(pose.camX + sx, safeCamY + sy, pose.camZ + sz);
       this.camera.lookAt(pose.lookX + sx * 0.2, pose.lookY + sy * 0.15, pose.lookZ + sz * 0.2);
 
-      const targetFov = lerp(ISO_CAMERA_FOV_HIP, ISO_CAMERA_FOV_ADS, ads);
-      if (Math.abs(this.camera.fov - targetFov) > 0.05) {
-        this.camera.fov = damp(this.camera.fov, targetFov, 10, dt);
-        this.camera.updateProjectionMatrix();
-      }
-      this.camZoom = damp(this.camZoom, lerp(1, scope.zoomMult, ads), 9.0, dt);
     }
 
     // Shadow frustum: keep keyLight completely static in lobby so DOV shadows never swim/jitter!
@@ -6211,7 +6592,19 @@ export class TacticalGameEngine {
       ctx.fill();
     }
 
-    // Golden Kontraband supply drop diamonds on radar
+    // Hollow diamond before landing, solid diamonds for loot on the ground.
+    if (this.incomingSupply) {
+      const { x, z } = this.incomingSupply;
+      ctx.save();
+      ctx.translate((x - originX) * sc, (z - originZ) * sc);
+      ctx.rotate(Math.PI / 4);
+      ctx.strokeStyle = '#fef08a';
+      ctx.shadowColor = '#fbbf24';
+      ctx.shadowBlur = 7;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(-5, -5, 10, 10);
+      ctx.restore();
+    }
     for (const l of this.loots) {
       if (l.collected || l.type !== 'supply') continue;
       const lx = (l.x - originX) * sc;
@@ -6234,25 +6627,49 @@ export class TacticalGameEngine {
       const ux = (s.x - originX) * sc;
       const uz = (s.z - originZ) * sc;
       if (s.isPlayer) {
-        const radarVis = this.getPlayerVisionParams();
-        const half = radarVis?.halfCone ?? WEAPONS[s.slots[s.activeSlot].weaponKey].coneAngle * 0.5;
-        const coneR = (radarVis?.visRange ?? 18) * sc;
-        ctx.fillStyle = 'rgba(103, 232, 249, 0.20)';
-        ctx.beginPath();
-        ctx.moveTo(ux, uz);
-        ctx.arc(ux, uz, coneR, s.angle - half, s.angle + half);
-        ctx.closePath();
-        ctx.fill();
-        // Soft peripheral rim on radar
-        ctx.fillStyle = 'rgba(103, 232, 249, 0.08)';
-        ctx.beginPath();
-        ctx.moveTo(ux, uz);
-        ctx.arc(ux, uz, coneR * 0.62, s.angle - half * 1.28, s.angle + half * 1.28);
-        ctx.closePath();
-        ctx.fill();
+        // Raytraced night flashlight visibility wedge on radar
+        const vis = this.getPlayerVisionParams();
+        if (this.selectedTimeOfDay === 'night' && vis && this.phase === 'playing') {
+          const rayN = this.ray360Distances.length;
+          const twoPi = Math.PI * 2;
+          const wedgeHalf = vis.halfCone * 1.15;
+          ctx.fillStyle = 'rgba(255, 244, 210, 0.14)';
+          ctx.strokeStyle = 'rgba(255, 244, 210, 0.30)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(ux, uz);
+          for (let i = 0; i < rayN; i++) {
+            const relAng = -Math.PI + (twoPi * (i + 0.5)) / rayN;
+            if (Math.abs(relAng) > wedgeHalf) continue;
+            const d = this.ray360Distances[i];
+            const a = s.angle + relAng;
+            ctx.lineTo((s.x + Math.cos(a) * d - originX) * sc, (s.z + Math.sin(a) * d - originZ) * sc);
+          }
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        // Raytraced weapon range arc on radar (clipped against walls)
+        if (this.weaponRangeArc.visible) {
+          const count = this.rangeArcDistances.length;
+          ctx.strokeStyle = '#67e8f9';
+          ctx.lineWidth = 1.65;
+          ctx.beginPath();
+          for (let i = 0; i < count; i++) {
+            const frac = i / Math.max(1, count - 1);
+            const a = s.angle - this.rangeArcHalfAngle + this.rangeArcHalfAngle * 2 * frac;
+            const d = this.rangeArcDistances[i];
+            const rx = (this.rangeArcOriginX + Math.cos(a) * d - originX) * sc;
+            const rz = (this.rangeArcOriginZ + Math.sin(a) * d - originZ) * sc;
+            if (i === 0) ctx.moveTo(rx, rz);
+            else ctx.lineTo(rx, rz);
+          }
+          ctx.stroke();
+        }
 
         // Personal close awareness radius ring
-        ctx.strokeStyle = 'rgba(148, 214, 252, 0.40)';
+        ctx.strokeStyle = 'rgba(148, 214, 252, 0.42)';
         ctx.lineWidth = 1.15;
         ctx.beginPath();
         ctx.arc(ux, uz, this.NEAR_VISION_RADIUS * sc, 0, Math.PI * 2);
@@ -6346,6 +6763,17 @@ export class TacticalGameEngine {
     // Off-screen tactical edge markers (downed allies, Kontraband drops, safe zone when in storm)
     const offscreenMarkers: OffscreenMarkerHud[] = [];
     if (p && p.alive && this.phase === 'playing') {
+      if (this.incomingSupply) {
+        const { x, z } = this.incomingSupply;
+        offscreenMarkers.push({
+          id: 'supply-incoming',
+          kind: 'supply-incoming',
+          angle: normalizeAngle(Math.atan2(z - p.z, x - p.x) - this.camYaw),
+          distM: Math.round(dist2D(p.x, p.z, x, z)),
+          label: 'DOPAD ZÁSILKY',
+          etaSec: Math.max(0, Math.ceil(this.nextSupplyDropSec - (this.elapsedTime - this.matchStartTime))),
+        });
+      }
       for (const m of this.soldiers) {
         if (m === p || !m.alive || !m.downed || m.teamId !== 0) continue;
         const d = dist2D(p.x, p.z, m.x, m.z);
@@ -6450,15 +6878,7 @@ export class TacticalGameEngine {
       classKey: p ? p.classKey : this.selectedClass,
       mapKey: this.selectedMap,
       timeOfDay: this.selectedTimeOfDay,
-      ownedScopes: p ? [...p.ownedScopes] : [1],
-      activeScope: p ? p.activeScope : 1,
-      adsActive: !!p && this.adsBlend > 0.35,
-      adsAvailable:
-        !!p &&
-        p.alive &&
-        !p.downed &&
-        p.activeScope >= 2 &&
-        WEAPONS[p.slots[p.activeSlot].weaponKey].key !== 'fists',
+      flashlightLevel: p?.flashlightLevel ?? 1,
       aimLock: this.aimLockActive,
       kills: this.kills,
       damage: this.damageDealt,
@@ -6501,8 +6921,6 @@ export class TacticalGameEngine {
     resetAimCarry(this.aimCarry);
     resetMouseDeadzone(this.mouseDeadzone);
     this.hudFireHeld = false;
-    this.hudAdsOn = false;
-    this.mouseAdsHeld = false;
   }
 
   private handleResize(): void {
@@ -6572,10 +6990,6 @@ export class TacticalGameEngine {
         this.useMedkit(this.player);
       } else if (e.code === 'KeyV') {
         this.triggerMelee();
-      } else if (e.code === 'KeyC') {
-        this.cycleScope();
-      } else if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat) {
-        this.toggleHudAds();
       } else if (e.code === 'KeyM') {
         this.toggleMute();
       } else if (e.code === 'Digit1') {
@@ -6600,7 +7014,6 @@ export class TacticalGameEngine {
     on(window, 'blur', () => {
       this.keys.clear();
       this.mouse.down = false;
-      this.mouseAdsHeld = false;
       this.desktopGrenadeHeld = false;
       this.grenadeAimState.active = false;
       this.resetTouchSticks();
@@ -6610,7 +7023,6 @@ export class TacticalGameEngine {
       if (document.hidden) {
         this.keys.clear();
         this.mouse.down = false;
-        this.mouseAdsHeld = false;
         this.desktopGrenadeHeld = false;
         this.grenadeAimState.active = false;
         this.resetTouchSticks();
@@ -6625,7 +7037,6 @@ export class TacticalGameEngine {
       if (!locked) {
         resetAimCarry(this.aimCarry);
         this.mouse.down = false;
-        this.mouseAdsHeld = false;
       }
     });
 
@@ -6679,9 +7090,6 @@ export class TacticalGameEngine {
           }
         }
         this.mouse.down = true;
-      } else if (e.button === 2) {
-        e.preventDefault();
-        this.mouseAdsHeld = true;
       }
     });
 
@@ -6692,7 +7100,6 @@ export class TacticalGameEngine {
     on(window, 'mouseup', (ev: Event) => {
       const e = ev as MouseEvent;
       if (e.button === 0) this.mouse.down = false;
-      if (e.button === 2) this.mouseAdsHeld = false;
     });
 
     on(

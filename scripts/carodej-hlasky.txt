@@ -1,0 +1,105 @@
+Čaroděj z Přívozu — hlášky k úpravě
+
+Přepisuj jen text pod klíčem. Klíč (lobby-1 a podobně) nech, ať vím, která hláška to je.
+Řádky s # jsou poznámky, ty nemaž.
+Až budeš hotový, napiš mi to v chatu.
+
+# Kdy to hra řekne: výběr postavy v lobby
+[lobby-1]
+Kurva, pět dní sem nespal, rozebral sem doma mikrovlnku i pračku a už nemám ani na výškrab! Pošli mi aspoň tečku!
+
+[lobby-2]
+Kámo ty vole, neslyšíš ty vrtulníky?! Šak po nás jdou fízli, podej brokovnici a jedem pryč než mi dojde matro!
+
+[lobby-3]
+Hej kámo ty vole, nemáš něco? Přísahám že ti to zítra vrátím! nebuď čůrák a poděl se kurva.
+
+# Kdy to hra řekne: start zápasu
+[start-1]
+Píčo sem moc! Uhněte vy čůráci!
+
+[start-2]
+Kvalitní perník, brokovnice v ruce, kurva to bude masakr!
+
+# Kdy to hra řekne: zabití
+[kill-1]
+Bum do držky ty čůráku! Rozprskl se jak varna v kuchyni!
+
+[kill-2]
+Ha! Kurva jo, další mrdka na sračky, dejte mi dalšího!
+
+[kill-3]
+Brokama do xichtu ty vole! Šak sem ti říkal že sem moc!
+
+# Kdy to hra řekne: schopnost Dojezd
+[ability-1]
+Nával párna kurva! Nikdo mě nechytí vy zmrdi, jedu bomby!
+
+[ability-2]
+To je matro jak cyp ty vole! Rozjebu tady úplně všechno!
+
+# Kdy to hra řekne: sestřelený na zem
+[downed-1]
+Kurva spadl sem do sraček! Hoď mi něco na dojezd a zvedni mě ty čůráku!
+
+# Kdy to hra řekne: smrt
+[death-1]
+Do prdele kurva, to bylo špatný matro, zas mě sundali.
+
+# Kdy to hra řekne: výhra
+[win-1]
+Kurva máme to! Tři dny nespím, v kapse párno a stejně sem je všechny rozjebal!
+
+# Kdy to hra řekne: prohra
+[lose-1]
+Do hajzlu, došlo matro i štěstí, zkurvená hra ty vole!
+
+# Kdy to hra řekne: zóna se stahuje
+[zone-1]
+Zóna pálí jak čára z čerstvého varu kurva! Běž tyvole, nekoukej!
+
+# Kdy to hra řekne: sebrání předmětu
+[pickup-1]
+Óóó kurva, novej kvér ty vole! S tím udělám bordel jak cyp!
+
+# Kdy to hra řekne: hození granátu
+[grenade-1]
+Na kurva! Ať to tady všechno vyletí do vzduchu!
+
+[grenade-2]
+Chytej granát ty čůráku!
+
+# Kdy to hra řekne: léčení
+[heal-1]
+Šlehnu si lékárnu kámo, už mi zas buší srdce jak zvon!
+
+[heal-2]
+Slepím se a jedu dál kurva, mě jen tak nezabijete vy zmrdi!
+
+# Kdy to hra řekne: přebíjení
+[reload-1]
+Nabíjim ty vole! Počkej, pošlem ještě jednu malou a jdem!
+
+[reload-2]
+Došly patrony kurva, ruce se mi třesou jak cyp!
+
+# Kdy to hra řekne: oživení parťáka
+[revive-1]
+Vstávej ty mrtvolo kurva! Dej si trošku párna a běžíme!
+
+[revive-2]
+Nechrápej tady ty píčo, jedeme bomby!
+
+# Kdy to hra řekne: dostal zásah
+[hurt-1]
+Kurva au do piči! To bolí vy čůráci!
+
+[hurt-2]
+Trefil mě zmrd kurva! Já tě za tohle roztrhám!
+
+# Kdy to hra řekne: provokace
+[taunt-1]
+Kde ste vy cypi?! Cítím vás přes zeď ty vole!
+
+[taunt-2]
+Pojď blíž ty čůráku, brokovnice má hlad kurva!

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CLASSES,
   CLASS_ORDER,
+  STARTER_WEAPONS,
   MAPS,
   WEAPONS,
   isShieldClass,
@@ -11,13 +12,14 @@ import {
   type SavedRecords,
   type SquadMates,
   type TimeOfDay,
+  type WeaponKey,
 } from '../game/types';
 import { EchoZoneLogo } from './LobbyLogo';
-import { WeaponSilhouette } from './Icons';
 import { toLogicalPoint } from '../game/viewport';
 
 interface TitleScreenProps {
   selectedClass: ClassKey;
+  selectedWeapon: WeaponKey;
   selectedMap: MapKey;
   selectedTimeOfDay: TimeOfDay;
   matchMode: MatchMode;
@@ -25,18 +27,61 @@ interface TitleScreenProps {
   records: SavedRecords;
   isTouchDevice: boolean;
   onSelectClass: (cls: ClassKey) => void;
+  onSelectWeapon: (key: WeaponKey) => void;
   onSelectMap: (map: MapKey) => void;
   onSelectTimeOfDay: (time: TimeOfDay) => void;
   onSelectMatchMode: (mode: MatchMode) => void;
-  onSelectSquadMate: (index: 0 | 1, cls: ClassKey) => void;
-  onPreviewClass: (cls: ClassKey) => void;
+  onRollSquad: () => void;
   onStart: () => void;
   onOrbitOperator: (deltaYaw: number) => void;
-  onTitleStepChange: (step: 'mode' | 'class' | 'squad' | 'map') => void;
+  onTitleStepChange: (step: 'mode' | 'class' | 'weapon' | 'squad' | 'map') => void;
   onOpenSettings: () => void;
 }
 
 const MAP_ORDER: MapKey[] = ['dov', 'yard', 'stodolni', 'bazaly', 'svinov'];
+
+const WeaponStatGlyph: React.FC<{ icon: 'blood' | 'mag' | 'dps' | 'target'; className?: string }> = ({
+  icon,
+  className,
+}) => {
+  const frame = className ?? 'w-8 h-8 sm:w-9 sm:h-9';
+  if (icon === 'blood') {
+    return (
+      <svg viewBox="0 0 24 24" className={frame} aria-hidden="true">
+        <path fill="#f87171" d="M6.6 13.6c0 1.9-1.3 3.2-2.7 3.2S1.2 15.5 1.2 13.6C1.2 11.4 3.9 7.2 3.9 7.2s2.7 4.2 2.7 6.4z" />
+        <path fill="#ef4444" d="M15.4 15.8c0 2.4-1.7 4-3.5 4s-3.5-1.6-3.5-4 3.5-7.6 3.5-7.6 3.5 5.2 3.5 7.6z" />
+        <path fill="#dc2626" d="M22.6 12.4c0 1.7-1.2 2.9-2.5 2.9s-2.5-1.2-2.5-2.9c0-2 2.5-5.6 2.5-5.6s2.5 3.6 2.5 5.6z" />
+      </svg>
+    );
+  }
+  if (icon === 'mag') {
+    return (
+      <svg viewBox="0 0 24 24" className={frame} aria-hidden="true">
+        <path fill="#cbd5e1" d="M7.4 2.2h3v2.4h-3zM13.6 2.2h3v2.4h-3z" />
+        <path fill="#94a3b8" d="M6.2 4.4h11.6l-1.15 14.4H7.35z" />
+        <rect x="10.15" y="7.1" width="3.7" height="8.2" rx="0.45" fill="#0f172a" />
+        <circle cx="12" cy="8.7" r="0.85" fill="#fbbf24" />
+        <circle cx="12" cy="11.15" r="0.85" fill="#fbbf24" />
+        <circle cx="12" cy="13.6" r="0.85" fill="#fbbf24" />
+        <rect x="6.3" y="18.7" width="11.4" height="2.7" rx="0.5" fill="#64748b" />
+      </svg>
+    );
+  }
+  if (icon === 'dps') {
+    return (
+      <svg viewBox="0 0 24 24" className={frame} aria-hidden="true">
+        <path fill="#fb923c" d="M13.2 2 5.4 13.2h5.2l-.9 8.8 8.9-12.4h-5.5L13.2 2z" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 24 24" className={frame} fill="none" aria-hidden="true">
+      <circle cx="12" cy="12" r="8" stroke="#e2e8f0" strokeWidth="1.7" />
+      <circle cx="12" cy="12" r="4.4" stroke="#f87171" strokeWidth="1.7" />
+      <circle cx="12" cy="12" r="1.5" fill="#ef4444" />
+    </svg>
+  );
+};
 
 const Chevron: React.FC<{ dir: 'left' | 'right' }> = ({ dir }) => (
   <svg viewBox="0 0 24 24" className="w-8 h-8 sm:w-11 sm:h-11" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true">
@@ -86,6 +131,7 @@ const ClassAbilityIcon: React.FC<{ cls: ClassKey; className?: string }> = ({ cls
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
   selectedClass,
+  selectedWeapon,
   selectedMap,
   selectedTimeOfDay,
   matchMode,
@@ -93,18 +139,17 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   records,
   isTouchDevice,
   onSelectClass,
+  onSelectWeapon,
   onSelectMap,
   onSelectTimeOfDay,
   onSelectMatchMode,
-  onSelectSquadMate,
-  onPreviewClass,
+  onRollSquad,
   onStart,
   onOrbitOperator,
   onTitleStepChange,
   onOpenSettings,
 }) => {
-  const [step, setStep] = useState<'class' | 'squad' | 'map'>('class');
-  const [mateSlot, setMateSlot] = useState<0 | 1>(0);
+  const [step, setStep] = useState<'class' | 'weapon' | 'map'>('class');
   const dragRef = useRef<{ pointerId: number; lastX: number } | null>(null);
 
   useEffect(() => {
@@ -114,42 +159,35 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const pickMode = useCallback(
     (mode: MatchMode) => {
       onSelectMatchMode(mode);
-      if (mode === 'squad') {
-        setMateSlot(0);
-        onPreviewClass(squadMates[0]);
-        setStep('squad');
-      } else {
-        setStep('map');
-      }
+      if (mode === 'squad') onRollSquad();
+      setStep('weapon');
     },
-    [onPreviewClass, onSelectMatchMode, squadMates],
-  );
-
-  const focusMate = useCallback(
-    (slot: 0 | 1) => {
-      setMateSlot(slot);
-      onPreviewClass(squadMates[slot]);
-    },
-    [onPreviewClass, squadMates],
+    [onRollSquad, onSelectMatchMode],
   );
 
   const cyclePicker = useCallback(
     (dir: -1 | 1) => {
-      const current = step === 'squad' ? squadMates[mateSlot] : selectedClass;
-      const idx = CLASS_ORDER.indexOf(current);
+      const idx = CLASS_ORDER.indexOf(selectedClass);
       const next = CLASS_ORDER[(idx + dir + CLASS_ORDER.length) % CLASS_ORDER.length];
-      if (step === 'squad') onSelectSquadMate(mateSlot, next);
-      else onSelectClass(next);
+      onSelectClass(next);
     },
-    [mateSlot, onSelectClass, onSelectSquadMate, selectedClass, squadMates, step],
+    [onSelectClass, selectedClass],
   );
 
   const pickListedClass = useCallback(
     (key: ClassKey) => {
-      if (step === 'squad') onSelectSquadMate(mateSlot, key);
-      else onSelectClass(key);
+      onSelectClass(key);
     },
-    [mateSlot, onSelectClass, onSelectSquadMate, step],
+    [onSelectClass],
+  );
+
+  const cycleWeapon = useCallback(
+    (dir: -1 | 1) => {
+      const idx = Math.max(0, STARTER_WEAPONS.indexOf(selectedWeapon));
+      const next = STARTER_WEAPONS[(idx + dir + STARTER_WEAPONS.length) % STARTER_WEAPONS.length];
+      onSelectWeapon(next);
+    },
+    [onSelectWeapon, selectedWeapon],
   );
 
   const cycleMap = useCallback(
@@ -178,7 +216,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           e.preventDefault();
           cyclePicker(1);
         }
-      } else if (step === 'squad') {
+      } else if (step === 'weapon') {
         if (e.code === 'Enter' || e.code === 'Space') {
           e.preventDefault();
           setStep('map');
@@ -191,22 +229,12 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         }
         if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
           e.preventDefault();
-          cyclePicker(-1);
+          cycleWeapon(-1);
           return;
         }
         if (e.code === 'ArrowRight' || e.code === 'KeyD') {
           e.preventDefault();
-          cyclePicker(1);
-          return;
-        }
-        if (e.code === 'ArrowUp' || e.code === 'Digit1') {
-          e.preventDefault();
-          focusMate(0);
-          return;
-        }
-        if (e.code === 'ArrowDown' || e.code === 'Digit2') {
-          e.preventDefault();
-          focusMate(1);
+          cycleWeapon(1);
         }
       } else {
         if (e.code === 'Enter' || e.code === 'Space') {
@@ -216,12 +244,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         }
         if (e.code === 'Escape' || e.code === 'Backspace') {
           e.preventDefault();
-          if (matchMode === 'squad') {
-            onPreviewClass(squadMates[mateSlot]);
-            setStep('squad');
-          } else {
-            setStep('class');
-          }
+          setStep('weapon');
           return;
         }
         if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
@@ -242,7 +265,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [step, cyclePicker, cycleMap, focusMate, mateSlot, onPreviewClass, onSelectTimeOfDay, selectedTimeOfDay, onStart, pickMode, matchMode, squadMates]);
+  }, [step, cyclePicker, cycleWeapon, cycleMap, matchMode, onSelectTimeOfDay, selectedTimeOfDay, onStart, pickMode]);
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
@@ -264,10 +287,40 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
     if (dragRef.current?.pointerId === e.pointerId) dragRef.current = null;
   };
 
-  const pickerClass = step === 'squad' ? squadMates[mateSlot] : selectedClass;
+  const pickerClass = selectedClass;
   const activeDef = CLASSES[pickerClass];
-  const activeWpn = WEAPONS[activeDef.primary];
+  const activeWpn = WEAPONS[selectedWeapon];
+  const perShot = activeWpn.dmg * Math.max(1, activeWpn.pellets);
+  const weaponStats = [
+    {
+      icon: 'blood' as const,
+      label: 'Škoda',
+      value: perShot.toLocaleString('cs-CZ'),
+      unit: activeWpn.pellets > 1 ? `všech ${activeWpn.pellets} broků` : 'za ránu',
+    },
+    {
+      icon: 'mag' as const,
+      label: 'Náboje',
+      value: activeWpn.mag > 0 ? String(activeWpn.mag) : '—',
+      unit: 'v zásobníku',
+    },
+    {
+      icon: 'dps' as const,
+      label: 'Kadence',
+      value: activeWpn.fireRate > 0
+        ? (1 / activeWpn.fireRate).toLocaleString('cs-CZ', { maximumFractionDigits: 1 })
+        : '—',
+      unit: activeWpn.fireRate > 0 ? 'ran/s' : '',
+    },
+    {
+      icon: 'target' as const,
+      label: 'Dosah',
+      value: activeWpn.range.toLocaleString('cs-CZ'),
+      unit: 'm',
+    },
+  ];
   const activeIndex = CLASS_ORDER.indexOf(pickerClass);
+  const weaponIndex = Math.max(0, STARTER_WEAPONS.indexOf(selectedWeapon));
   const activeMapDef = MAPS[selectedMap];
   const activeMapIndex = MAP_ORDER.indexOf(selectedMap);
 
@@ -330,141 +383,121 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             {/* Top-center step title */}
             <div className="absolute top-2 sm:top-4 left-1/2 -translate-x-1/2 z-20 pointer-events-none text-center">
               <div className="text-xs sm:text-sm font-mono-num font-bold tracking-[0.22em] text-slate-200/90 uppercase drop-shadow">
-                {step === 'squad' ? `2/3 · PARŤÁK ${mateSlot + 1}` : '1/2 · VYBER SI CYPA'}
+                {step === 'class' ? '1/3 · VYBER SI CYPA' : '2/3 · VYBER SI KVÉR'}
               </div>
             </div>
 
             {/* Operator info (left) + vertical stats (middle-right) + switcher underneath */}
             <div className="absolute top-[16%] sm:top-[18%] bottom-[15%] left-0 w-[62%] sm:w-[64%] flex flex-col items-center justify-center px-3 sm:px-7 pointer-events-none">
               <div className="w-full max-w-[540px] sm:max-w-[620px] flex flex-col items-center pointer-events-auto">
-                {/* Two columns: Left = name, weapon, weapon stats, ability. Right = HP / VESTA / RYCHLOST */}
-                <div className="w-full flex items-start justify-between gap-4 sm:gap-7">
-                  <div className="flex-1 min-w-0 flex flex-col items-start text-left">
-                    {step === 'squad' && (
-                      <div className="mb-3 flex w-full gap-2">
-                        {([0, 1] as const).map((i) => {
-                          const key = squadMates[i];
-                          const def = CLASSES[key];
-                          const on = mateSlot === i;
-                          return (
-                            <button
-                              key={i}
-                              type="button"
-                              data-squad-slot={i}
-                              aria-pressed={on}
-                              onClick={() => focusMate(i)}
-                              className="flex-1 min-w-0 px-2.5 py-1.5 rounded-md text-left cursor-pointer"
+                <div className="w-[80%] mx-auto flex flex-col items-stretch text-left">
+                    {step === 'weapon' ? (
+                      <div className="w-full">
+                        <div
+                          className="font-mono-num text-[11px] sm:text-xs tracking-[0.22em] uppercase leading-none"
+                          style={{ color: activeWpn.tierColor }}
+                        >
+                          Kvér
+                        </div>
+                        <div
+                          className="mt-1.5 font-display font-bold text-4xl sm:text-5xl tracking-wide leading-none drop-shadow"
+                          style={{ color: activeWpn.tierColor }}
+                        >
+                          {activeWpn.name}
+                        </div>
+                        <p className="mt-2 text-base sm:text-lg text-slate-100 leading-snug">{activeWpn.role}</p>
+                        <div
+                          className="mt-3 h-px w-full"
+                          style={{
+                            background: `linear-gradient(90deg, ${activeWpn.tierColor} 0%, ${activeWpn.tierColor}55 55%, transparent 100%)`,
+                          }}
+                        />
+                        <div className="mt-3.5 grid grid-cols-2 sm:grid-cols-4 gap-2 w-full">
+                          {weaponStats.map((stat) => (
+                            <div
+                              key={stat.label}
+                              className="min-w-0 rounded-md px-2.5 py-2"
+                              title={stat.label}
+                              aria-label={`${stat.label} ${stat.value}${stat.unit ? ` ${stat.unit}` : ''}`}
                               style={{
-                                background: on ? 'rgba(249, 115, 22, 0.18)' : 'rgba(8, 15, 26, 0.72)',
-                                border: on
-                                  ? '1.5px solid rgba(251, 146, 60, 0.9)'
-                                  : '1px solid rgba(148, 186, 224, 0.28)',
+                                background: 'rgba(8, 15, 26, 0.72)',
+                                border: '1px solid rgba(148, 186, 224, 0.22)',
+                                boxShadow: `inset 0 2px 0 ${activeWpn.tierColor}`,
                               }}
                             >
-                              <div className="font-mono-num text-[10px] tracking-wider text-slate-400">
-                                PARŤÁK {i + 1}
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <WeaponStatGlyph icon={stat.icon} className="w-4 h-4 shrink-0" />
+                                <span className="font-mono-num text-[10px] sm:text-[11px] tracking-[0.14em] uppercase text-slate-300 leading-none truncate">
+                                  {stat.label}
+                                </span>
                               </div>
-                              <div
-                                className="font-display font-bold text-sm truncate"
-                                style={{ color: def.accentColor }}
-                              >
-                                {def.name}
+                              <div className="mt-1.5 font-mono-num font-bold text-xl sm:text-2xl text-slate-50 leading-none">
+                                {stat.value}
                               </div>
-                            </button>
-                          );
-                        })}
+                              {stat.unit ? (
+                                <div className="mt-1 font-mono-num text-[10px] sm:text-[11px] text-slate-400 leading-none">
+                                  {stat.unit}
+                                </div>
+                              ) : null}
+                            </div>
+                          ))}
+                        </div>
                       </div>
+                    ) : (
+                    <div className="w-full text-right">
+                      <span
+                        className="font-display font-bold text-3xl sm:text-4xl tracking-wide leading-none drop-shadow"
+                        style={{ color: activeDef.accentColor }}
+                      >
+                        {activeDef.name}
+                      </span>
+                      <div
+                        className="mt-2.5 h-px w-full"
+                        style={{
+                          background: `linear-gradient(90deg, transparent 0%, ${activeDef.accentColor}33 45%, ${activeDef.accentColor}cc 100%)`,
+                        }}
+                      />
+                    </div>
                     )}
-                    <span
-                      className="font-display font-bold text-3xl sm:text-4xl tracking-wide leading-none drop-shadow"
-                      style={{ color: activeDef.accentColor }}
+
+                    {step === 'class' ? (
+                    <div
+                      className="mt-4 w-full flex items-start gap-3 rounded-md px-3 py-3"
+                      style={{
+                        background: 'rgba(8, 15, 26, 0.62)',
+                        border: `1px solid ${activeDef.accentColor}55`,
+                        boxShadow: `inset 3px 0 0 ${activeDef.accentColor}`,
+                      }}
                     >
-                      {activeDef.name}
-                    </span>
-
-                    <div className="mt-2 flex items-center gap-2 text-slate-100">
-                      <WeaponSilhouette weapon={activeWpn.key} className="w-11 h-4 text-slate-200" />
-                      <span className="font-display font-semibold text-sm sm:text-base tracking-wide leading-none">
-                        {activeWpn.name}
-                      </span>
-                    </div>
-
-                    <div className="mt-2 flex flex-col gap-0.5 text-xs sm:text-sm leading-snug text-slate-200">
-                      <span>
-                        Škoda{' '}
-                        <span className="text-slate-50 font-semibold">
-                          {activeWpn.pellets > 1
-                            ? `${Math.round(activeWpn.dmg * activeWpn.pellets)} (${activeWpn.pellets} broků)`
-                            : activeWpn.dmg}
-                        </span>
-                      </span>
-                      <span>
-                        <span className="text-slate-50 font-semibold">{activeWpn.mag}</span> nábojů v zásobníku
-                      </span>
-                      <span>
-                        <span className="text-slate-50 font-semibold">
-                          {activeWpn.fireRate > 0 ? Math.round(60 / activeWpn.fireRate) : 0}
-                        </span>{' '}
-                        ran za minutu
-                      </span>
-                      <span>
-                        Dostřel <span className="text-slate-50 font-semibold">{activeWpn.range} m</span>
-                      </span>
-                    </div>
-
-                    <div className="mt-3 flex items-start gap-2.5 max-w-[18rem] sm:max-w-[20rem]">
                       <span className="mt-0.5 shrink-0" style={{ color: activeDef.accentColor }}>
                         <ClassAbilityIcon cls={pickerClass} className="w-6 h-6 sm:w-7 sm:h-7" />
                       </span>
-                      <div className="min-w-0">
-                        <div className="flex items-baseline gap-2" style={{ color: activeDef.accentColor }}>
-                          <span className="font-display font-bold text-base sm:text-lg tracking-wide leading-none">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-baseline justify-between gap-3">
+                          <span
+                            className="font-display font-bold text-base sm:text-lg tracking-wide leading-none"
+                            style={{ color: activeDef.accentColor }}
+                          >
                             {activeDef.abilityName}
                           </span>
-                          <span className="font-mono-num text-xs text-slate-400 leading-none">
+                          <span className="font-mono-num text-[11px] sm:text-xs text-slate-400 leading-none shrink-0">
                             obnova {activeDef.abilityCd} s
                           </span>
                         </div>
-                        <p className="mt-1 text-sm leading-snug text-slate-200">
+                        <p className="mt-1.5 text-sm leading-snug text-slate-200">
                           {activeDef.desc}
                         </p>
                       </div>
                     </div>
-                  </div>
-
-                  {/* Right (between description and 3D character): HP, VESTA, RYCHLOST stacked vertically */}
-                  <div className="w-[140px] sm:w-[178px] shrink-0 flex flex-col gap-3.5 pt-2 sm:pt-3 font-mono-num text-xs sm:text-[13px]">
-                    {[
-                      { label: 'HP', val: activeDef.hp, max: 130, color: '#22c55e' },
-                      { label: 'VESTA', val: activeDef.armor, max: 110, color: '#38bdf8' },
-                      { label: 'RYCHLOST', val: activeDef.speed, max: 7.0, color: activeDef.accentColor, fmt: (v: number) => v.toFixed(1) },
-                    ].map((st) => (
-                      <div key={st.label} className="flex flex-col gap-1.5">
-                        <div className="flex justify-between items-baseline">
-                          <span className="text-slate-400 tracking-wider text-[11px] sm:text-xs">{st.label}</span>
-                          <span className="text-slate-50 font-bold">{st.fmt ? st.fmt(st.val) : st.val}</span>
-                        </div>
-                        <div className="h-2 rounded-full bg-slate-800/95 overflow-hidden border border-slate-700/60">
-                          <div
-                            className="h-full rounded-full transition-all duration-300"
-                            style={{
-                              width: `${Math.min(100, Math.round((st.val / st.max) * 100))}%`,
-                              backgroundColor: st.color,
-                              boxShadow: `0 0 8px ${st.color}88`,
-                            }}
-                          />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+                    ) : null}
                 </div>
 
                 {/* Operator switcher buttons directly underneath description & stats */}
                 <div className="mt-8 sm:mt-11 flex items-center justify-center gap-5">
                   <button
                     type="button"
-                    aria-label="Předchozí operátor"
-                    onClick={() => cyclePicker(-1)}
+                    aria-label={step === 'weapon' ? 'Předchozí zbraň' : 'Předchozí operátor'}
+                    onClick={() => (step === 'weapon' ? cycleWeapon(-1) : cyclePicker(-1))}
                     className="w-14 h-14 sm:w-16 sm:h-16 flex items-center justify-center rounded-full text-slate-50 transition-all hover:scale-105 active:scale-95 cursor-pointer backdrop-blur-sm"
                     style={{
                       background:
@@ -484,27 +517,43 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                       boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.08)',
                     }}
                   >
-                    {CLASS_ORDER.map((key, i) => (
-                      <button
-                        key={key}
-                        type="button"
-                        aria-label={CLASSES[key].name}
-                        aria-pressed={i === activeIndex}
-                        onClick={() => pickListedClass(key)}
-                        className="w-2.5 h-2.5 rounded-full cursor-pointer transition-all"
-                        style={{
-                          background: i === activeIndex ? CLASSES[key].accentColor : 'rgba(148, 186, 224, 0.38)',
-                          boxShadow: i === activeIndex ? `0 0 10px ${CLASSES[key].accentColor}` : undefined,
-                          transform: i === activeIndex ? 'scale(1.45)' : undefined,
-                        }}
-                      />
-                    ))}
+                    {step === 'weapon'
+                      ? STARTER_WEAPONS.map((key, i) => (
+                          <button
+                            key={key}
+                            type="button"
+                            aria-label={WEAPONS[key].name}
+                            aria-pressed={i === weaponIndex}
+                            onClick={() => onSelectWeapon(key)}
+                            className="w-2.5 h-2.5 rounded-full cursor-pointer transition-all"
+                            style={{
+                              background: i === weaponIndex ? WEAPONS[key].tierColor : 'rgba(148, 186, 224, 0.38)',
+                              boxShadow: i === weaponIndex ? `0 0 10px ${WEAPONS[key].tierColor}` : undefined,
+                              transform: i === weaponIndex ? 'scale(1.45)' : undefined,
+                            }}
+                          />
+                        ))
+                      : CLASS_ORDER.map((key, i) => (
+                          <button
+                            key={key}
+                            type="button"
+                            aria-label={CLASSES[key].name}
+                            aria-pressed={i === activeIndex}
+                            onClick={() => pickListedClass(key)}
+                            className="w-2.5 h-2.5 rounded-full cursor-pointer transition-all"
+                            style={{
+                              background: i === activeIndex ? CLASSES[key].accentColor : 'rgba(148, 186, 224, 0.38)',
+                              boxShadow: i === activeIndex ? `0 0 10px ${CLASSES[key].accentColor}` : undefined,
+                              transform: i === activeIndex ? 'scale(1.45)' : undefined,
+                            }}
+                          />
+                        ))}
                   </div>
 
                   <button
                     type="button"
-                    aria-label="Další operátor"
-                    onClick={() => cyclePicker(1)}
+                    aria-label={step === 'weapon' ? 'Další zbraň' : 'Další operátor'}
+                    onClick={() => (step === 'weapon' ? cycleWeapon(1) : cyclePicker(1))}
                     className="w-14 h-14 sm:w-16 sm:h-16 flex items-center justify-center rounded-full text-slate-50 transition-all hover:scale-105 active:scale-95 cursor-pointer backdrop-blur-sm"
                     style={{
                       background:
@@ -520,35 +569,35 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </div>
 
             <div className="text-[11px] sm:text-xs text-slate-400/90 tracking-wide pointer-events-auto max-w-[340px]">
-              {step === 'squad'
+              {step === 'weapon'
                 ? isTouchDevice
-                  ? 'Táhni a toč cypem · Šipky mění parťáka'
-                  : 'Táhni myší · ← → třída · ↑ ↓ parťák · Enter mapa'
+                  ? 'Táhni a toč zbraní · Šipky mění zbraň'
+                  : 'Táhni myší · ← → zbraň · Enter mapa'
                 : isTouchDevice
                   ? 'Táhni a toč cypem · Šipky mění kamoše'
-                  : 'Táhni myší · ← → kamoš · Enter mapa'}
+                  : 'Táhni myší · ← → kamoš · Enter zbraň'}
             </div>
           </div>
 
           <div className="absolute bottom-[max(12px,env(safe-area-inset-bottom,0px))] left-0 right-0 flex justify-center pointer-events-none z-10 px-4">
             <div className="flex flex-row gap-3 sm:gap-4 w-full max-w-[24rem] justify-center pointer-events-auto">
-              {step === 'squad' ? (
+              {step === 'weapon' ? (
                 <>
                   <button
                     type="button"
                     onClick={() => setStep('class')}
-                    className="flex-1 min-h-[3rem] px-5 py-2.5 rounded-md font-display font-bold text-sm sm:text-base tracking-[0.16em] uppercase text-slate-100 transition-transform active:scale-[0.98] cursor-pointer bg-slate-900/85 border border-slate-500/70"
+                    className="flex-1 min-h-[3rem] px-5 py-2.5 rounded-md font-display font-bold text-sm sm:text-base tracking-[0.16em] uppercase text-slate-100 bg-slate-900/85 border border-slate-600/70 cursor-pointer"
                   >
-                    ZPĚT
+                    ← CYP
                   </button>
                   <button
                     type="button"
                     data-next-step="map"
                     onClick={() => setStep('map')}
-                    className="flex-1 min-h-[3rem] px-5 py-2.5 rounded-md font-display font-bold text-sm sm:text-base tracking-[0.16em] uppercase text-slate-950 transition-transform active:scale-[0.98] cursor-pointer"
+                    className="flex-1 min-h-[3rem] px-5 py-2.5 rounded-md font-display font-bold text-sm sm:text-base tracking-[0.16em] uppercase text-slate-950 cursor-pointer"
                     style={{
-                      background: 'linear-gradient(135deg, #fb923c 0%, #f97316 55%, #ea580c 100%)',
-                      boxShadow: '0 8px 24px rgba(249, 115, 22, 0.34), inset 0 1px 0 rgba(255,255,255,0.45)',
+                      background: 'linear-gradient(135deg, #38bdf8 0%, #0ea5e9 55%, #0284c7 100%)',
+                      boxShadow: '0 8px 24px rgba(14, 165, 233, 0.34), inset 0 1px 0 rgba(255,255,255,0.45)',
                     }}
                   >
                     MAPA
@@ -559,7 +608,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 <button
                 type="button"
                 data-mode="solo"
-                data-next-step="map"
+                data-next-step="weapon"
                 onClick={() => pickMode('solo')}
                 className="flex-1 min-h-[3rem] px-5 py-2.5 rounded-md font-display font-bold text-sm sm:text-base tracking-[0.16em] uppercase text-slate-950 transition-transform active:scale-[0.98] cursor-pointer"
                 style={{
@@ -575,7 +624,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               <button
                 type="button"
                 data-mode="squad"
-                data-next-step="squad"
+                data-next-step="weapon"
                 onClick={() => pickMode('squad')}
                 className="flex-1 min-h-[3rem] px-5 py-2.5 rounded-md font-display font-bold text-sm sm:text-base tracking-[0.16em] uppercase text-slate-950 transition-transform active:scale-[0.98] cursor-pointer"
                 style={{
@@ -596,7 +645,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           {/* Drag-to-orbit surface over the 3D character on the right */}
           <div
             className="absolute top-[16%] bottom-[16%] right-[2%] sm:right-[4%] w-[38%] sm:w-[34%] touch-none pointer-events-auto"
-            aria-label="Otáčení 3D operátora"
+            aria-label={step === 'weapon' ? 'Otáčení 3D zbraně' : 'Otáčení 3D operátora'}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={endDrag}
@@ -618,7 +667,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           <div className="absolute top-[18%] sm:top-[20%] bottom-[10%] left-0 w-[58%] sm:w-[60%] flex items-center justify-center px-4 sm:px-8 pointer-events-none">
             <div className="w-full max-w-[28rem] sm:max-w-[31rem] flex flex-col items-center text-center pointer-events-auto">
               <div className="text-xs sm:text-sm font-mono-num tracking-[0.18em] text-slate-300/90 uppercase drop-shadow">
-                {matchMode === 'squad' ? '3/3' : '2/2'} · {matchMode === 'squad' ? 'Squad' : 'Solo'} · Vyber si flek
+                3/3 · {matchMode === 'squad' ? 'Squad' : 'Solo'} · Vyber si flek
               </div>
               <div className="mt-1.5 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5">
                 <span
@@ -641,6 +690,26 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               <div className="mt-1 font-mono-num text-xs sm:text-sm text-slate-300/90 drop-shadow">
                 {activeMapDef.subtitle} · {activeMapDef.location}
               </div>
+              {matchMode === 'squad' && (
+                <div className="mt-3 flex flex-wrap items-center justify-center gap-2 text-sm sm:text-base">
+                  <span className="font-mono-num text-[11px] sm:text-xs tracking-[0.16em] text-slate-400 uppercase">
+                    Parťáci
+                  </span>
+                  {[squadMates[0], squadMates[1]].map((key) => (
+                    <span
+                      key={key}
+                      className="font-display font-bold tracking-wide px-2 py-0.5 rounded"
+                      style={{
+                        color: CLASSES[key].accentColor,
+                        background: `${CLASSES[key].accentColor}18`,
+                        border: `1px solid ${CLASSES[key].accentColor}55`,
+                      }}
+                    >
+                      {CLASSES[key].name}
+                    </span>
+                  ))}
+                </div>
+              )}
               <p className="mt-6 sm:mt-8 text-base sm:text-xl leading-relaxed text-slate-100 drop-shadow">
                 {activeMapDef.desc}
               </p>
@@ -716,17 +785,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           <div className="absolute right-0 top-[10%] sm:top-[12%] bottom-[8%] sm:bottom-[10%] w-[42%] sm:w-[40%] z-20 flex flex-col items-center justify-between px-4 sm:px-6 pointer-events-none">
             <button
               type="button"
-              onClick={() => {
-                if (matchMode === 'squad') {
-                  onPreviewClass(squadMates[mateSlot]);
-                  setStep('squad');
-                } else {
-                  setStep('class');
-                }
-              }}
+              onClick={() => setStep('weapon')}
               className="pointer-events-auto w-full max-w-[17rem] sm:max-w-[19rem] min-h-[2.85rem] px-5 py-2.5 rounded-lg font-display font-bold text-sm sm:text-base tracking-[0.14em] uppercase text-slate-100 bg-slate-900/85 backdrop-blur-md border border-slate-600/70 hover:border-slate-400 hover:bg-slate-800/90 transition-colors cursor-pointer"
             >
-              {matchMode === 'squad' ? '← ZPĚT NA PARŤÁKY' : '← ZPĚT NA CYPA'}
+              ← ZPĚT NA ZBRAŇ
             </button>
 
             <div className="pointer-events-auto w-full max-w-[17rem] sm:max-w-[19rem] flex flex-col gap-2.5 sm:gap-3">

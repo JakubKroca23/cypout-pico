@@ -1,18 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   CLASSES,
-  SCOPES,
+  FLASHLIGHTS,
   WEAPONS,
   type HitmarkerHud,
   type HudSnapshot,
   type OffscreenMarkerHud,
-  type ScopeLevel,
   type WeaponKey,
 } from '../game/types';
 import { toLogicalPoint } from '../game/viewport';
 import {
   AbilityIcon,
-  AdsIcon,
   FireBurstIcon,
   GrenadeIcon,
   MedkitIcon,
@@ -36,11 +34,8 @@ interface GameHUDProps {
   onGrenadeAimThrow: (screenX: number, screenY: number, power: number) => void;
   onAbility: () => void;
   onFireHold: (held: boolean) => void;
-  /** Tap to toggle ADS (optic 2x+). */
-  onAdsToggle: () => void;
   onSwitchWeapon: (slot?: 0 | 1) => void;
   onPickup: () => void;
-  onSelectScope: (level: ScopeLevel) => void;
   onMelee: () => void;
 }
 
@@ -152,24 +147,27 @@ const OffscreenMarker = React.memo(function OffscreenMarker({
   kind,
   angle,
   distM,
+  etaSec,
 }: {
   kind: OffscreenMarkerHud['kind'];
   angle: number;
   distM: number;
+  etaSec?: number;
 }) {
   // angle = 0 is up, +PI/2 is right
   const sinA = Math.sin(angle);
   const cosA = Math.cos(angle);
   const leftPct = 50 + sinA * 40;
   const topPct = 50 - cosA * 38;
-  const color = kind === 'downed' ? '#fef08a' : kind === 'supply' ? '#fbbf24' : '#f87171';
+  const isSupply = kind === 'supply' || kind === 'supply-incoming';
+  const color = kind === 'downed' ? '#fef08a' : isSupply ? '#fbbf24' : '#f87171';
   const bg =
     kind === 'downed'
       ? 'rgba(120, 53, 15, 0.88)'
-      : kind === 'supply'
+      : isSupply
         ? 'rgba(113, 63, 18, 0.86)'
         : 'rgba(127, 29, 29, 0.88)';
-  const icon = kind === 'downed' ? '+' : kind === 'supply' ? '◆' : '▲';
+  const icon = kind === 'downed' ? '+' : kind === 'supply-incoming' ? '◇' : isSupply ? '◆' : '▲';
   return (
     <div
       className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-0.5"
@@ -185,6 +183,7 @@ const OffscreenMarker = React.memo(function OffscreenMarker({
         }}
       >
         <span>{icon}</span>
+        {kind === 'supply-incoming' && <span>ZÁSILKA ZA {etaSec ?? 0} s ·</span>}
         <span>{distM}m</span>
       </div>
     </div>
@@ -592,7 +591,7 @@ const WeaponSlotCard = React.memo(function WeaponSlotCard({
       type="button"
       tabIndex={-1}
       onPointerDown={tapAction(() => onSwitchWeapon(slotIndex))}
-      aria-label={`Slot ${slotIndex + 1} ${wpn.name}`}
+      aria-label={`Slot ${slotIndex + 1} ${wpn.name}, dostřel ${wpn.range} m`}
       title={!isTouchDevice ? `Přepnout zbraň (Q / ${slotIndex + 1})` : undefined}
       className="relative w-[7.6rem] md:w-[9.4rem] px-2 sm:px-2.5 py-1.5 rounded-lg flex items-center gap-1.5 sm:gap-2 cursor-pointer overflow-hidden touch-none backdrop-blur-sm transition-all"
       style={{
@@ -625,6 +624,11 @@ const WeaponSlotCard = React.memo(function WeaponSlotCard({
             </>
           )}
         </div>
+        {active && (
+          <span className="font-mono-num text-[9px] leading-tight text-sky-300 whitespace-nowrap">
+            {weaponKey === 'fists' ? 'Dosah' : 'Dostřel'} {wpn.range.toLocaleString('cs-CZ')} m
+          </span>
+        )}
       </div>
     </button>
   );
@@ -880,10 +884,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onGrenadeAimThrow,
   onAbility,
   onFireHold,
-  onAdsToggle,
   onSwitchWeapon,
   onPickup,
-  onSelectScope,
   onMelee,
 }) => {
   const minimapCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -999,14 +1001,6 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     e.currentTarget.blur();
   };
 
-  const handleAdsPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
-    e.stopPropagation();
-    e.preventDefault();
-    if (!hud.adsAvailable) return;
-    onAdsToggle();
-    e.currentTarget.blur();
-  };
-
   useEffect(() => {
     onMinimapRef(minimapCanvasRef.current);
     return () => onMinimapRef(null);
@@ -1058,7 +1052,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {hud.offscreenMarkers.length > 0 && (
         <div className="fixed inset-0 pointer-events-none">
           {hud.offscreenMarkers.map((m) => (
-            <OffscreenMarker key={m.id} kind={m.kind} angle={m.angle} distM={m.distM} />
+            <OffscreenMarker key={m.id} kind={m.kind} angle={m.angle} distM={m.distM} etaSec={m.etaSec} />
           ))}
         </div>
       )}
@@ -1352,7 +1346,6 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {/* ================================================================ */}
       {/* BOTTOM-RIGHT: Mobile-shooter style thumb cluster                 */}
       {/* Big FIRE in the corner; arc of Reload/Grenade/Ability/Medkit,    */}
-      {/* ADS above fire, scope chips + AUTO toggle at the top.            */}
       {/* ================================================================ */}
       <div
         className="pointer-events-none fixed z-30 origin-bottom-right scale-[0.58] sm:scale-[0.72] md:scale-[0.86] lg:scale-100"
@@ -1364,33 +1357,6 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         }}
         data-testid="combat-cluster"
       >
-        {/* Top-left: reserved (AUTO toggle removed — no auto-aim) */}
-        {/* Top-right: Scope selection chips (when more optics owned) */}
-        {hud.ownedScopes.length > 1 && (
-          <div className="absolute pointer-events-auto flex items-center gap-1" style={{ right: 0, top: 0 }}>
-            {hud.ownedScopes.map((lvl) => {
-              const active = hud.activeScope === lvl;
-              const def = SCOPES[lvl];
-              return (
-                <button
-                  key={lvl}
-                  type="button"
-                  tabIndex={-1}
-                  onPointerDown={tapAction(() => onSelectScope(lvl))}
-                  className="px-2 py-0.5 rounded font-mono-num text-[10px] font-bold cursor-pointer touch-none"
-                  style={{
-                    background: active ? `${def.color}33` : 'rgba(8, 13, 21, 0.65)',
-                    color: active ? def.color : '#94a3b8',
-                    border: active ? `1px solid ${def.color}aa` : '1px solid rgba(148,186,224,0.2)',
-                  }}
-                >
-                  {def.label}
-                </button>
-              );
-            })}
-          </div>
-        )}
-
         {/* Melee — upper-left column */}
         <div className="absolute" style={{ right: '11.2rem', bottom: '9.1rem' }}>
           <MeleeButton meleeCd={hud.meleeCd} meleeMaxCd={hud.meleeMaxCd} onMelee={onMelee} />
@@ -1443,42 +1409,21 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </button>
         </div>
 
-        {/* ADS / Scope — small square in the bottom-right corner */}
-        <div className="absolute" style={{ right: '0.3rem', bottom: '0.4rem' }}>
-          <button
-            type="button"
-            tabIndex={-1}
-            onPointerDown={handleAdsPointerDown}
-            aria-disabled={!hud.adsAvailable}
-            aria-pressed={hud.adsActive}
-            aria-label={
-              hud.adsAvailable
-                ? `ADS ${SCOPES[hud.activeScope].label}`
-                : `Optika ${SCOPES[hud.activeScope].label}`
-            }
-            title={hud.adsAvailable ? `ADS ${SCOPES[hud.activeScope].label}` : 'Optika 1x (najdi 2x+ pro ADS)'}
-            className="pointer-events-auto tac-touch-btn w-[3.3rem] h-[3rem] rounded-lg flex items-center justify-center font-mono-num font-bold text-sm cursor-pointer touch-none"
-            style={{
-              borderColor: hud.adsActive ? SCOPES[hud.activeScope].color : 'rgba(56, 189, 248, 0.72)',
-              color: hud.adsActive ? SCOPES[hud.activeScope].color : '#e0f2fe',
-              background: hud.adsActive
-                ? `${SCOPES[hud.activeScope].color}38`
-                : 'rgba(14, 58, 82, 0.55)',
-              boxShadow: hud.adsActive
-                ? `0 0 18px ${SCOPES[hud.activeScope].color}88`
-                : '0 0 14px rgba(56, 189, 248, 0.32)',
-            }}
+        {hud.timeOfDay === 'night' && (
+          <div
+            className="absolute bottom-3 right-1 px-2 py-1 rounded-md bg-slate-950/85 border font-mono-num text-xs font-bold whitespace-nowrap"
+            style={{ color: FLASHLIGHTS[hud.flashlightLevel].color, borderColor: `${FLASHLIGHTS[hud.flashlightLevel].color}70` }}
           >
-            {SCOPES[hud.activeScope].label}
-          </button>
-        </div>
+            BATERKA · {FLASHLIGHTS[hud.flashlightLevel].range} m
+          </div>
+        )}
 
-        {/* Reload — below grenade, left of the scope button */}
+        {/* Reload — below grenade */}
         <div className="absolute" style={{ right: '6.9rem', bottom: '1.2rem' }}>
           <ReloadButton reloading={hud.reloading} onReload={onReload} />
         </div>
 
-        {/* Big primary FIRE button — right side, above the scope button */}
+        {/* Big primary FIRE button — right side */}
         <div className="absolute" style={{ right: '0.2rem', bottom: '5.4rem' }}>
           <button
             type="button"

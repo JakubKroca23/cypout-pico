@@ -1,6 +1,6 @@
 export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
 
-export type WeaponKey = 'fists' | 'm4a1' | 'ak74' | 'shotgun' | 'smg' | 'dmr' | 'm249' | 'rpg' | 'g18';
+export type WeaponKey = 'fists' | 'm4a1' | 'ak74' | 'shotgun' | 'smg' | 'dmr' | 'm249' | 'rpg' | 'g18' | 'molotov' | 'flamethrower';
 
 export type ClassKey = 'assault' | 'medic' | 'tank' | 'sniper' | 'havir';
 
@@ -11,14 +11,17 @@ export type TimeOfDay = 'night' | 'day';
 /** Lobby pick: solo BR vs player + AI squadmates on team 0. */
 export type MatchMode = 'solo' | 'squad';
 
-/** User-selectable render quality preset (pixel ratio cap + shadows). */
+/** Lobby flow: character, then weapon, then map. */
+export type TitleStep = 'mode' | 'class' | 'weapon' | 'squad' | 'map';
+
+/** User-selectable render quality. Low is chunky and flat, high is sharp with soft shadows. */
 export type QualityLevel = 'low' | 'medium' | 'high';
 
-export type ScopeLevel = 1 | 2 | 3 | 4;
+export type FlashlightLevel = 1 | 2 | 3;
 
 export type ObstacleType = 'container' | 'barrier' | 'crate' | 'barrel' | 'building';
 
-export type LootType = 'medkit' | 'armor' | 'ammo' | 'grenade' | 'weapon' | 'scope' | 'stim' | 'supply' | 'overcharge' | 'silencer';
+export type LootType = 'medkit' | 'armor' | 'ammo' | 'grenade' | 'weapon' | 'flashlight' | 'stim' | 'supply' | 'overcharge' | 'silencer';
 
 export type AiPolicy = 'flanker' | 'kiter' | 'suppressor' | 'medic';
 
@@ -135,7 +138,8 @@ export interface HitmarkerHud {
 
 export interface OffscreenMarkerHud {
   id: string;
-  kind: 'downed' | 'supply' | 'zone';
+  kind: 'downed' | 'supply' | 'supply-incoming' | 'zone';
+  etaSec?: number;
   angle: number; // screen radians (0 = up, +PI/2 = right)
   distM: number;
   label: string;
@@ -185,12 +189,7 @@ export interface HudSnapshot {
   classKey: ClassKey;
   mapKey: MapKey;
   timeOfDay: TimeOfDay;
-  ownedScopes: ScopeLevel[];
-  activeScope: ScopeLevel;
-  /** ADS held and optic 2x+ active. */
-  adsActive: boolean;
-  /** Player can ADS with current optic/weapon. */
-  adsAvailable: boolean;
+  flashlightLevel: FlashlightLevel;
   /** Soft autofire lock — aim ray is on an enemy. */
   aimLock: boolean;
   kills: number;
@@ -202,7 +201,7 @@ export interface HudSnapshot {
   killFeed: KillFeedItem[];
   nearbyPickup: {
     label: string;
-    kind: 'weapon' | 'scope';
+    kind: 'weapon';
     key: string;
     detail?: string;
     replaces?: string;
@@ -247,16 +246,18 @@ export function mapHalfWorld(mapKey: MapKey): number {
   return mapWorldSize(mapKey) * 0.5;
 }
 
-/** Optiky: zoomMult < 1 = kamera blíž při ADS, visionMult prodlužuje dohled, coneNarrow zužuje kužel. */
-export const SCOPES: Record<
-  ScopeLevel,
-  { level: ScopeLevel; label: string; zoomMult: number; visionMult: number; coneNarrow: number; color: string }
+export const FLASHLIGHTS: Record<
+  FlashlightLevel,
+  { range: number; halfCone: number; intensity: number; color: string }
 > = {
-  1: { level: 1, label: '1x', zoomMult: 1.0, visionMult: 1.0, coneNarrow: 1.0, color: '#94a3b8' },
-  2: { level: 2, label: '2x', zoomMult: 0.76, visionMult: 1.36, coneNarrow: 0.86, color: '#38bdf8' },
-  3: { level: 3, label: '3x', zoomMult: 0.56, visionMult: 1.68, coneNarrow: 0.70, color: '#f59e0b' },
-  4: { level: 4, label: '4x', zoomMult: 0.42, visionMult: 2.1, coneNarrow: 0.52, color: '#ef4444' },
+  1: { range: 18, halfCone: 0.50, intensity: 210, color: '#cbd5e1' },
+  2: { range: 25, halfCone: 0.55, intensity: 300, color: '#67e8f9' },
+  3: { range: 33, halfCone: 0.60, intensity: 410, color: '#fbbf24' },
 };
+
+export function rollFlashlightLevel(random = Math.random()): FlashlightLevel {
+  return random < 0.25 ? 3 : 2;
+}
 
 export const WEAPONS: Record<WeaponKey, WeaponDef> = {
   fists: {
@@ -282,18 +283,18 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
   },
   m4a1: {
     key: 'm4a1',
-    name: 'M4A1',
-    role: 'Univerzál do piči',
+    name: 'Karabina',
+    role: 'Univerzál na střední vzdálenost',
     sound: 'rifle',
-    dmg: 18,
-    fireRate: 0.22,
+    dmg: 19,
+    fireRate: 0.21,
     speed: 40,
     mag: 30,
     reload: 1.9,
     spreadMove: 0.08,
     spreadStill: 0.03,
     pellets: 1,
-    range: 17.0,
+    range: 18,
     coneAngle: 0.72,
     knock: 2.6,
     recoil: 0.18,
@@ -303,39 +304,39 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
   },
   ak74: {
     key: 'ak74',
-    name: 'AK-74M',
-    role: 'Nalámání na hovno',
+    name: 'Akáčko',
+    role: 'Silnější rána, větší kopanec',
     sound: 'rifle',
-    dmg: 23,
-    fireRate: 0.27,
+    dmg: 29,
+    fireRate: 0.32,
     speed: 38,
-    mag: 30,
-    reload: 2.1,
+    mag: 24,
+    reload: 2.3,
     spreadMove: 0.105,
     spreadStill: 0.042,
     pellets: 1,
-    range: 17.5,
+    range: 20,
     coneAngle: 0.68,
     knock: 3.6,
-    recoil: 0.25,
+    recoil: 0.34,
     structDmgMult: 1.2,
     color: '#fbbf24',
     tierColor: '#f59e0b',
   },
   shotgun: {
     key: 'shotgun',
-    name: 'M870',
-    role: 'Do piči zblízka',
+    name: 'Brokna',
+    role: 'Silná zblízka, na dálku ztrácí dech',
     sound: 'shotgun',
-    dmg: 12.5,
-    fireRate: 1.12,
+    dmg: 14,
+    fireRate: 0.95,
     speed: 34,
-    mag: 8,
+    mag: 6,
     reload: 2.25,
     spreadMove: 0.26,
     spreadStill: 0.19,
     pellets: 6,
-    range: 11.5,
+    range: 9,
     coneAngle: 0.92,
     knock: 6.2,
     recoil: 0.48,
@@ -345,18 +346,18 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
   },
   smg: {
     key: 'smg',
-    name: 'MP5-SD',
-    role: 'Tichý spray jak cyp',
+    name: 'Samopal',
+    role: 'Rychlý a tichý, ale s krátkým dosahem',
     sound: 'smg',
-    dmg: 13,
-    fireRate: 0.155,
+    dmg: 11,
+    fireRate: 0.115,
     speed: 37,
     mag: 36,
-    reload: 1.6,
+    reload: 1.45,
     spreadMove: 0.09,
     spreadStill: 0.04,
     pellets: 1,
-    range: 14.5,
+    range: 13,
     coneAngle: 0.78,
     knock: 1.6,
     recoil: 0.12,
@@ -367,18 +368,18 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
   },
   dmr: {
     key: 'dmr',
-    name: 'MK14 DMR',
-    role: 'Přesná rána do hlavy',
+    name: 'Sniperka',
+    role: 'Přesná na dálku, pomalá mezi ranami',
     sound: 'dmr',
-    dmg: 36,
-    fireRate: 0.60,
+    dmg: 60,
+    fireRate: 0.95,
     speed: 52,
-    mag: 12,
-    reload: 2.1,
+    mag: 5,
+    reload: 2.6,
     spreadMove: 0.06,
     spreadStill: 0.014,
     pellets: 1,
-    range: 22.5,
+    range: 31,
     coneAngle: 0.52,
     knock: 5.0,
     recoil: 0.36,
@@ -388,18 +389,18 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
   },
   m249: {
     key: 'm249',
-    name: 'M249 SAW',
-    role: 'Těžkej mlátič',
+    name: 'Kulomet',
+    role: 'Dlouhé dávky, pomalé přebíjení',
     sound: 'lmg',
-    dmg: 18.5,
-    fireRate: 0.18,
+    dmg: 17,
+    fireRate: 0.16,
     speed: 40,
     mag: 60,
-    reload: 2.85,
+    reload: 3.8,
     spreadMove: 0.115,
     spreadStill: 0.052,
     pellets: 1,
-    range: 18.0,
+    range: 17,
     coneAngle: 0.74,
     knock: 3.6,
     recoil: 0.24,
@@ -409,18 +410,18 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
   },
   rpg: {
     key: 'rpg',
-    name: 'RPG-7',
-    role: 'Raketa do kontejneru',
+    name: 'Rakeťák',
+    role: 'Výbuch zasáhne i okolí, pak dobíjíš',
     sound: 'rpg',
-    dmg: 98,
+    dmg: 110,
     fireRate: 2.15,
     speed: 21,
     mag: 1,
-    reload: 2.8,
+    reload: 3.4,
     spreadMove: 0.055,
     spreadStill: 0.015,
     pellets: 1,
-    range: 19.0,
+    range: 23,
     coneAngle: 0.58,
     knock: 12,
     recoil: 0.65,
@@ -432,18 +433,18 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
   },
   g18: {
     key: 'g18',
-    name: 'G18 AUTO',
-    role: 'Záložní čůrák',
+    name: 'Pistole',
+    role: 'Rychle přebíjená záloha',
     sound: 'smg',
-    dmg: 10.5,
-    fireRate: 0.19,
+    dmg: 14,
+    fireRate: 0.25,
     speed: 35,
-    mag: 18,
-    reload: 1.4,
+    mag: 15,
+    reload: 1.25,
     spreadMove: 0.105,
     spreadStill: 0.05,
     pellets: 1,
-    range: 12.5,
+    range: 12,
     coneAngle: 0.78,
     knock: 1.4,
     recoil: 0.1,
@@ -451,19 +452,64 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     color: '#cbd5e1',
     tierColor: '#94a3b8',
   },
+  molotov: {
+    key: 'molotov',
+    name: 'Molotov',
+    role: 'Hozením na chvíli zapálíš místo dopadu',
+    sound: 'rpg',
+    dmg: 24,
+    fireRate: 1.15,
+    speed: 15,
+    mag: 1,
+    reload: 1.7,
+    spreadMove: 0.045,
+    spreadStill: 0.025,
+    pellets: 1,
+    range: 14,
+    coneAngle: 0.6,
+    knock: 1.5,
+    recoil: 0.1,
+    isExplosive: true,
+    blastRadius: 3.2,
+    color: '#fb923c',
+    tierColor: '#f97316',
+  },
+  flamethrower: {
+    key: 'flamethrower',
+    name: 'Plamenomet',
+    role: 'Souvislý proud ohně na krátkou vzdálenost',
+    sound: 'smg',
+    dmg: 5,
+    fireRate: 0.12,
+    speed: 18,
+    mag: 36,
+    reload: 3,
+    spreadMove: 0.28,
+    spreadStill: 0.22,
+    pellets: 3,
+    range: 7,
+    coneAngle: 0.8,
+    knock: 0.15,
+    recoil: 0.07,
+    structDmgMult: 0.45,
+    color: '#ff762f',
+    tierColor: '#facc15',
+  },
 };
 
-export const LOOT_WEAPONS: WeaponKey[] = ['m4a1', 'ak74', 'shotgun', 'smg', 'dmr', 'm249', 'rpg'];
+export const STARTER_WEAPONS: readonly WeaponKey[] = ['m4a1', 'ak74', 'shotgun'];
+export const PREMIUM_WEAPONS: readonly WeaponKey[] = ['smg', 'dmr', 'm249', 'rpg', 'molotov'];
+export const LOOT_WEAPONS = [...STARTER_WEAPONS, ...PREMIUM_WEAPONS];
 
 const LACO: ClassDef = {
   key: 'assault',
   name: 'Laco Horváth',
-  roleTag: 'More · M4A1',
-  wpnLabel: 'M4A1',
+  roleTag: `More · ${WEAPONS.m4a1.name}`,
+  wpnLabel: WEAPONS.m4a1.name,
   abilityName: 'More',
   desc: '3 s silný štít: −55 % damage.',
-  hp: 105,
-  armor: 85,
+  hp: 100,
+  armor: 20,
   speed: 4.7,
   primary: 'm4a1',
   secondary: 'g18',
@@ -481,12 +527,12 @@ export const CLASSES: Record<ClassKey, ClassDef> = {
   medic: {
     key: 'medic',
     name: 'Nervózní socka',
-    roleTag: 'Pracák · MP5-SD',
-    wpnLabel: 'MP5-SD',
+    roleTag: `Pracák · ${WEAPONS.smg.name}`,
+    wpnLabel: WEAPONS.smg.name,
     abilityName: 'Pracák',
     desc: 'Okamžitě +35 HP sobě.',
     hp: 100,
-    armor: 75,
+    armor: 20,
     speed: 5.0,
     primary: 'smg',
     secondary: 'g18',
@@ -501,12 +547,12 @@ export const CLASSES: Record<ClassKey, ClassDef> = {
   tank: {
     key: 'tank',
     name: 'Čaroděj z Přívozu',
-    roleTag: 'Dojezd · M870',
-    wpnLabel: 'M870',
+    roleTag: `Dojezd · ${WEAPONS.shotgun.name}`,
+    wpnLabel: WEAPONS.shotgun.name,
     abilityName: 'Dojezd',
     desc: '4 s +35 % rychlost běhu.',
-    hp: 120,
-    armor: 90,
+    hp: 100,
+    armor: 20,
     speed: 4.4,
     primary: 'shotgun',
     secondary: 'g18',
@@ -521,12 +567,12 @@ export const CLASSES: Record<ClassKey, ClassDef> = {
   sniper: {
     key: 'sniper',
     name: 'Chachar',
-    roleTag: 'Kotel · MK14',
-    wpnLabel: 'MK14 DMR',
+    roleTag: `Kotel · ${WEAPONS.dmr.name}`,
+    wpnLabel: WEAPONS.dmr.name,
     abilityName: 'Kotel',
     desc: '4 s střely ignorují vestu.',
-    hp: 95,
-    armor: 75,
+    hp: 100,
+    armor: 20,
     speed: 4.85,
     primary: 'dmr',
     secondary: 'smg',
@@ -542,7 +588,7 @@ export const CLASSES: Record<ClassKey, ClassDef> = {
     ...LACO,
     key: 'havir',
     name: 'Havíř',
-    roleTag: 'Šichta · M4A1',
+    roleTag: `Šichta · ${WEAPONS.m4a1.name}`,
     abilityName: 'Šichta',
     accentColor: '#facc15',
   },
@@ -552,13 +598,23 @@ export const CLASS_ORDER = Object.keys(CLASSES) as ClassKey[];
 
 export type SquadMates = [ClassKey, ClassKey];
 
-/** Next two classes after the player. Used until the lobby squad pick overrides it. */
+/** Next two classes after the player. Fallback when a random roll has no pool. */
 export function defaultSquadMates(player: ClassKey): SquadMates {
   const i = Math.max(0, CLASS_ORDER.indexOf(player));
   return [
     CLASS_ORDER[(i + 1) % CLASS_ORDER.length],
     CLASS_ORDER[(i + 2) % CLASS_ORDER.length],
   ];
+}
+
+/** Two different teammates, never a copy of the player's class. */
+export function randomSquadMates(player: ClassKey, rng: () => number = Math.random): SquadMates {
+  const pool = CLASS_ORDER.filter((key) => key !== player);
+  if (pool.length < 2) return defaultSquadMates(player);
+  const first = pool[Math.floor(rng() * pool.length)];
+  const rest = pool.filter((key) => key !== first);
+  const second = rest[Math.floor(rng() * rest.length)];
+  return [first, second];
 }
 
 export function isShieldClass(key: ClassKey): boolean {

@@ -1,0 +1,105 @@
+Nervózní socka — hlášky k úpravě
+
+Přepisuj jen text pod klíčem. Klíč (lobby-1 a podobně) nech, ať vím, která hláška to je.
+Řádky s # jsou poznámky, ty nemaž.
+Až budeš hotový, napiš mi to v chatu.
+
+# Kdy to hra řekne: výběr postavy v lobby
+[lobby-1]
+Tož pičo, zas mám někoho zvedat zadarmo? Šak nejsem charita do piči.
+
+[lobby-2]
+Ber mě ty kundo, beze mě chcípnete jak socky na pracáku.
+
+[lobby-3]
+Do piči, kvůli vám sem ani nestihl dávky, tak už to kurva zapni.
+
+# Kdy to hra řekne: start zápasu
+[start-1]
+Jdem na podporu do piči kurva, hlavně mi nelezte pod rány vy kreténi.
+
+[start-2]
+Žádná vesta ani lékárna, šak zas všechno odseru já ty vole.
+
+# Kdy to hra řekne: zabití
+[kill-1]
+No a máš po dávkách ty pičusi! Šak ti bylo málo.
+
+[kill-2]
+Potichu a bez papírů do piči, další cyp vyřízenej.
+
+[kill-3]
+Kurva, ani se neozval čůrák, čistá sociálka ty vole.
+
+# Kdy to hra řekne: schopnost Pracák
+[ability-1]
+Tady máte podporu vy cypi! Zvedejte prdele a neotravujte do piči!
+
+[ability-2]
+Léčím vás jak na pracáku kurva, tak se neflákejte pičo!
+
+# Kdy to hra řekne: sestřelený na zem
+[downed-1]
+Kurva já ležím do piči! Kdo mě teď oživí vy zmrdi, šak medik sem já!
+
+# Kdy to hra řekne: smrt
+[death-1]
+Do piči kurva, celej život na podpoře a nakonec mě oddělaj takový cypi.
+
+# Kdy to hra řekne: výhra
+[win-1]
+Vyhráli sme do piči kurva! Dneska platí stát, jdem do herny ty vole!
+
+# Kdy to hra řekne: prohra
+[lose-1]
+Do piči, všechno v hajzlu jak dávky před Vánocema ty vole.
+
+# Kdy to hra řekne: zóna se stahuje
+[zone-1]
+Zóna žere jak exekutor do piči kurva! Zdrhej ty cype!
+
+# Kdy to hra řekne: sebrání předmětu
+[pickup-1]
+Hele, to je zadarmo do piči! Čórnu to než to někdo uvidí ty vole.
+
+# Kdy to hra řekne: hození granátu
+[grenade-1]
+Tady máte dárek ze sociálky kundy! Chytej granát!
+
+[grenade-2]
+Chytej výpověď ty čůráku, letí granát kurva!
+
+# Kdy to hra řekne: léčení
+[heal-1]
+Látám se sám do piči, šak se tu o mě nikdo nepostará ty vole.
+
+[heal-2]
+Kurva lékárna za vlastní prachy, to zas bude měsíc na rohlíkách.
+
+# Kdy to hra řekne: přebíjení
+[reload-1]
+Přebíjím do piči, nelezte mi teď na oči vy cypi!
+
+[reload-2]
+Prázdnej zásobník kurva, vydržte chvíli ty vole!
+
+# Kdy to hra řekne: oživení parťáka
+[revive-1]
+Vstávej do piči! Zas tě tahám z hoven zadarmo ty cype!
+
+[revive-2]
+Zvedám tě naposled ty vole, příště si zavolej záchranku do piči!
+
+# Kdy to hra řekne: dostal zásah
+[hurt-1]
+Au do piči! Po medikovi se nestřílí vy zmrdi!
+
+[hurt-2]
+Kurva au pičo, to už stačís!
+
+# Kdy to hra řekne: provokace
+[taunt-1]
+Pojď sem ty cype, vypíšu ti neschopenku do piči!
+
+[taunt-2]
+Stejně skončíš na pracáku jak ostatní ty čůráku!

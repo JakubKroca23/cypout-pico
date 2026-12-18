@@ -7,7 +7,7 @@ Izometrická 3D taktická battle-royale střílečka zasazená do Ostravy, běž
 - **4 třídy** s vlastní specializací: `assault` (Laco Horváth), `medic` (Nervózní socka), `tank` (Čaroděj z Přívozu), `sniper` (Chachar).
 - **Solo i squad mód** – sólo battle royale nebo tým s AI parťáky.
 - **5 map** inspirovaných Ostravou: Kontejnerák (`yard`), Dolní Vítkovice (`dov`, půdorys z OpenStreetMap), Stodolní (`stodolni`), Bazaly (`bazaly`) a Svinov nádraží (`svinov`).
-- **Zbraně a vybavení** – 2 sloty zbraní, přebíjení, granáty, medkity, vesty, optiky, stimy, overcharge a tlumiče.
+- **Zbraně a vybavení** – 2 sloty zbraní, přebíjení, granáty, medkity, vesty, baterky s delším dohledem v noci, stimy, overcharge a tlumiče.
 - **Zničitelný a výbušný terén** – kontejnery, bariéry, bedny, sudy a budovy.
 - **Boj** – míření myší s pointer lockem nebo dotykovými gesty, plně manuální střelba (bez auto-aimu), zbraně na dálku i na blízko, schopnosti tříd a oživování parťáků.
 - **Zóna (storm)** se zužující se safe zónou a náhodným počasím/osvětlením (noc/den).
@@ -18,7 +18,7 @@ Izometrická 3D taktická battle-royale střílečka zasazená do Ostravy, běž
 ## Ovládání (desktop)
 
 - **WASD / šipky** – pohyb relativně ke kameře.
-- **Myš** – otáčí pohled (kliknutím se aktivuje pointer lock); hráč zůstává otočený dopředu a okolí se otáčí kolem něj. **Levé tlačítko** střelba, **pravé tlačítko** míření přes mířidla (ADS).
+- **Myš** – otáčí pohled (kliknutím se aktivuje pointer lock); hráč zůstává otočený dopředu a okolí se otáčí kolem něj. **Levé tlačítko** střílí.
 - **Kolečko myši** – přepnutí zbraně.
 - **1 / 2 / Tab / Q** – přepnutí slotu zbraně (1 = primární, 2 = sekundární, Tab/Q = přepnout).
 - **R** – přebít.
@@ -27,12 +27,10 @@ Izometrická 3D taktická battle-royale střílečka zasazená do Ostravy, běž
 - **V** – útok na blízko.
 - **E** – sebrat loot.
 - **H** – použít medkit.
-- **C** – cyklovat optiku (scope).
-- **Shift** – přepnout míření přes mířidla (ADS).
 - **M** – ztlumit/zapnout zvuk.
 - **Esc / P** – pauza.
 
-Na dotykových zařízeních: levý joystick pro pohyb, pravá polovina obrazovky pro míření tahem, tlačítka HUD pro střelbu, ADS, schopnosti, granát, medkit a loot.
+Na dotykových zařízeních: levý joystick pro pohyb, pravá polovina obrazovky pro míření tahem, tlačítka HUD pro střelbu, schopnosti, granát, medkit a loot.
 
 ## Tech stack
 

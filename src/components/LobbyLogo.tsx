@@ -794,3 +794,249 @@ export const EchoZoneLogo: React.FC<EchoZoneLogoProps> = ({
     </div>
   );
 };
+
+/** Intro gate: the three-word mark sitting on a shortened armor plate. */
+export const IntroWordmark: React.FC<{ className?: string }> = ({ className }) => (
+  <svg
+    viewBox="158 -14 386 156"
+    fill="none"
+    xmlns="http://www.w3.org/2000/svg"
+    className={className}
+    role="img"
+    aria-label="OSTRAVA!!! Battlegrounds Píčo"
+  >
+    <defs>
+      <linearGradient id="intro-plate-bg" x1="182" y1="52" x2="516" y2="118" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#1e293b" stopOpacity="0.97" />
+        <stop offset="38%" stopColor="#0f172a" stopOpacity="0.98" />
+        <stop offset="72%" stopColor="#0b1322" stopOpacity="0.98" />
+        <stop offset="100%" stopColor="#172033" stopOpacity="0.96" />
+      </linearGradient>
+      <linearGradient id="intro-plate-rim" x1="182" y1="52" x2="516" y2="118" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#e2e8f0" stopOpacity="0.9" />
+        <stop offset="30%" stopColor="#64748b" stopOpacity="0.7" />
+        <stop offset="65%" stopColor="#334155" stopOpacity="0.65" />
+        <stop offset="86%" stopColor="#c2410c" stopOpacity="0.88" />
+        <stop offset="100%" stopColor="#ea580c" stopOpacity="0.95" />
+      </linearGradient>
+      <linearGradient id="intro-plate-sheen" x1="196" y1="52" x2="480" y2="118" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#ffffff" stopOpacity="0.1" />
+        <stop offset="35%" stopColor="#3b82f6" stopOpacity="0.05" />
+        <stop offset="70%" stopColor="#ffffff" stopOpacity="0" />
+        <stop offset="100%" stopColor="#ea580c" stopOpacity="0.07" />
+      </linearGradient>
+      <linearGradient id="intro-bottom-ember" x1="176" y1="132" x2="522" y2="132" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#c2410c" stopOpacity="0" />
+        <stop offset="25%" stopColor="#ea580c" stopOpacity="0.85" />
+        <stop offset="65%" stopColor="#fb923c" stopOpacity="0.6" />
+        <stop offset="88%" stopColor="#2563eb" stopOpacity="0.38" />
+        <stop offset="100%" stopColor="#2563eb" stopOpacity="0" />
+      </linearGradient>
+      <radialGradient id="intro-forge-glow" cx="50%" cy="60%" r="50%">
+        <stop offset="0%" stopColor="#c2410c" stopOpacity="0.34" />
+        <stop offset="48%" stopColor="#9a3412" stopOpacity="0.12" />
+        <stop offset="100%" stopColor="#7c2d12" stopOpacity="0" />
+      </radialGradient>
+      <pattern id="intro-carbon" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+        <rect width="8" height="8" fill="transparent" />
+        <line x1="0" y1="0" x2="0" y2="8" stroke="rgba(148,163,184,0.06)" strokeWidth="1.5" />
+      </pattern>
+      <pattern id="intro-hazard" width="12" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(35)">
+        <rect width="6" height="12" fill="#d97706" fillOpacity="0.9" />
+        <rect x="6" width="6" height="12" fill="#090f1a" fillOpacity="0.98" />
+      </pattern>
+      <filter id="intro-plate-shadow" x="-12%" y="-16%" width="124%" height="140%">
+        <feDropShadow dx="0" dy="7" stdDeviation="6" floodColor="#020617" floodOpacity="0.9" />
+      </filter>
+      <linearGradient id="intro-ova-fill" x1="204" y1="0" x2="432" y2="0" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#1d4ed8" />
+        <stop offset="26%" stopColor="#2563eb" />
+        <stop offset="56%" stopColor="#3b82f6" />
+        <stop offset="82%" stopColor="#bfdbfe" />
+        <stop offset="100%" stopColor="#ffffff" />
+      </linearGradient>
+      <linearGradient id="intro-rust-text" x1="0" y1="62" x2="0" y2="94" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#fdba74" />
+        <stop offset="22%" stopColor="#ea580c" />
+        <stop offset="52%" stopColor="#c2410c" />
+        <stop offset="78%" stopColor="#9a3412" />
+        <stop offset="100%" stopColor="#7c2d12" />
+      </linearGradient>
+      <linearGradient id="intro-pico-fill" x1="438" y1="18" x2="544" y2="74" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#fecaca" />
+        <stop offset="18%" stopColor="#ff4d4d" />
+        <stop offset="54%" stopColor="#dc2626" />
+        <stop offset="84%" stopColor="#991b1b" />
+        <stop offset="100%" stopColor="#7f1d1d" />
+      </linearGradient>
+      <filter id="intro-blue-bloom" x="-18%" y="-30%" width="136%" height="165%">
+        <feGaussianBlur stdDeviation="2.6" result="blur" />
+        <feMerge>
+          <feMergeNode in="blur" />
+          <feMergeNode in="SourceGraphic" />
+        </feMerge>
+      </filter>
+      <filter id="intro-red-bloom" x="-22%" y="-28%" width="146%" height="162%">
+        <feGaussianBlur stdDeviation="1.8" result="blur" />
+        <feMerge>
+          <feMergeNode in="blur" />
+          <feMergeNode in="SourceGraphic" />
+        </feMerge>
+      </filter>
+    </defs>
+
+    <ellipse cx="348" cy="90" rx="160" ry="28" fill="url(#intro-forge-glow)" />
+    <ellipse cx="348" cy="124" rx="140" ry="7" fill="url(#intro-bottom-ember)" opacity="0.88" />
+
+    <g filter="url(#intro-plate-shadow)">
+      <path
+        d="M182 52 H500 L516 66 V104 L500 118 H182 Z"
+        fill="url(#intro-plate-bg)"
+        stroke="url(#intro-plate-rim)"
+        strokeWidth="2.1"
+      />
+      <path
+        d="M188 58 H494 L508 70 V100 L494 112 H188 Z"
+        fill="url(#intro-carbon)"
+      />
+      <path
+        d="M188 58 H494 L508 70 V100 L494 112 H188 Z"
+        stroke="rgba(148,163,184,0.2)"
+        strokeWidth="1"
+        fill="none"
+      />
+      <path d="M196 54 H496" stroke="rgba(248,250,252,0.4)" strokeWidth="1.2" />
+      <path d="M236 54 H266 L246 116 H216 Z" fill="url(#intro-plate-sheen)" />
+      <path d="M348 54 H370 L350 116 H328 Z" fill="rgba(59,130,246,0.05)" />
+      <path d="M440 54 H458 L438 116 H420 Z" fill="rgba(234,88,12,0.06)" />
+      <path d="M472 60 H494 L508 72 V82" stroke="#3b82f6" strokeWidth="1.6" strokeOpacity="0.65" fill="none" />
+      <path d="M472 110 H494 L508 98 V88" stroke="#ea580c" strokeWidth="1.6" strokeOpacity="0.75" fill="none" />
+      <path d="M204 108 H488 L482 114 H210 Z" fill="url(#intro-hazard)" opacity="0.88" />
+    </g>
+
+    <g>
+      <text
+        x="204"
+        y="90"
+        fill="#1c0a04"
+        fontFamily="'Chakra Petch', sans-serif"
+        fontWeight="700"
+        fontSize="30"
+        letterSpacing="2.4"
+        transform="translate(2.4 2.8)"
+        opacity="0.96"
+      >
+        BATTLEGROUNDS
+      </text>
+      <text
+        x="204"
+        y="90"
+        fill="#431407"
+        fontFamily="'Chakra Petch', sans-serif"
+        fontWeight="700"
+        fontSize="30"
+        letterSpacing="2.4"
+        transform="translate(1.1 1.3)"
+      >
+        BATTLEGROUNDS
+      </text>
+      <text
+        x="204"
+        y="90"
+        fill="url(#intro-rust-text)"
+        fontFamily="'Chakra Petch', sans-serif"
+        fontWeight="700"
+        fontSize="30"
+        letterSpacing="2.4"
+        stroke="#1c0a04"
+        strokeWidth="2.1"
+        paintOrder="stroke fill"
+      >
+        BATTLEGROUNDS
+      </text>
+      <text
+        x="204"
+        y="89.4"
+        fill="none"
+        fontFamily="'Chakra Petch', sans-serif"
+        fontWeight="700"
+        fontSize="30"
+        letterSpacing="2.4"
+        stroke="rgba(253,186,116,0.36)"
+        strokeWidth="0.55"
+      >
+        BATTLEGROUNDS
+      </text>
+    </g>
+
+    <g filter="url(#intro-blue-bloom)" transform="rotate(-2.2 320 38)">
+      <text
+        x="206"
+        y="47"
+        fill="#0f172a"
+        fontFamily="'Permanent Marker', 'Chakra Petch', cursive"
+        fontSize="36"
+        letterSpacing="1.6"
+        transform="translate(2.2 2.8)"
+        opacity="0.9"
+      >
+        OSTRAVA!!!
+      </text>
+      <text
+        x="204"
+        y="45"
+        fill="url(#intro-ova-fill)"
+        fontFamily="'Permanent Marker', 'Chakra Petch', cursive"
+        fontSize="36"
+        letterSpacing="1.6"
+        stroke="#020617"
+        strokeWidth="2.1"
+        paintOrder="stroke fill"
+      >
+        OSTRAVA!!!
+      </text>
+      <text
+        x="204"
+        y="44.2"
+        fill="none"
+        fontFamily="'Permanent Marker', 'Chakra Petch', cursive"
+        fontSize="36"
+        letterSpacing="1.6"
+        stroke="rgba(255,255,255,0.38)"
+        strokeWidth="0.6"
+      >
+        OSTRAVA!!!
+      </text>
+    </g>
+
+    <g filter="url(#intro-red-bloom)" transform="rotate(-2.2 444 42)">
+      <text
+        x="409"
+        y="49.5"
+        fill="#450a0a"
+        fontFamily="'Caveat', 'Plus Jakarta Sans', cursive"
+        fontWeight="600"
+        fontSize="44"
+        letterSpacing="0.8"
+        transform="translate(1.4 1.8)"
+        opacity="0.82"
+      >
+        Píčo
+      </text>
+      <text
+        x="408"
+        y="48"
+        fill="url(#intro-pico-fill)"
+        fontFamily="'Caveat', 'Plus Jakarta Sans', cursive"
+        fontWeight="600"
+        fontSize="44"
+        letterSpacing="0.8"
+        stroke="#2a0505"
+        strokeWidth="0.95"
+        paintOrder="stroke fill"
+      >
+        Píčo
+      </text>
+    </g>
+  </svg>
+);

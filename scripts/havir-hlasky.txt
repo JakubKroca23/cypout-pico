@@ -1,0 +1,105 @@
+Havíř — hlášky k úpravě
+
+Přepisuj jen text pod klíčem. Klíč (lobby-1 a podobně) nech, ať vím, která hláška to je.
+Řádky s # jsou poznámky, ty nemaž.
+Až budeš hotový, napiš mi to v chatu.
+
+# Kdy to hra řekne: výběr postavy v lobby
+[lobby-1]
+Tož kurva ty pičo, zrovna sem vylezl ze šichty a už zas mám fárat do piči.
+
+[lobby-2]
+Vyber si mě ty cype, šak nikdo jinej tu na tu práci nemá koule do piči.
+
+[lobby-3]
+Nestůj tu jak debil u šatny ty vole, nafasuj kvér a jedem na šichtu.
+
+# Kdy to hra řekne: start zápasu
+[start-1]
+Fáráme do piči kurva! Šichta začala, tak makat ty cypi.
+
+[start-2]
+Helma na palici, em čtyřka v prackách, jdem jim rozkopat prdele do piči.
+
+# Kdy to hra řekne: zabití
+[kill-1]
+Tak a máš padla ty čůráku! Šichta skončila do piči.
+
+[kill-2]
+Kurva čistá robota pičo, jak krumpáčem do uhlí.
+
+[kill-3]
+Další cyp pod haldou, šak se tu neflákám ty vole.
+
+# Kdy to hra řekne: schopnost Šichta
+[ability-1]
+Šichta na plný koule do piči! Přes mě neprojdeš ty cype!
+
+[ability-2]
+Zapínám štít kurva, rubu přesčas jak hovado!
+
+# Kdy to hra řekne: sestřelený na zem
+[downed-1]
+Kurva, zasypalo mě to v piči! Vytáhni mě ty cype, nenech mě tu chcípnout!
+
+# Kdy to hra řekne: smrt
+[death-1]
+Do piči kurva, odpracoval sem si svý a ještě mě sundaj jak cypa.
+
+# Kdy to hra řekne: výhra
+[win-1]
+No a máme odrobeno do piči kurva! Šichta hotová, jdem na pivo ty vole!
+
+# Kdy to hra řekne: prohra
+[lose-1]
+Do piči, zkurvená šichta, za tohle mě nikdo nezaplatí ty vole.
+
+# Kdy to hra řekne: zóna se stahuje
+[zone-1]
+Zóna se sype jak důl do piči kurva! Padej z tama ty cype!
+
+# Kdy to hra řekne: sebrání předmětu
+[pickup-1]
+Hele, pořádnej vercajk do piči, s tím se bude rubat ty vole.
+
+# Kdy to hra řekne: hození granátu
+[grenade-1]
+Žer granát ty cype! Tady máš trhací práce do piči!
+
+[grenade-2]
+Chytej dynamit čůráku, šak to bouchne jak v dole!
+
+# Kdy to hra řekne: léčení
+[heal-1]
+Látám se do piči, šak mě nějakej škrábanec nezastaví ty vole.
+
+[heal-2]
+Obvaz na držku a jedem dál kurva, šichta nečeká!
+
+# Kdy to hra řekne: přebíjení
+[reload-1]
+Přebíjím do piči, kryj mě ty cype!
+
+[reload-2]
+Došly patrony kurva, moment ty vole!
+
+# Kdy to hra řekne: oživení parťáka
+[revive-1]
+Vstávej ty lenochu do piči! Na šichtě se neleží!
+
+[revive-2]
+Zvedej prdel ty cype, šak nejsme na dovolený!
+
+# Kdy to hra řekne: dostal zásah
+[hurt-1]
+Au kurva pičo! Kdo po mně střílí vy zmrdi?!
+
+[hurt-2]
+Do piči, trefil mě čůrák! To si odskáčeš ty cype!
+
+# Kdy to hra řekne: provokace
+[taunt-1]
+Vylez ty srabe do piči, šak tě rozbiju jak uhlí!
+
+[taunt-2]
+Kde se schováváš ty cype?! Pojď na férovku kurva!

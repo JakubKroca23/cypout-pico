@@ -96,6 +96,24 @@ function quipSampleUrl(cls: ClassKey, kind: QuipKind, index: number): string {
   return assetUrl(`voice/${cls}/${kind}-${index + 1}.mp3`);
 }
 
+/**
+ * Havíř's takes are mastered louder (about 1.6–2× the RMS of the others).
+ * These makeup gains bring the quieter voices up to that level. Each value is
+ * capped so the loudest sample of that character still stays under full scale
+ * at the hottest playback gain (0.94).
+ */
+const VOICE_LOUDNESS: Record<ClassKey, number> = {
+  assault: 1.5,
+  medic: 1.61,
+  tank: 1.82,
+  sniper: 1.53,
+  havir: 1,
+};
+
+function voiceLoudness(cls: ClassKey): number {
+  return VOICE_LOUDNESS[cls] ?? 1;
+}
+
 export class TacticalAudio {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -849,7 +867,7 @@ export class TacticalAudio {
         src.buffer = buf;
         src.playbackRate.setValueAtTime(rate, now);
         const gain = this.ctx.createGain();
-        const vol = kind === 'lobby' ? 0.82 : kind === 'pickup' ? 0.8 : 0.94;
+        const vol = (kind === 'lobby' ? 0.82 : kind === 'pickup' ? 0.8 : 0.94) * voiceLoudness(charKey);
         gain.gain.setValueAtTime(vol, now);
         src.connect(gain);
         if (!this.voiceAnalyser) {
@@ -974,7 +992,7 @@ export class TacticalAudio {
     src.playbackRate.setValueAtTime(rate, now);
 
     const duck = this.activeQuip ? 0.72 : 1.0;
-    const baseVol = isAlly ? 0.76 : 0.7;
+    const baseVol = (isAlly ? 0.76 : 0.7) * voiceLoudness(cls);
     const vol = baseVol * atten * duck;
     if (vol <= 0.03) return;
 

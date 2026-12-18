@@ -1,0 +1,105 @@
+Chachar — hlášky k úpravě
+
+Přepisuj jen text pod klíčem. Klíč (lobby-1 a podobně) nech, ať vím, která hláška to je.
+Řádky s # jsou poznámky, ty nemaž.
+Až budeš hotový, napiš mi to v chatu.
+
+# Kdy to hra řekne: výběr postavy v lobby
+[lobby-1]
+Baník pičo! Vyber si chachara ty cype, ať těm pražákům ukážem zač je toho loket.
+
+[lobby-2]
+Přesná muška a ostravská krev do piči, ostatní jsou jen banda cypů.
+
+[lobby-3]
+Tak na co čumíš jak na Spartu ty vole? Ber mě a jedem do kotle!
+
+# Kdy to hra řekne: start zápasu
+[start-1]
+Baník pičo, jdem na ně! Kdo vystrčí palici, ten jde rovnou do hajzlu.
+
+[start-2]
+Puška nablýskaná do piči, dneska bude v kotli veselo ty cypi.
+
+# Kdy to hra řekne: zabití
+[kill-1]
+Rovnou mezi oči ty čůráku! Pozdrav z Ostravy do piči!
+
+[kill-2]
+Jak gól do šibenice pičo! Další pražák dole, Baník!
+
+[kill-3]
+Vesta ti byla k hovnu ty cype, čistej průraz do piči.
+
+# Kdy to hra řekne: schopnost Kotel
+[ability-1]
+Klička a průraz do piči kurva! Teď vám to nasypu skrz plechy!
+
+[ability-2]
+Oko jak sokol pičo, před chacharem se neschováš ty cype!
+
+# Kdy to hra řekne: sestřelený na zem
+[downed-1]
+Kurva dostal sem to do piči! Podrž chachara ty cype, nenech mě těm zmrdům!
+
+# Kdy to hra řekne: smrt
+[death-1]
+Do piči kurva, rozhodčí je čůrák a tihle cypi maj jen štěstí.
+
+# Kdy to hra řekne: výhra
+[win-1]
+Baník pičo, titul je náš do piči kurva! Nikdo na Ostravu nemá!
+
+# Kdy to hra řekne: prohra
+[lose-1]
+Do piči, prohrát s takovou bandou cypů, to je ostuda jak prase.
+
+# Kdy to hra řekne: zóna se stahuje
+[zone-1]
+Zóna tlačí jak fízli u stadionu do piči! Padáme ty cype!
+
+# Kdy to hra řekne: sebrání předmětu
+[pickup-1]
+Hele parádní kvér do piči, s tím jim rozstřílím palice ty vole.
+
+# Kdy to hra řekne: hození granátu
+[grenade-1]
+Světlice do kotle do piči! Chytej granát ty pražáku!
+
+[grenade-2]
+Letí pozdrav z Bazalů ty čůráku! Bum do piči!
+
+# Kdy to hra řekne: léčení
+[heal-1]
+Chachar se oklepe do piči, jen se trochu zalepím ty vole.
+
+[heal-2]
+Kurva škrábli mě cypi, za sekundu sem zpátky v kotli!
+
+# Kdy to hra řekne: přebíjení
+[reload-1]
+Přebíjím pušku do piči, za chvíli zas padaj hlavy!
+
+[reload-2]
+Měním zásobník kurva, nikam mi neutíkejte vy cypi!
+
+# Kdy to hra řekne: oživení parťáka
+[revive-1]
+Vstávej chachare do piči! Baník se nikdy nevzdává!
+
+[revive-2]
+Zvedej se ty cype, šak nás tihle pražáci neporazí kurva!
+
+# Kdy to hra řekne: dostal zásah
+[hurt-1]
+Au kurva pičo! Kterej zmrd po mně pálí?!
+
+[hurt-2]
+Do piči, faul jak prase! Rozhodčí, kde seš ty čůráku?!
+
+# Kdy to hra řekne: provokace
+[taunt-1]
+Vystrč palici ty pražáku do piči, mám tě v hledáčku!
+
+[taunt-2]
+Baník pičo! Utíkejte vy cypi, stejně vás sundám!

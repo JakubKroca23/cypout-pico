@@ -9,14 +9,15 @@ import { loadRecords } from './game/records';
 import { loadQuaterniusAssets } from './game/quaterniusAssets';
 import {
   defaultSquadMates,
+  randomSquadMates,
   type ClassKey,
   type HudSnapshot,
   type MapKey,
   type MatchMode,
   type SavedRecords,
-  type ScopeLevel,
   type SquadMates,
   type TimeOfDay,
+  type WeaponKey,
 } from './game/types';
 import { TitleScreen } from './components/TitleScreen';
 import { GameHUD } from './components/GameHUD';
@@ -115,8 +116,8 @@ export default function App() {
   const matchLoadGenRef = useRef(0);
 
   const [selectedClass, setSelectedClass] = useState<ClassKey>('assault');
+  const [selectedWeapon, setSelectedWeapon] = useState<WeaponKey>('m4a1');
   const [squadMates, setSquadMates] = useState<SquadMates>(() => defaultSquadMates('assault'));
-  const squadCustomRef = useRef(false);
   const [selectedMap, setSelectedMap] = useState<MapKey>('dov');
   const [selectedTimeOfDay, setSelectedTimeOfDay] = useState<TimeOfDay>('night');
   const [matchMode, setMatchMode] = useState<MatchMode>('solo');
@@ -278,23 +279,16 @@ export default function App() {
   const handleSelectClass = useCallback((cls: ClassKey) => {
     setSelectedClass(cls);
     engineRef.current?.setSelectedClass(cls);
-    if (!squadCustomRef.current) setSquadMates(defaultSquadMates(cls));
   }, []);
 
-  const handleSelectSquadMate = useCallback((index: 0 | 1, cls: ClassKey) => {
-    squadCustomRef.current = true;
-    setSquadMates((prev) => {
-      if (prev[index] === cls) return prev;
-      const next: SquadMates = [prev[0], prev[1]];
-      next[index] = cls;
-      return next;
-    });
-    engineRef.current?.previewTitleClass(cls);
+  const handleSelectWeapon = useCallback((key: WeaponKey) => {
+    setSelectedWeapon(key);
+    engineRef.current?.setSelectedWeapon(key);
   }, []);
 
-  const handlePreviewClass = useCallback((cls: ClassKey) => {
-    engineRef.current?.previewTitleClass(cls);
-  }, []);
+  const handleRollSquad = useCallback(() => {
+    setSquadMates(randomSquadMates(selectedClass));
+  }, [selectedClass]);
 
   const handleSelectMap = useCallback((mapKey: MapKey) => {
     setSelectedMap(mapKey);
@@ -354,10 +348,8 @@ export default function App() {
   );
   const handleAbility = useCallback(() => engineRef.current?.triggerAbility(), []);
   const handleFireHold = useCallback((held: boolean) => engineRef.current?.setHudFireHeld(held), []);
-  const handleAdsToggle = useCallback(() => engineRef.current?.toggleHudAds(), []);
   const handleSwitchWeapon = useCallback((slot?: 0 | 1) => engineRef.current?.triggerSwitchWeapon(slot), []);
   const handlePickup = useCallback(() => engineRef.current?.triggerPickup(), []);
-  const handleSelectScope = useCallback((lvl: ScopeLevel) => engineRef.current?.setScope(lvl), []);
   const handleMelee = useCallback(() => engineRef.current?.triggerMelee(), []);
   const handleReturnTitle = useCallback(() => {
     engineRef.current?.returnToTitle();
@@ -383,6 +375,7 @@ export default function App() {
       {hud && assetsReady && lobbyEntered && hud.phase === 'title' && !matchLoading && (
         <TitleScreen
           selectedClass={selectedClass}
+          selectedWeapon={selectedWeapon}
           selectedMap={selectedMap}
           selectedTimeOfDay={selectedTimeOfDay}
           matchMode={matchMode}
@@ -390,11 +383,11 @@ export default function App() {
           records={records}
           isTouchDevice={hud.isTouchDevice}
           onSelectClass={handleSelectClass}
+          onSelectWeapon={handleSelectWeapon}
           onSelectMap={handleSelectMap}
           onSelectTimeOfDay={handleSelectTimeOfDay}
           onSelectMatchMode={handleSelectMatchMode}
-          onSelectSquadMate={handleSelectSquadMate}
-          onPreviewClass={handlePreviewClass}
+          onRollSquad={handleRollSquad}
           onStart={handleStart}
           onOrbitOperator={(delta) => engineRef.current?.orbitTitleOperator(delta)}
           onTitleStepChange={(step) => engineRef.current?.setTitleStep(step)}
@@ -415,10 +408,8 @@ export default function App() {
           onGrenadeAimThrow={handleGrenadeAimThrow}
           onAbility={handleAbility}
           onFireHold={handleFireHold}
-          onAdsToggle={handleAdsToggle}
           onSwitchWeapon={handleSwitchWeapon}
           onPickup={handlePickup}
-          onSelectScope={handleSelectScope}
           onMelee={handleMelee}
         />
       )}

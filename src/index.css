@@ -48,6 +48,25 @@
   }
 }
 
+/* Centered hero logo on the intro loading gate */
+.ez-logo-loading {
+  width: min(78vw, 560px);
+  height: auto;
+  flex-shrink: 0;
+}
+
+@media (min-height: 620px) and (min-width: 900px) {
+  .ez-logo-loading {
+    width: min(64vw, 680px);
+  }
+}
+
+@media (max-height: 540px) {
+  .ez-logo-loading {
+    width: min(52vw, 460px);
+  }
+}
+
 .font-display {
   font-family: 'Chakra Petch', system-ui, sans-serif;
 }
