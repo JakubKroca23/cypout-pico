@@ -14,7 +14,6 @@ import {
   FireBurstIcon,
   GrenadeIcon,
   MedkitIcon,
-  MeleeIcon,
   PauseIcon,
   ReloadIcon,
   SoundOffIcon,
@@ -36,7 +35,7 @@ interface GameHUDProps {
   onFireHold: (held: boolean) => void;
   onSwitchWeapon: (slot?: 0 | 1) => void;
   onPickup: () => void;
-  onMelee: () => void;
+  onMelee?: () => void;
 }
 
 function formatClock(sec: number): string {
@@ -593,7 +592,7 @@ const WeaponSlotCard = React.memo(function WeaponSlotCard({
       onPointerDown={tapAction(() => onSwitchWeapon(slotIndex))}
       aria-label={`Slot ${slotIndex + 1} ${wpn.name}, dostřel ${wpn.range} m`}
       title={!isTouchDevice ? `Přepnout zbraň (Q / ${slotIndex + 1})` : undefined}
-      className="relative w-[7.6rem] md:w-[9.4rem] px-2 sm:px-2.5 py-1.5 rounded-lg flex items-center gap-1.5 sm:gap-2 cursor-pointer overflow-hidden touch-none backdrop-blur-sm transition-all"
+      className="relative w-[6.9rem] sm:w-[7.8rem] md:w-[9.1rem] min-h-[3.55rem] sm:min-h-[3.9rem] px-2 sm:px-2.5 py-1.5 rounded-lg flex items-center gap-1.5 sm:gap-2 cursor-pointer overflow-hidden touch-none backdrop-blur-sm transition-all"
       style={{
         background: active ? 'rgba(14, 34, 52, 0.72)' : 'rgba(8, 13, 21, 0.56)',
         border: active
@@ -634,133 +633,181 @@ const WeaponSlotCard = React.memo(function WeaponSlotCard({
   );
 });
 
-const ReloadIndicator = React.memo(function ReloadIndicator({
-  reloading,
-  downed,
-  reloadProgress,
-}: {
-  reloading: boolean;
-  downed: boolean;
-  reloadProgress: number;
-}) {
-  if (!reloading || downed) return null;
-  return (
-    <div
-      className="w-[8.8rem] md:w-[10.8rem] px-2.5 py-1 rounded-md flex flex-col gap-1 backdrop-blur-sm"
-      style={{
-        background: 'rgba(8, 13, 21, 0.72)',
-        border: '1px solid rgba(56, 189, 248, 0.35)',
-      }}
-    >
-      <div className="flex items-center justify-between text-[9px] font-mono-num font-bold tracking-wider text-sky-300 uppercase">
-        <span>PŘEBÍJÍM</span>
-        <span>{Math.round(reloadProgress * 100)}%</span>
-      </div>
-      <div className="h-1.5 w-full bg-slate-900 rounded-full overflow-hidden">
-        <div
-          className="h-full bg-sky-400 transition-all duration-75"
-          style={{ width: `${Math.max(4, reloadProgress * 100)}%` }}
-        />
-      </div>
-    </div>
-  );
-});
-
-const VitalsCard = React.memo(function VitalsCard({
+const CharacterVitalsArcs = React.memo(function CharacterVitalsArcs({
   hp,
   hpPct,
+  hpGhostPct,
   armor,
   armorPct,
-  hpGhostPct,
+  weaponKey,
+  ammo,
+  reserve,
+  reloading,
+  reloadProgress,
+  downed,
 }: {
   hp: number;
   hpPct: number;
+  hpGhostPct: number;
   armor: number;
   armorPct: number;
-  hpGhostPct: number;
+  weaponKey: WeaponKey;
+  ammo: number;
+  reserve: number;
+  reloading: boolean;
+  reloadProgress: number;
+  downed: boolean;
 }) {
+  if (downed) return null;
+  const wpn = WEAPONS[weaponKey];
+  const hasGun = weaponKey !== 'fists' && wpn.mag > 0;
+  const ammoPct = hasGun ? Math.max(0, Math.min(100, (ammo / wpn.mag) * 100)) : 0;
+  const lowAmmo = hasGun && !reloading && ammo <= Math.max(2, Math.floor(wpn.mag * 0.2));
+  const lowHp = hpPct <= 30;
+
+  // Arc lengths matching exact SVG paths around (110, 90):
+  // Left HP / Right Ammo: r=68, 80° sweep -> len = 94.95
+  // Inner-left Armor: r=60, 76° sweep -> len = 79.59
+  const outerLen = 94.95;
+  const innerLen = 79.59;
+  const hpDash = (hpPct / 100) * outerLen;
+  const ghostDash = (hpGhostPct / 100) * outerLen;
+  const armorDash = (armorPct / 100) * innerLen;
+  const rightPct = reloading ? reloadProgress * 100 : ammoPct;
+  const rightDash = (rightPct / 100) * outerLen;
+
+  const hpStroke = lowHp ? '#f87171' : hpPct <= 55 ? '#fbbf24' : '#34d399';
+  const ammoStroke = reloading ? '#38bdf8' : lowAmmo ? '#fb7185' : '#e2e8f0';
+
   return (
     <div
-      className="w-[8.8rem] md:w-[10.8rem] px-2.5 sm:px-3 py-1.5 rounded-lg flex flex-col gap-1.5 backdrop-blur-sm"
-      style={{
-        background: 'rgba(8, 13, 21, 0.68)',
-        border: '1px solid rgba(148, 186, 224, 0.28)',
-        boxShadow: '0 4px 16px rgba(0, 0, 0, 0.5)',
-      }}
+      className="fixed left-1/2 top-[64%] -translate-x-1/2 -translate-y-1/2 pointer-events-none z-10 transition-opacity duration-200"
+      style={{ opacity: lowHp || lowAmmo || reloading ? 0.86 : 0.62 }}
+      aria-hidden="true"
     >
-      {/* HP Row */}
-      <div className="flex items-center gap-2">
-        <svg viewBox="0 0 20 20" fill="#fb7185" className="w-3.5 h-3.5 shrink-0" aria-hidden="true">
-          <path d="M10 17.3l-1.2-1.1C4.4 12.2 1.8 9.8 1.8 6.8 1.8 4.4 3.7 2.6 6 2.6c1.4 0 2.7.7 4 1.9 1.3-1.2 2.6-1.9 4-1.9 2.3 0 4.2 1.8 4.2 4.2 0 3-2.6 5.4-7 9.4L10 17.3z" />
-        </svg>
-        <div className="relative flex-1 h-2 bg-slate-800/90 rounded-full overflow-hidden">
-          <div
-            className="absolute inset-y-0 left-0 bg-amber-200/80 transition-all duration-300"
-            style={{ width: `${hpGhostPct}%` }}
+      <div className="relative w-[196px] h-[160px] sm:w-[220px] sm:h-[180px]">
+        <svg viewBox="0 0 220 180" className="w-full h-full overflow-visible">
+          {/* Left outer arc: HP track + ghost + fill (bottom -> top) */}
+          <path
+            d="M 57.9 133.7 A 68 68 0 0 1 57.9 46.3"
+            fill="none"
+            stroke="rgba(15, 23, 42, 0.36)"
+            strokeWidth="3.8"
+            strokeLinecap="round"
           />
-          <div
-            className="absolute inset-y-0 left-0 rounded-full transition-all duration-100"
+          {hpGhostPct > hpPct && (
+            <path
+              d="M 57.9 133.7 A 68 68 0 0 1 57.9 46.3"
+              fill="none"
+              stroke="rgba(253, 230, 138, 0.65)"
+              strokeWidth="3.4"
+              strokeLinecap="round"
+              strokeDasharray={`${ghostDash} ${outerLen}`}
+            />
+          )}
+          <path
+            d="M 57.9 133.7 A 68 68 0 0 1 57.9 46.3"
+            fill="none"
+            stroke={hpStroke}
+            strokeWidth="3.4"
+            strokeLinecap="round"
+            strokeDasharray={`${hpDash} ${outerLen}`}
             style={{
-              width: `${hpPct}%`,
-              background: hpPct <= 30 ? '#ef4444' : 'linear-gradient(90deg, #10b981, #84cc16)',
+              filter: lowHp ? 'drop-shadow(0 0 5px rgba(248,113,113,0.75))' : 'drop-shadow(0 0 3px rgba(16,185,129,0.45))',
+              transition: 'stroke-dasharray 110ms linear',
             }}
           />
-        </div>
-        <span className="w-7 text-right font-mono-num text-[11px] font-bold text-slate-100">
-          {Math.ceil(hp)}
-        </span>
-      </div>
 
-      {/* Armor Row */}
-      <div className="flex items-center gap-2">
-        <svg viewBox="0 0 20 20" fill="#38bdf8" className="w-3.5 h-3.5 shrink-0" aria-hidden="true">
-          <path d="M10 2l6 2.5v4.8c0 3.7-2.4 6.6-6 8.2-3.6-1.6-6-4.5-6-8.2V4.5L10 2z" />
-        </svg>
-        <div className="relative flex-1 h-1.5 bg-slate-800/90 rounded-full overflow-hidden">
-          <div
-            className="h-full rounded-full transition-all duration-150"
-            style={{
-              width: `${armorPct}%`,
-              background: 'linear-gradient(90deg, #0284c7, #38bdf8)',
-            }}
+          {/* Left inner arc: Armor / vesta (bottom -> top) */}
+          <path
+            d="M 62.7 126.9 A 60 60 0 0 1 62.7 53.1"
+            fill="none"
+            stroke="rgba(15, 23, 42, 0.28)"
+            strokeWidth="2.8"
+            strokeLinecap="round"
           />
+          {armor > 0 && (
+            <path
+              d="M 62.7 126.9 A 60 60 0 0 1 62.7 53.1"
+              fill="none"
+              stroke="#38bdf8"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeDasharray={`${armorDash} ${innerLen}`}
+              style={{
+                filter: 'drop-shadow(0 0 3px rgba(56,189,248,0.5))',
+                transition: 'stroke-dasharray 140ms linear',
+              }}
+            />
+          )}
+
+          {/* Right outer arc: Ammo or Reload progress (bottom -> top) */}
+          {hasGun && (
+            <>
+              <path
+                d="M 162.1 133.7 A 68 68 0 0 0 162.1 46.3"
+                fill="none"
+                stroke="rgba(15, 23, 42, 0.36)"
+                strokeWidth="3.8"
+                strokeLinecap="round"
+              />
+              <path
+                d="M 162.1 133.7 A 68 68 0 0 0 162.1 46.3"
+                fill="none"
+                stroke={ammoStroke}
+                strokeWidth="3.4"
+                strokeLinecap="round"
+                strokeDasharray={`${rightDash} ${outerLen}`}
+                style={{
+                  filter: reloading
+                    ? 'drop-shadow(0 0 5px rgba(56,189,248,0.7))'
+                    : lowAmmo
+                      ? 'drop-shadow(0 0 5px rgba(251,113,133,0.75))'
+                      : 'drop-shadow(0 0 2px rgba(226,232,240,0.4))',
+                  transition: 'stroke-dasharray 90ms linear',
+                }}
+              />
+            </>
+          )}
+        </svg>
+
+        {/* Bottom-left compact vitals readout (HP + Vesta) */}
+        <div
+          className="absolute left-0 bottom-1.5 flex items-center gap-1.5 font-mono-num leading-none"
+          style={{ textShadow: '0 1px 4px rgba(0, 0, 0, 0.92)' }}
+        >
+          <span className={`text-[11px] font-bold ${lowHp ? 'text-red-400' : 'text-emerald-300'}`}>
+            {Math.ceil(hp)}
+          </span>
+          {armor > 0 && (
+            <span className="text-[10px] font-bold text-sky-300/90">
+              {Math.ceil(armor)}
+            </span>
+          )}
         </div>
-        <span className="w-7 text-right font-mono-num text-[11px] font-bold text-sky-300">
-          {Math.ceil(armor)}
-        </span>
+
+        {/* Bottom-right compact ammo / reload readout */}
+        {hasGun && (
+          <div
+            className="absolute right-0 bottom-1.5 flex items-baseline gap-0.5 font-mono-num leading-none"
+            style={{ textShadow: '0 1px 4px rgba(0, 0, 0, 0.92)' }}
+          >
+            {reloading ? (
+              <span className="text-[10px] font-bold tracking-wider text-sky-300 uppercase">
+                {Math.round(reloadProgress * 100)}%
+              </span>
+            ) : (
+              <>
+                <span className={`text-[11px] font-bold ${lowAmmo ? 'text-rose-400' : 'text-slate-100'}`}>
+                  {ammo}
+                </span>
+                <span className="text-[9px] text-slate-300/80">/{reserve}</span>
+              </>
+            )}
+          </div>
+        )}
       </div>
     </div>
-  );
-});
-
-const MeleeButton = React.memo(function MeleeButton({
-  meleeCd,
-  meleeMaxCd,
-  onMelee,
-}: {
-  meleeCd: number;
-  meleeMaxCd: number;
-  onMelee: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      tabIndex={-1}
-      onPointerDown={tapAction(onMelee, meleeCd > 0.05)}
-      aria-disabled={meleeCd > 0.05}
-      aria-label="Útok nožem (V)"
-      title="Útok nožem (V)"
-      className={`pointer-events-auto tac-touch-btn w-[3.35rem] h-[3.35rem] rounded-full relative overflow-hidden flex items-center justify-center text-orange-300 cursor-pointer touch-none ${meleeCd > 0.05 ? 'opacity-45' : ''}`}
-      style={{ borderColor: 'rgba(249, 115, 22, 0.55)' }}
-    >
-      {meleeCd > 0.05 && meleeMaxCd > 0 && (
-        <div
-          className="absolute inset-x-0 bottom-0 bg-slate-950/60 pointer-events-none"
-          style={{ height: `${Math.min(100, (meleeCd / meleeMaxCd) * 100)}%` }}
-        />
-      )}
-      <MeleeIcon className="relative z-10 w-[56%] h-[56%]" />
-    </button>
   );
 });
 
@@ -769,12 +816,14 @@ const AbilityButton = React.memo(function AbilityButton({
   abilityTimer,
   abilityCd,
   abilityMaxCd,
+  isTouchDevice,
   onAbility,
 }: {
   abilityName: string;
   abilityTimer: number;
   abilityCd: number;
   abilityMaxCd: number;
+  isTouchDevice: boolean;
   onAbility: () => void;
 }) {
   const abilityReady = abilityCd <= 0.05 && abilityTimer <= 0;
@@ -787,29 +836,42 @@ const AbilityButton = React.memo(function AbilityButton({
       tabIndex={-1}
       onPointerDown={tapAction(onAbility)}
       aria-label={`Schopnost ${abilityName}`}
-      title={`${abilityName} (F)`}
-      className="pointer-events-auto tac-touch-btn w-[3.35rem] h-[3.35rem] rounded-full relative overflow-hidden flex flex-col items-center justify-center cursor-pointer touch-none"
+      title={!isTouchDevice ? `${abilityName} (F)` : undefined}
+      className="pointer-events-auto relative min-w-[4.6rem] sm:min-w-[5.4rem] min-h-[3.55rem] sm:min-h-[3.9rem] px-2.5 py-1.5 rounded-lg overflow-hidden flex flex-col items-center justify-center gap-0.5 cursor-pointer touch-none backdrop-blur-sm transition-all active:scale-95"
       style={{
-        borderColor: abilityActive ? '#fbbf24' : abilityReady ? 'rgba(192, 132, 252, 0.72)' : 'rgba(192, 132, 252, 0.3)',
-        color: abilityActive ? '#fde68a' : abilityReady ? '#e9d5ff' : '#94a3b8',
-        boxShadow: abilityReady || abilityActive ? '0 0 12px rgba(192, 132, 252, 0.32)' : undefined,
-        background: abilityReady || abilityActive
-          ? 'radial-gradient(circle at 35% 28%, rgba(88, 28, 135, 0.42), rgba(15, 10, 28, 0.3))'
-          : undefined,
+        border: abilityActive
+          ? '1.5px solid #fbbf24'
+          : abilityReady
+            ? '1.5px solid rgba(192, 132, 252, 0.8)'
+            : '1px solid rgba(192, 132, 252, 0.3)',
+        color: abilityActive ? '#fde68a' : abilityReady ? '#f3e8ff' : '#94a3b8',
+        boxShadow: abilityActive
+          ? '0 0 18px rgba(251, 191, 36, 0.38)'
+          : abilityReady
+            ? '0 0 16px rgba(192, 132, 252, 0.34)'
+            : '0 4px 14px rgba(0, 0, 0, 0.45)',
+        background: abilityActive
+          ? 'radial-gradient(circle at 35% 28%, rgba(180, 83, 9, 0.65), rgba(24, 15, 6, 0.78))'
+          : abilityReady
+            ? 'radial-gradient(circle at 35% 28%, rgba(107, 33, 168, 0.62), rgba(18, 11, 34, 0.76))'
+            : 'rgba(10, 14, 24, 0.62)',
       }}
     >
       {!abilityReady && !abilityActive && (
         <div
-          className="absolute inset-x-0 bottom-0 bg-slate-950/60 pointer-events-none"
+          className="absolute inset-x-0 bottom-0 bg-slate-950/65 pointer-events-none"
           style={{ height: `${abilityCdPct}%` }}
         />
       )}
-      <AbilityIcon className="relative z-10 w-6 h-6" />
-      {!abilityReady && !abilityActive && (
-        <span className="relative z-10 font-mono-num text-[8px] font-bold leading-none">
-          {Math.ceil(abilityCd)}s
+      {!isTouchDevice && (
+        <span className="absolute top-1 left-1.5 font-mono-num text-[9px] font-bold text-purple-200/80 leading-none">
+          F
         </span>
       )}
+      <AbilityIcon className="relative z-10 w-5 h-5 sm:w-6 sm:h-6 shrink-0" />
+      <span className="relative z-10 font-display font-bold text-[10px] sm:text-[11px] tracking-wide uppercase leading-none truncate max-w-[4.6rem]">
+        {!abilityReady && !abilityActive ? `${Math.ceil(abilityCd)}s` : abilityName}
+      </span>
     </button>
   );
 });
@@ -886,7 +948,6 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onFireHold,
   onSwitchWeapon,
   onPickup,
-  onMelee,
 }) => {
   const minimapCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const firePointerIdRef = useRef<number | null>(null);
@@ -1300,15 +1361,41 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       })()}
 
       {/* ================================================================ */}
-      {/* BOTTOM-CENTER: Weapon slots snug next to HP & Armor card         */}
+      {/* CHARACTER-ADJACENT: Semi-transparent diegetic HP, armor & ammo   */}
+      {/* ================================================================ */}
+      <CharacterVitalsArcs
+        hp={hud.hp}
+        hpPct={hpPct}
+        hpGhostPct={hpGhostPct}
+        armor={hud.armor}
+        armorPct={armorPct}
+        weaponKey={hud.slots[hud.activeSlot].weaponKey}
+        ammo={hud.slots[hud.activeSlot].ammo}
+        reserve={hud.slots[hud.activeSlot].reserve}
+        reloading={hud.reloading}
+        reloadProgress={hud.reloadProgress}
+        downed={hud.downed}
+      />
+
+      {/* ================================================================ */}
+      {/* BOTTOM-CENTER: Larger rectangular Ability left of side-by-side   */}
+      {/* weapon slots (Slot 1 placed to the right of Slot 2)              */}
       {/* ================================================================ */}
       <div
-        className="fixed left-1/2 -translate-x-1/2 flex flex-row items-end gap-2 z-20 pointer-events-none"
+        className="fixed left-1/2 -translate-x-1/2 flex flex-row items-stretch gap-1.5 sm:gap-2 z-20 pointer-events-none"
         style={{ bottom: 'max(10px, env(safe-area-inset-bottom, 0px))' }}
       >
-        {/* 2 vertically stacked weapon cards directly beside HP */}
-        <div className="pointer-events-auto flex flex-col gap-1.5">
-          {([0, 1] as const).map((slotIdx) => {
+        <AbilityButton
+          abilityName={hud.abilityName}
+          abilityTimer={hud.abilityTimer}
+          abilityCd={hud.abilityCd}
+          abilityMaxCd={hud.abilityMaxCd}
+          isTouchDevice={hud.isTouchDevice}
+          onAbility={onAbility}
+        />
+
+        <div className="pointer-events-auto flex flex-row items-stretch gap-1.5">
+          {([1, 0] as const).map((slotIdx) => {
             const slot = hud.slots[slotIdx];
             return (
               <WeaponSlotCard
@@ -1324,57 +1411,25 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             );
           })}
         </div>
-
-        {/* Compact HP & Armor card */}
-        <div className="flex flex-col items-center gap-1.5">
-          <ReloadIndicator
-            reloading={hud.reloading}
-            downed={hud.downed}
-            reloadProgress={hud.reloadProgress}
-          />
-
-          <VitalsCard
-            hp={hud.hp}
-            hpPct={hpPct}
-            armor={hud.armor}
-            armorPct={armorPct}
-            hpGhostPct={hpGhostPct}
-          />
-        </div>
       </div>
 
       {/* ================================================================ */}
       {/* BOTTOM-RIGHT: Mobile-shooter style thumb cluster                 */}
-      {/* Big FIRE in the corner; arc of Reload/Grenade/Ability/Medkit,    */}
+      {/* FIRE shifted up-left by its diameter; Reload & Medkit shifted    */}
+      {/* left by one button; Melee removed.                               */}
       {/* ================================================================ */}
       <div
         className="pointer-events-none fixed z-30 origin-bottom-right scale-[0.58] sm:scale-[0.72] md:scale-[0.86] lg:scale-100"
         style={{
           right: 'max(10px, env(safe-area-inset-right, 0px))',
           bottom: 'max(10px, env(safe-area-inset-bottom, 0px))',
-          width: '15.2rem',
-          height: '13rem',
+          width: '19.5rem',
+          height: '18rem',
         }}
         data-testid="combat-cluster"
       >
-        {/* Melee — upper-left column */}
-        <div className="absolute" style={{ right: '11.2rem', bottom: '9.1rem' }}>
-          <MeleeButton meleeCd={hud.meleeCd} meleeMaxCd={hud.meleeMaxCd} onMelee={onMelee} />
-        </div>
-
-        {/* Ability — mid-left column, beside grenade */}
-        <div className="absolute" style={{ right: '11.2rem', bottom: '5.2rem' }}>
-          <AbilityButton
-            abilityName={hud.abilityName}
-            abilityTimer={hud.abilityTimer}
-            abilityCd={hud.abilityCd}
-            abilityMaxCd={hud.abilityMaxCd}
-            onAbility={onAbility}
-          />
-        </div>
-
-        {/* Medkit — lower-left column, beside reload */}
-        <div className="absolute" style={{ right: '11.2rem', bottom: '1.2rem' }}>
+        {/* Medkit — shifted left by one button */}
+        <div className="absolute" style={{ right: '15.5rem', bottom: '1.2rem' }}>
           <MedkitButton
             medkits={hud.medkits}
             hp={hud.hp}
@@ -1384,7 +1439,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           />
         </div>
 
-        {/* Grenade — left of the fire button, hold & drag to aim */}
+        {/* Reload — shifted left by one button */}
+        <div className="absolute" style={{ right: '11.2rem', bottom: '1.2rem' }}>
+          <ReloadButton reloading={hud.reloading} onReload={onReload} />
+        </div>
+
+        {/* Grenade — hold & drag to aim */}
         <div className="absolute" style={{ right: '6.9rem', bottom: '5.2rem' }}>
           <button
             type="button"
@@ -1418,13 +1478,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
         )}
 
-        {/* Reload — below grenade */}
-        <div className="absolute" style={{ right: '6.9rem', bottom: '1.2rem' }}>
-          <ReloadButton reloading={hud.reloading} onReload={onReload} />
-        </div>
-
-        {/* Big primary FIRE button — right side */}
-        <div className="absolute" style={{ right: '0.2rem', bottom: '5.4rem' }}>
+        {/* Big primary FIRE button — shifted up-left by its own diameter (6.1rem) */}
+        <div className="absolute" style={{ right: '6.3rem', bottom: '11.5rem' }}>
           <button
             type="button"
             tabIndex={-1}
