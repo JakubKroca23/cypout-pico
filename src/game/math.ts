@@ -1,4 +1,4 @@
-import type { RectObstacle } from './types';
+import type { CollisionPart, RectObstacle } from './types';
 
 export interface Vec2 {
   x: number;
@@ -39,12 +39,59 @@ export function dampAngle(current: number, target: number, lambda: number, dt: n
   return current + diff * (1 - Math.exp(-lambda * dt));
 }
 
+const WALK_OVER_HEIGHT = 0.42;
+
+function solidParts(rect: { parts?: CollisionPart[] }): CollisionPart[] | null {
+  if (!rect.parts || rect.parts.length === 0) return null;
+  return rect.parts.filter((p) => p.alive && p.maxY >= WALK_OVER_HEIGHT);
+}
+
+function resolveCircleAabbXZ(
+  pos: { x: number; z: number },
+  radius: number,
+  rect: Pick<RectObstacle, 'minX' | 'maxX' | 'minZ' | 'maxZ'>,
+): boolean {
+  const closestX = clamp(pos.x, rect.minX, rect.maxX);
+  const closestZ = clamp(pos.z, rect.minZ, rect.maxZ);
+  const dx = pos.x - closestX;
+  const dz = pos.z - closestZ;
+  const dSq = dx * dx + dz * dz;
+
+  if (dSq >= radius * radius) return false;
+
+  const d = Math.sqrt(dSq);
+  if (d > 1e-5) {
+    const push = radius - d;
+    pos.x += (dx / d) * push;
+    pos.z += (dz / d) * push;
+  } else {
+    const left = pos.x - rect.minX;
+    const right = rect.maxX - pos.x;
+    const top = pos.z - rect.minZ;
+    const bottom = rect.maxZ - pos.z;
+    const m = Math.min(left, right, top, bottom);
+    if (m === left) pos.x = rect.minX - radius;
+    else if (m === right) pos.x = rect.maxX + radius;
+    else if (m === top) pos.z = rect.minZ - radius;
+    else pos.z = rect.maxZ + radius;
+  }
+  return true;
+}
+
 export function resolveCircleRectXZ(
   pos: { x: number; z: number },
   radius: number,
-  rect: Pick<RectObstacle, 'minX' | 'maxX' | 'minZ' | 'maxZ' | 'destroyed'>,
+  rect: Pick<RectObstacle, 'minX' | 'maxX' | 'minZ' | 'maxZ' | 'destroyed'> & { parts?: CollisionPart[] },
 ): boolean {
   if (rect.destroyed) return false;
+  const parts = solidParts(rect);
+  if (parts) {
+    let hit = false;
+    for (let i = 0; i < parts.length; i++) {
+      if (resolveCircleAabbXZ(pos, radius, parts[i])) hit = true;
+    }
+    return hit;
+  }
   const closestX = clamp(pos.x, rect.minX, rect.maxX);
   const closestZ = clamp(pos.z, rect.minZ, rect.maxZ);
   const dx = pos.x - closestX;
@@ -164,9 +211,80 @@ export function raycastObstaclesXZ(
     if (obs.destroyed) continue;
     if (visionOnly && !obs.blocksVision) continue;
     if (obs.maxX < minX || obs.minX > maxX || obs.maxZ < minZ || obs.minZ > maxZ) continue;
+    if (obs.parts && obs.parts.length > 0) {
+      for (let p = 0; p < obs.parts.length; p++) {
+        const part = obs.parts[p];
+        if (!part.alive) continue;
+        if (visionOnly && !part.blocksVision) continue;
+        const hit = segmentRectIntersectXZ(x1, z1, x2, z2, {
+          minX: part.minX,
+          maxX: part.maxX,
+          minZ: part.minZ,
+          maxZ: part.maxZ,
+          destroyed: false,
+        });
+        if (hit && (!best || hit.t < best.t)) best = { ...hit, obs };
+      }
+      continue;
+    }
     const hit = segmentRectIntersectXZ(x1, z1, x2, z2, obs);
     if (hit && (!best || hit.t < best.t)) {
       best = { ...hit, obs };
+    }
+  }
+  return best;
+}
+
+/**
+ * Height-aware cover hit for a 3D bullet segment.
+ * Surviving chunks block only when the flight height crosses that chunk.
+ */
+export function raycastObstaclesFlight(
+  x1: number,
+  z1: number,
+  y1: number,
+  x2: number,
+  z2: number,
+  y2: number,
+  obstacles: RectObstacle[],
+): { t: number; x: number; z: number; y: number; nx: number; nz: number; obs: RectObstacle; maxY: number } | null {
+  let best: { t: number; x: number; z: number; y: number; nx: number; nz: number; obs: RectObstacle; maxY: number } | null =
+    null;
+  const minX = Math.min(x1, x2);
+  const maxX = Math.max(x1, x2);
+  const minZ = Math.min(z1, z2);
+  const maxZ = Math.max(z1, z2);
+  const yLo = Math.min(y1, y2);
+  const yHi = Math.max(y1, y2);
+
+  const consider = (
+    obs: RectObstacle,
+    rect: { minX: number; maxX: number; minZ: number; maxZ: number },
+    partMinY: number,
+    partMaxY: number,
+  ) => {
+    if (yHi < partMinY - 0.04 || yLo > partMaxY + 0.12) return;
+    const hit = segmentRectIntersectXZ(x1, z1, x2, z2, { ...rect, destroyed: false });
+    if (!hit) return;
+    const y = y1 + (y2 - y1) * hit.t;
+    if (y < partMinY - 0.04 || y > partMaxY + 0.12) return;
+    if (!best || hit.t < best.t) {
+      best = { t: hit.t, x: hit.x, z: hit.z, y, nx: hit.nx, nz: hit.nz, obs, maxY: partMaxY };
+    }
+  };
+
+  for (let i = 0; i < obstacles.length; i++) {
+    const obs = obstacles[i];
+    if (obs.destroyed) continue;
+    if (obs.maxX < minX || obs.minX > maxX || obs.maxZ < minZ || obs.minZ > maxZ) continue;
+    if (obs.parts && obs.parts.length > 0) {
+      for (let p = 0; p < obs.parts.length; p++) {
+        const part = obs.parts[p];
+        if (!part.alive) continue;
+        consider(obs, part, part.minY, part.maxY);
+      }
+    } else {
+      consider(obs, obs, 0, obs.h);
     }
   }
   return best;
@@ -703,6 +821,70 @@ export function bulletHitsSoldierCapsule(
 ): boolean {
   if (by < SOLDIER_HIT_Y_MIN || by > SOLDIER_HIT_Y_MAX) return false;
   return distSq2D(bx, bz, sx, sz) < (soldierRadius + bulletRadius) ** 2;
+}
+
+/**
+ * Swept soldier hit along a bullet step. Fast rounds skip a point test, so the
+ * flight segment is intersected with the standing torso cylinder.
+ */
+export function bulletSegmentHitsSoldierCapsule(
+  x0: number,
+  y0: number,
+  z0: number,
+  x1: number,
+  y1: number,
+  z1: number,
+  sx: number,
+  sz: number,
+  soldierRadius: number,
+  bulletRadius = 0.09,
+  soldierY = 0,
+): { t: number; x: number; y: number; z: number } | null {
+  const r = soldierRadius + bulletRadius;
+  const dx = x1 - x0;
+  const dz = z1 - z0;
+  const fx = x0 - sx;
+  const fz = z0 - sz;
+  const a = dx * dx + dz * dz;
+  let tHit = 0;
+  if (a < 1e-10) {
+    if (fx * fx + fz * fz > r * r) return null;
+  } else {
+    const b = 2 * (fx * dx + fz * dz);
+    const c = fx * fx + fz * fz - r * r;
+    const disc = b * b - 4 * a * c;
+    if (c <= 0) {
+      tHit = 0;
+    } else {
+      if (disc < 0) return null;
+      const sqrt = Math.sqrt(disc);
+      const tEnter = (-b - sqrt) / (2 * a);
+      const tExit = (-b + sqrt) / (2 * a);
+      if (tExit < 0 || tEnter > 1) return null;
+      tHit = clamp(tEnter, 0, 1);
+    }
+  }
+  const y = y0 + (y1 - y0) * tHit;
+  const localY = y - soldierY;
+  if (localY < SOLDIER_HIT_Y_MIN || localY > SOLDIER_HIT_Y_MAX) {
+    // Grazing the cylinder outside the torso band is a miss unless an endpoint is inside.
+    const startHit = bulletHitsSoldierCapsule(x0, y0 - soldierY, z0, sx, sz, soldierRadius, bulletRadius);
+    const endHit = bulletHitsSoldierCapsule(x1, y1 - soldierY, z1, sx, sz, soldierRadius, bulletRadius);
+    if (!startHit && !endHit) return null;
+    const t = startHit ? 0 : 1;
+    return {
+      t,
+      x: startHit ? x0 : x1,
+      y: startHit ? y0 : y1,
+      z: startHit ? z0 : z1,
+    };
+  }
+  return {
+    t: tHit,
+    x: x0 + dx * tHit,
+    y,
+    z: z0 + dz * tHit,
+  };
 }
 
 /**

@@ -33,10 +33,112 @@ interface GameHUDProps {
   onGrenadeAimThrow: (screenX: number, screenY: number, power: number) => void;
   onAbility: () => void;
   onFireHold: (held: boolean) => void;
+  onFireAimStart: (clientX: number, clientY: number, source: 'touch' | 'mouse') => void;
+  onFireAimMove: (clientX: number, clientY: number) => void;
+  onFireAimEnd: () => void;
   onSwitchWeapon: (slot?: 0 | 1) => void;
   onPickup: () => void;
   onMelee?: () => void;
 }
+
+function headingDeg(yaw: number): number {
+  const deg = ((yaw * 180) / Math.PI) % 360;
+  return deg < 0 ? deg + 360 : deg;
+}
+
+const CompassStrip = React.memo(function CompassStrip({ yaw }: { yaw: number }) {
+  const heading = headingDeg(yaw);
+  const marks = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+  const ticks = [];
+  for (let deg = 0; deg < 360; deg += 15) {
+    let delta = deg - heading;
+    if (delta > 180) delta -= 360;
+    if (delta < -180) delta += 360;
+    if (Math.abs(delta) > 108) continue;
+    ticks.push({ deg, delta, label: deg % 45 === 0 ? marks[deg / 45] : null });
+  }
+  return (
+    <div className="pointer-events-none flex flex-col items-center" style={{ width: 'min(78vw, 540px)' }}>
+      <div className="relative h-8 w-full overflow-hidden border-y border-white/20 bg-black/35">
+        {ticks.map((tick) => (
+          <span
+            key={tick.deg}
+            className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 font-mono-num text-[11px] font-bold tracking-wide text-white/90"
+            style={{ left: `calc(50% + ${tick.delta * 2.45}px)` }}
+          >
+            {tick.label ?? <span className="block h-2 w-px bg-white/55" />}
+          </span>
+        ))}
+        <span className="absolute left-1/2 top-0 h-2 w-px -translate-x-1/2 bg-white" />
+      </div>
+      <div className="mt-0.5 font-mono-num text-[10px] font-bold tracking-widest text-white/90">
+        {Math.round(heading).toString().padStart(3, '0')}
+      </div>
+    </div>
+  );
+});
+
+const CombatStatusBar = React.memo(function CombatStatusBar({
+  hp,
+  maxHp,
+  armor,
+  maxArmor,
+  ammo,
+  reserve,
+  weaponKey,
+  reloading,
+}: {
+  hp: number;
+  maxHp: number;
+  armor: number;
+  maxArmor: number;
+  ammo: number;
+  reserve: number;
+  weaponKey: WeaponKey;
+  reloading: boolean;
+}) {
+  const hpPct = maxHp > 0 ? Math.max(0, Math.min(100, (hp / maxHp) * 100)) : 0;
+  const armorPips = 4;
+  const armorFill = maxArmor > 0 ? armor / maxArmor : 0;
+  const wpn = WEAPONS[weaponKey];
+  return (
+    <div className="pointer-events-none flex w-[min(94vw,380px)] flex-col gap-1 rounded-md bg-black/40 px-2 py-1.5">
+      <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1">
+          <span className="mr-0.5 text-[11px] text-sky-200">▣</span>
+          {Array.from({ length: armorPips }, (_, i) => {
+            const filled = armorFill >= (i + 1) / armorPips - 0.02;
+            const partial = !filled && armorFill > i / armorPips;
+            return (
+              <span
+                key={i}
+                className="h-2.5 w-8 rounded-[2px] border border-sky-200/35"
+                style={{
+                  background: filled ? '#7dd3fc' : partial ? 'rgba(125,211,252,0.45)' : 'rgba(15,23,42,0.55)',
+                }}
+              />
+            );
+          })}
+        </div>
+        <div className="ml-auto flex items-center gap-1.5 font-mono-num">
+          <span className="text-[1.65rem] font-bold leading-none text-white">{weaponKey === 'fists' ? '—' : ammo}</span>
+          <span className="text-sm text-white/70">/ {weaponKey === 'fists' ? '—' : reserve}</span>
+          <WeaponSilhouette weapon={weaponKey} className="h-4 w-9 text-white/90" />
+        </div>
+      </div>
+      <div className="flex items-center gap-2">
+        <span className="font-mono-num text-sm font-bold text-white">+</span>
+        <span className="w-8 font-mono-num text-sm font-bold text-white">{Math.ceil(hp)}</span>
+        <div className="relative h-2.5 flex-1 overflow-hidden rounded-sm bg-white/15">
+          <div className="absolute inset-y-0 left-0 bg-white" style={{ width: `${hpPct}%` }} />
+        </div>
+        <span className="max-w-[5.5rem] truncate text-[10px] font-bold uppercase tracking-wide text-white/75">
+          {reloading ? 'Přebíjím' : wpn.name}
+        </span>
+      </div>
+    </div>
+  );
+});
 
 function formatClock(sec: number): string {
   const s = Math.max(0, Math.ceil(sec));
@@ -592,7 +694,7 @@ const WeaponSlotCard = React.memo(function WeaponSlotCard({
       onPointerDown={tapAction(() => onSwitchWeapon(slotIndex))}
       aria-label={`Slot ${slotIndex + 1} ${wpn.name}, dostřel ${wpn.range} m`}
       title={!isTouchDevice ? `Přepnout zbraň (Q / ${slotIndex + 1})` : undefined}
-      className="relative w-[6.9rem] sm:w-[7.8rem] md:w-[9.1rem] min-h-[3.55rem] sm:min-h-[3.9rem] px-2 sm:px-2.5 py-1.5 rounded-lg flex items-center gap-1.5 sm:gap-2 cursor-pointer overflow-hidden touch-none backdrop-blur-sm transition-all"
+      className="relative w-[4.6rem] sm:w-[5.4rem] min-h-[2.5rem] px-1.5 py-1 rounded-md flex items-center gap-1 cursor-pointer overflow-hidden touch-none backdrop-blur-sm transition-all"
       style={{
         background: active ? 'rgba(14, 34, 52, 0.72)' : 'rgba(8, 13, 21, 0.56)',
         border: active
@@ -610,7 +712,7 @@ const WeaponSlotCard = React.memo(function WeaponSlotCard({
         className={`w-8 sm:w-9 h-4 shrink-0 ml-2 ${active ? 'text-slate-100' : 'text-slate-400'}`}
       />
       <div className="flex flex-col items-start min-w-0 flex-1">
-        <span className="font-display font-bold text-xs sm:text-sm tracking-wide text-slate-50 leading-tight truncate max-w-full">
+        <span className="font-display font-bold text-[10px] tracking-wide text-slate-50 leading-tight truncate max-w-full">
           {wpn.name}
         </span>
         <div className="font-mono-num text-[11px] sm:text-xs font-bold leading-tight">
@@ -623,11 +725,6 @@ const WeaponSlotCard = React.memo(function WeaponSlotCard({
             </>
           )}
         </div>
-        {active && (
-          <span className="font-mono-num text-[9px] leading-tight text-sky-300 whitespace-nowrap">
-            {weaponKey === 'fists' ? 'Dosah' : 'Dostřel'} {wpn.range.toLocaleString('cs-CZ')} m
-          </span>
-        )}
       </div>
     </button>
   );
@@ -837,7 +934,7 @@ const AbilityButton = React.memo(function AbilityButton({
       onPointerDown={tapAction(onAbility)}
       aria-label={`Schopnost ${abilityName}`}
       title={!isTouchDevice ? `${abilityName} (F)` : undefined}
-      className="pointer-events-auto relative min-w-[4.6rem] sm:min-w-[5.4rem] min-h-[3.55rem] sm:min-h-[3.9rem] px-2.5 py-1.5 rounded-lg overflow-hidden flex flex-col items-center justify-center gap-0.5 cursor-pointer touch-none backdrop-blur-sm transition-all active:scale-95"
+      className="pointer-events-auto relative min-w-[3.4rem] min-h-[2.5rem] px-1.5 py-1 rounded-md overflow-hidden flex flex-col items-center justify-center gap-0.5 cursor-pointer touch-none backdrop-blur-sm transition-all active:scale-95"
       style={{
         border: abilityActive
           ? '1.5px solid #fbbf24'
@@ -929,7 +1026,10 @@ const ReloadButton = React.memo(function ReloadButton({
       className="pointer-events-auto tac-touch-btn w-[3.65rem] h-[3.65rem] rounded-full flex items-center justify-center text-amber-200 cursor-pointer touch-none"
       style={{ borderColor: 'rgba(226, 232, 240, 0.42)' }}
     >
-      <ReloadIcon className={`w-[58%] h-[58%] ${reloading ? 'animate-spin text-sky-300' : ''}`} />
+      <span className="flex flex-col items-center leading-none">
+        <ReloadIcon className={`w-[46%] h-[46%] ${reloading ? 'animate-spin text-sky-300' : ''}`} />
+        <span className="mt-0.5 font-display text-[8px] font-bold tracking-[0.12em]">NABÍT</span>
+      </span>
     </button>
   );
 });
@@ -946,6 +1046,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onGrenadeAimThrow,
   onAbility,
   onFireHold,
+  onFireAimStart,
+  onFireAimMove,
+  onFireAimEnd,
   onSwitchWeapon,
   onPickup,
 }) => {
@@ -1044,6 +1147,14 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     }
     setFireHeld(true);
     onFireHold(true);
+    onFireAimStart(e.clientX, e.clientY, e.pointerType === 'mouse' ? 'mouse' : 'touch');
+  };
+
+  const handleFirePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (firePointerIdRef.current !== e.pointerId) return;
+    e.stopPropagation();
+    e.preventDefault();
+    onFireAimMove(e.clientX, e.clientY);
   };
 
   const handleFirePointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -1058,6 +1169,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       // Ignore release errors
     }
     setFireHeld(false);
+    onFireAimEnd();
     onFireHold(false);
     e.currentTarget.blur();
   };
@@ -1069,9 +1181,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
   useEffect(() => {
     return () => {
+      onFireAimEnd();
       onFireHold(false);
     };
-  }, [onFireHold]);
+  }, [onFireAimEnd, onFireHold]);
 
   const hpPct = hud.maxHp > 0 ? Math.max(0, Math.min(100, (hud.hp / hud.maxHp) * 100)) : 0;
   const armorPct = hud.maxArmor > 0 ? Math.max(0, Math.min(100, (hud.armor / hud.maxArmor) * 100)) : 0;
@@ -1095,7 +1208,30 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {/* Screen-edge atmospheric feedback vignettes */}
       <ScreenVignettes inStorm={hud.inStorm} isLowHp={isLowHp} damageFlash={hud.damageFlash} />
 
-      {/* No center crosshair — aim direction is shown as a soft ground cone in 3D. */}
+      {(hud.dropStage === 'plane' || hud.dropStage === 'freefall' || hud.dropStage === 'chute') && (
+        <div className="fixed top-[18%] left-1/2 -translate-x-1/2 pointer-events-none text-center">
+          <div className="px-3 py-1.5 rounded-md bg-slate-950/80 border border-sky-400/40 font-mono-num text-[11px] tracking-[0.16em] uppercase text-sky-100">
+            {hud.dropStage === 'plane'
+              ? `LETADLO · ${hud.dropAlt} m · MEZERNÍK VYSKOČIT`
+              : hud.dropStage === 'freefall'
+                ? `VOLNÝ PÁD · ${hud.dropAlt} m · MEZERNÍK PADÁK`
+                : `PADÁK · ${hud.dropAlt} m · WASD ŘÍZENÍ`}
+          </div>
+        </div>
+      )}
+
+      {!hud.downed && hud.dropStage !== 'plane' && hud.dropStage !== 'freefall' && hud.dropStage !== 'chute' && (
+        <div className="fixed inset-0 flex items-center justify-center pointer-events-none" aria-hidden="true">
+          <div className="relative h-8 w-8">
+            <span className="absolute inset-0 rounded-full border border-white/70" />
+            <span className="absolute left-1/2 top-0 h-[7px] w-px -translate-x-1/2 bg-white/90" />
+            <span className="absolute bottom-0 left-1/2 h-[7px] w-px -translate-x-1/2 bg-white/90" />
+            <span className="absolute left-0 top-1/2 h-px w-[7px] -translate-y-1/2 bg-white/90" />
+            <span className="absolute right-0 top-1/2 h-px w-[7px] -translate-y-1/2 bg-white/90" />
+            <span className="absolute left-1/2 top-1/2 h-[3px] w-[3px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-white" />
+          </div>
+        </div>
+      )}
 
       {/* Directional damage hit arcs around screen center */}
       {hud.hitIndicators.length > 0 && (
@@ -1125,6 +1261,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         className="fixed left-1/2 -translate-x-1/2 flex flex-col items-center gap-1"
         style={{ top: 'max(8px, env(safe-area-inset-top, 0px))' }}
       >
+        <CompassStrip yaw={hud.lookYaw} />
         <TopStatusPill
           aliveCount={hud.aliveCount}
           kills={hud.kills}
@@ -1147,7 +1284,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       <div
         className="fixed flex flex-col gap-1 max-w-[14rem]"
         style={{
-          top: 'max(10px, env(safe-area-inset-top, 0px))',
+          top: 'calc(max(10px, env(safe-area-inset-top, 0px)) + 8.8rem)',
           left: 'max(10px, env(safe-area-inset-left, 0px))',
         }}
       >
@@ -1186,7 +1323,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         className="fixed flex flex-row items-start gap-2"
         style={{
           top: 'max(8px, env(safe-area-inset-top, 0px))',
-          right: 'max(10px, env(safe-area-inset-right, 0px))',
+          left: 'max(10px, env(safe-area-inset-left, 0px))',
         }}
       >
         {/* Larger squad teammate status bars right next to minimap */}
@@ -1206,7 +1343,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         )}
 
         {/* Right column: Square expandable minimap + Sound & Pause buttons directly below */}
-        <div className="flex flex-col items-end gap-1.5">
+        <div className="flex flex-col items-start gap-1.5">
           <div
             role="button"
             tabIndex={-1}
@@ -1221,7 +1358,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             className={
               minimapExpanded
                 ? 'pointer-events-auto fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[min(80vmin,420px)] h-[min(80vmin,420px)] rounded-lg overflow-hidden z-50 cursor-pointer touch-none transition-all'
-                : 'pointer-events-auto ez-minimap relative rounded-lg overflow-hidden shrink-0 cursor-pointer touch-none transition-all'
+                : 'pointer-events-auto ez-minimap relative overflow-hidden shrink-0 cursor-pointer touch-none transition-all'
             }
             style={{
               background: 'rgba(7, 12, 20, 0.92)',
@@ -1242,11 +1379,18 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             </span>
           </div>
 
-          <div className="pointer-events-auto flex flex-row items-center gap-1.5">
-            <SoundButton muted={hud.muted} onToggleMute={onToggleMute} />
-            <PauseButton onTogglePause={onTogglePause} />
-          </div>
         </div>
+      </div>
+
+      <div
+        className="pointer-events-auto fixed flex flex-row items-center gap-1.5"
+        style={{
+          top: 'max(8px, env(safe-area-inset-top, 0px))',
+          right: 'max(10px, env(safe-area-inset-right, 0px))',
+        }}
+      >
+        <SoundButton muted={hud.muted} onToggleMute={onToggleMute} />
+        <PauseButton onTogglePause={onTogglePause} />
       </div>
 
       {/* ================================================================ */}
@@ -1363,19 +1507,23 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {/* ================================================================ */}
       {/* CHARACTER-ADJACENT: Semi-transparent diegetic HP, armor & ammo   */}
       {/* ================================================================ */}
-      <CharacterVitalsArcs
-        hp={hud.hp}
-        hpPct={hpPct}
-        hpGhostPct={hpGhostPct}
-        armor={hud.armor}
-        armorPct={armorPct}
-        weaponKey={hud.slots[hud.activeSlot].weaponKey}
-        ammo={hud.slots[hud.activeSlot].ammo}
-        reserve={hud.slots[hud.activeSlot].reserve}
-        reloading={hud.reloading}
-        reloadProgress={hud.reloadProgress}
-        downed={hud.downed}
-      />
+      {!hud.downed && (
+        <div
+          className="fixed left-1/2 z-20 -translate-x-1/2"
+          style={{ bottom: 'max(12px, env(safe-area-inset-bottom, 0px))' }}
+        >
+          <CombatStatusBar
+            hp={hud.hp}
+            maxHp={hud.maxHp}
+            armor={hud.armor}
+            maxArmor={hud.maxArmor}
+            ammo={hud.slots[hud.activeSlot].ammo}
+            reserve={hud.slots[hud.activeSlot].reserve}
+            weaponKey={hud.slots[hud.activeSlot].weaponKey}
+            reloading={hud.reloading}
+          />
+        </div>
+      )}
 
       {/* ================================================================ */}
       {/* BOTTOM-CENTER: Larger rectangular Ability left of side-by-side   */}
@@ -1383,7 +1531,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {/* ================================================================ */}
       <div
         className="fixed left-1/2 -translate-x-1/2 flex flex-row items-stretch gap-1.5 sm:gap-2 z-20 pointer-events-none"
-        style={{ bottom: 'max(10px, env(safe-area-inset-bottom, 0px))' }}
+        style={{ bottom: 'calc(max(12px, env(safe-area-inset-bottom, 0px)) + 6.5rem)' }}
       >
         <AbilityButton
           abilityName={hud.abilityName}
@@ -1419,7 +1567,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {/* left by one button; Melee removed.                               */}
       {/* ================================================================ */}
       <div
-        className="pointer-events-none fixed z-30 origin-bottom-right scale-[0.58] sm:scale-[0.72] md:scale-[0.86] lg:scale-100"
+        className="pointer-events-none fixed z-30 origin-bottom-right scale-[0.78] sm:scale-[0.88] md:scale-100"
         style={{
           right: 'max(10px, env(safe-area-inset-right, 0px))',
           bottom: 'max(10px, env(safe-area-inset-bottom, 0px))',
@@ -1474,7 +1622,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             className="absolute bottom-3 right-1 px-2 py-1 rounded-md bg-slate-950/85 border font-mono-num text-xs font-bold whitespace-nowrap"
             style={{ color: FLASHLIGHTS[hud.flashlightLevel].color, borderColor: `${FLASHLIGHTS[hud.flashlightLevel].color}70` }}
           >
-            BATERKA · {FLASHLIGHTS[hud.flashlightLevel].range} m
+            DOHLED · {WEAPONS[hud.slots[hud.activeSlot].weaponKey].range.toLocaleString('cs-CZ')} m
           </div>
         )}
 
@@ -1484,11 +1632,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             type="button"
             tabIndex={-1}
             onPointerDown={handleFirePointerDown}
+            onPointerMove={handleFirePointerMove}
             onPointerUp={handleFirePointerUp}
             onPointerCancel={handleFirePointerUp}
             aria-disabled={hud.downed}
-            aria-label="Střílet"
-            title="Podrž = palba"
+            aria-label="Střílet — podrž a táhni pro míření"
+            title="Podrž = palba · táhni = míření"
             className={`pointer-events-auto tac-touch-btn w-[6.1rem] h-[6.1rem] rounded-full flex items-center justify-center text-slate-50 cursor-pointer touch-none ${hud.downed ? 'opacity-35' : ''}`}
             style={{
               borderColor: fireHeld || hud.rightStick.firing ? '#fdba74' : 'rgba(226, 232, 240, 0.52)',
@@ -1503,7 +1652,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               transform: fireHeld ? 'scale(0.95)' : undefined,
             }}
           >
-            <FireBurstIcon className="w-[56%] h-[56%]" />
+            <span className="flex flex-col items-center leading-none">
+              <FireBurstIcon className="w-[42%] h-[42%]" />
+              <span className="mt-0.5 font-display text-[10px] font-bold tracking-[0.14em]">PALBA</span>
+            </span>
           </button>
         </div>
       </div>

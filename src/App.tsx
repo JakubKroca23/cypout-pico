@@ -348,6 +348,16 @@ export default function App() {
   );
   const handleAbility = useCallback(() => engineRef.current?.triggerAbility(), []);
   const handleFireHold = useCallback((held: boolean) => engineRef.current?.setHudFireHeld(held), []);
+  const handleFireAimStart = useCallback(
+    (clientX: number, clientY: number, source: 'touch' | 'mouse') =>
+      engineRef.current?.beginHudFireAim(clientX, clientY, source),
+    [],
+  );
+  const handleFireAimMove = useCallback(
+    (clientX: number, clientY: number) => engineRef.current?.moveHudFireAim(clientX, clientY),
+    [],
+  );
+  const handleFireAimEnd = useCallback(() => engineRef.current?.endHudFireAim(), []);
   const handleSwitchWeapon = useCallback((slot?: 0 | 1) => engineRef.current?.triggerSwitchWeapon(slot), []);
   const handlePickup = useCallback(() => engineRef.current?.triggerPickup(), []);
   const handleMelee = useCallback(() => engineRef.current?.triggerMelee(), []);
@@ -408,6 +418,9 @@ export default function App() {
           onGrenadeAimThrow={handleGrenadeAimThrow}
           onAbility={handleAbility}
           onFireHold={handleFireHold}
+          onFireAimStart={handleFireAimStart}
+          onFireAimMove={handleFireAimMove}
+          onFireAimEnd={handleFireAimEnd}
           onSwitchWeapon={handleSwitchWeapon}
           onPickup={handlePickup}
           onMelee={handleMelee}

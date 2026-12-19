@@ -155,7 +155,10 @@ export function applyWetAsphaltShader(material: THREE.MeshStandardMaterial): Wet
         // Realistic wet-asphalt Fresnel sheen + rain-drop ripple reflections.
         vec3 viewDir = normalize(uCameraPos - vWorldPos);
         float grazing = pow(1.0 - clamp(abs(viewDir.y), 0.0, 1.0), 3.0);
-        float fresnelSheen = grazing * wetness * (0.22 + 0.78 * puddleMask);
+        float fresnelSheen = grazing * wetness * (0.34 + 0.66 * puddleMask);
+        // Cheap reflected-sky term so wet asphalt reads as a mirror at grazing angles.
+        vec3 skyRefl = mix(vec3(0.08, 0.09, 0.10), vec3(0.38, 0.42, 0.46), clamp(viewDir.y * 0.5 + 0.5, 0.0, 1.0));
+        float mirrorAmt = fresnelSheen * (0.35 + 0.65 * puddleMask);
         vec2 rainCell = floor(vWorldPos.xz * 7.0);
         vec2 rainLocal = fract(vWorldPos.xz * 7.0) - 0.5;
         float cellSeed = fract(sin(dot(rainCell, vec2(12.9898, 78.233))) * 43758.5453);
@@ -175,8 +178,9 @@ export function applyWetAsphaltShader(material: THREE.MeshStandardMaterial): Wet
         totalEmissiveRadiance += beamTint * (glint * 0.16 + puddleMask * wetness * 0.20) * beamVis * uDarknessStrength;
         totalEmissiveRadiance += vec3(0.03, 0.055, 0.09) * wetness * 0.45 * visFactor * uDarknessStrength;
         totalEmissiveRadiance += vec3(0.55, 0.72, 0.85) * mirrorSheen * (0.55 + 0.45 * uDarknessStrength);
-        totalEmissiveRadiance += vec3(0.48, 0.66, 0.88) * fresnelSheen * 0.22 * visFactor;
-        totalEmissiveRadiance += vec3(0.60, 0.78, 1.0) * rippleRefl * 0.18;
+        totalEmissiveRadiance += vec3(0.48, 0.66, 0.88) * fresnelSheen * 0.28 * visFactor;
+        totalEmissiveRadiance += skyRefl * mirrorAmt * 0.22 * visFactor;
+        totalEmissiveRadiance += vec3(0.60, 0.78, 1.0) * rippleRefl * 0.24;
 
         // Fiery red-orange electrical storm reflection on wet asphalt (visible even through darkness!)
         float stormDist = length(vWorldPos.xz - uStormCenter);
@@ -188,7 +192,7 @@ export function applyWetAsphaltShader(material: THREE.MeshStandardMaterial): Wet
         totalEmissiveRadiance += stormCol * (stormEdgeGlow * (0.55 + wetness * 0.95) + outsideGlow) * pulse;`,
       );
   };
-  material.customProgramCacheKey = () => 'wet_asphalt_pbr_spotlight_v9';
+  material.customProgramCacheKey = () => 'wet_asphalt_pbr_spotlight_v10';
   return uniforms;
 }
 

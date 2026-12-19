@@ -18,6 +18,7 @@ import {
   isShieldClass,
   mapWorldSize,
   type ClassKey,
+  type DropStage,
   type GamePhase,
   type HitDirectionHud,
   type HitmarkerHud,
@@ -42,7 +43,7 @@ import {
 import {
   aimDirectionFromYawPitch,
   arenaPivotForPlayer,
-  bulletHitsSoldierCapsule,
+  bulletSegmentHitsSoldierCapsule,
   calculateDamageImpact,
   clamp,
   damp,
@@ -60,10 +61,10 @@ import {
   makeRectObstacle,
   moveInputToWorldXZ,
   normalizeAngle,
+  raycastObstaclesFlight,
   raycastObstaclesXZ,
   resolveArcadeCombatAim,
   resolveCircleRectXZ,
-  thirdPersonOrbitPose,
   yawRotateXZ,
 } from './math';
 import {
@@ -128,6 +129,29 @@ import {
   createSvinovStaticObstacles,
 } from './maps/svinovBuilder';
 import {
+  createFractureVisual,
+  damageFracturedObstacle,
+  disposeFractureVisual,
+  fractureObstacle,
+  syncFractureVisual,
+  type FractureVisual,
+} from './destruction';
+import { MatchPostFx } from './postfx';
+import { SkyDome } from './sky';
+import { FirstPersonViewmodel } from './viewmodel';
+import {
+  DROP_AUTO_JUMP_SEC,
+  DROP_CHUTE_AUTO_ALT,
+  DROP_CHUTE_MIN_ALT,
+  DROP_PLANE_ALT,
+  DROP_PLANE_SPEED,
+  createDropPlane,
+  createParachute,
+  disposeDropObject,
+  stepChute,
+  stepFreefall,
+} from './drop';
+import {
   resetQuaterniusSpeechPose,
   safeDisposeQuaterniusObject,
   updateQuaterniusLocomotion,
@@ -163,11 +187,13 @@ const _invParentQuat = new THREE.Quaternion();
 const _vFacing = new THREE.Vector3();
 const _titleLocal = new THREE.Vector3();
 
-/** Third-person camera: low behind the character, tilted up toward the horizon. */
-const ISO_CAMERA_YAW = -Math.PI * 0.25;
-const ISO_CAMERA_PITCH = 0.34;
-const ISO_CAMERA_DIST = 8.6;
-const ISO_CAMERA_FOV = 46;
+/** First-person eye camera. Title flyover still uses its own cinematic poses. */
+const FPS_CAMERA_FOV = 74;
+const FPS_CAMERA_NEAR = 0.06;
+const FPS_EYE_HEIGHT = 1.64;
+const FPS_DOWNED_EYE = 0.48;
+const TITLE_CAMERA_FOV = 48;
+const TITLE_CAMERA_NEAR = 0.28;
 
 /** Arcade tuning: snappier movement, tighter spread, faster reloads and punchier visuals. */
 const ARCADE_PLAYER_SPEED_MULT = 1.12;
@@ -200,8 +226,10 @@ interface SoldierEntity {
   isPlayer: boolean;
   classKey: ClassKey;
   x: number;
+  y: number;
   z: number;
   vx: number;
+  vy: number;
   vz: number;
   knockVx: number;
   knockVz: number;
@@ -592,6 +620,15 @@ export class TacticalGameEngine {
   private isTouchDevice = false;
   private elapsedTime = 0;
   private matchStartTime = 0;
+  private dropStage: DropStage = 'none';
+  private dropTimer = 0;
+  private dropDirX = 1;
+  private dropDirZ = 0;
+  private dropPlaneDist = 0;
+  private dropPlane: THREE.Group | null = null;
+  private dropChute: THREE.Group | null = null;
+  private dropActionLatched = false;
+  private mouseWasDown = false;
   private nextSupplyDropSec = 42;
   private incomingSupply: {
     x: number;
@@ -618,6 +655,9 @@ export class TacticalGameEngine {
   private rightTapFireTimer = 0;
   /** Touch/UI fire button held — replaces auto-fire. */
   private hudFireHeld = false;
+  /** Drag-to-aim look state while the fire button is held. */
+  private hudFireAimTouch = createTouchLookState();
+  private hudFireAimSource: 'touch' | 'mouse' = 'touch';
   /** No auto-aim: reticle lock flag kept false for HUD compatibility. */
   private aimLockActive = false;
   private desktopGrenadeHeld = false;
@@ -645,12 +685,16 @@ export class TacticalGameEngine {
     dps: 4.5,
   };
 
-  // Smooth camera state — fixed isometric angle that follows the player.
+  // Smooth camera state — first-person eye, yaw/pitch from look input.
   private camFocusX = 0;
   private camFocusZ = 0;
-  private camYaw = ISO_CAMERA_YAW;
-  /** Isometric look-down pitch in rad (fixed). */
-  private camPitch: number = ISO_CAMERA_PITCH;
+  private camYaw = 0;
+  /** Look pitch in rad. Positive looks down. */
+  private camPitch: number = AIM_CAMERA_CONFIG.defaultPitchRad;
+  private viewmodel = new FirstPersonViewmodel();
+  private postFx: MatchPostFx | null = null;
+  private skyDome: SkyDome | null = null;
+  private fractureVisuals = new Map<number, FractureVisual>();
   /** Lossless aim carry buffer shared by touch drag and pointer-lock mouse. */
   private aimCarry = createAimCarryState();
   private lookTouch = createTouchLookState();
@@ -705,7 +749,7 @@ export class TacticalGameEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 0.92;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.adaptivePixelRatio = this.getQualityPixelRatioCap();
     this.applyRendererQuality();
@@ -732,7 +776,12 @@ export class TacticalGameEngine {
       pmrem.dispose();
     }
 
-    this.camera = new THREE.PerspectiveCamera(48, w / h, 0.28, 220);
+    this.camera = new THREE.PerspectiveCamera(TITLE_CAMERA_FOV, w / h, TITLE_CAMERA_NEAR, 640);
+    this.scene.add(this.camera);
+    this.camera.add(this.viewmodel.root);
+    this.skyDome = new SkyDome();
+    this.scene.add(this.skyDome.mesh);
+    this.postFx = this.isSoftwareGl ? null : new MatchPostFx(this.renderer, this.scene, this.camera);
     this.arenaPivot.name = 'arenaPivot';
     this.scene.add(this.arenaPivot);
 
@@ -853,6 +902,7 @@ export class TacticalGameEngine {
     this.frameTimeEma = 0;
     this.adaptiveEvalTimer = 0;
     this.applyRendererQuality();
+    this.postFx?.setQuality(this.qualityLevel, this.phase !== 'title');
     this.handleResize();
     this.renderFrame();
   }
@@ -1307,7 +1357,13 @@ export class TacticalGameEngine {
     }
 
     this.renderer.autoClear = true;
-    this.renderer.render(this.scene, this.camera);
+    const usedPost =
+      this.phase !== 'title' &&
+      this.postFx &&
+      this.qualityLevel !== 'low' &&
+      !this.isSoftwareGl &&
+      this.postFx.render();
+    if (!usedPost) this.renderer.render(this.scene, this.camera);
     if (this.phase === 'title' && this.titleRig && this.titleOperatorVisible()) {
       this.renderer.autoClear = false;
       this.renderer.clearDepth();
@@ -1374,7 +1430,8 @@ export class TacticalGameEngine {
     this.rightTapFireTimer = 0;
     this.hudFireHeld = false;
     this.aimLockActive = false;
-    this.camera.fov = ISO_CAMERA_FOV;
+    this.camera.fov = FPS_CAMERA_FOV;
+    this.camera.near = FPS_CAMERA_NEAR;
     this.camera.updateProjectionMatrix();
     this.desktopGrenadeHeld = false;
     this.grenadeAimState.active = false;
@@ -1383,20 +1440,19 @@ export class TacticalGameEngine {
     this.matchStartTime = this.elapsedTime;
 
     this.buildArenaAndSquads(this.selectedClass);
+    this.beginDrop();
     if (this.player) {
-      this.camYaw = ISO_CAMERA_YAW;
-      this.camPitch = ISO_CAMERA_PITCH;
-      this.player.angle = this.camYaw;
-      this.player.targetAngle = this.camYaw;
+      this.camYaw = this.player.angle;
+      this.camPitch = 1.05;
+      this.player.targetAngle = this.player.angle;
       this.camFocusX = this.player.x;
       this.camFocusZ = this.player.z;
     }
-    this.showToast(
-      `${this.matchMode === 'squad' ? 'SQUAD' : 'SOLO'} · ${MAPS[this.selectedMap].name.toUpperCase()} · ${CLASSES[this.selectedClass].name.toUpperCase()}`,
-    );
+    this.showToast('LETADLO NAD MAPOU · MEZERNÍK NEBO KLIK = VÝSKOK');
     this.audio.playMatchStart();
     this.audio.playQuip('start', true);
     this.emitHud();
+    this.syncCameraParent();
     this.updateVisualShadersAndCamera(0.016);
     this.renderer.render(this.scene, this.camera);
     this.renderMinimap();
@@ -1443,8 +1499,12 @@ export class TacticalGameEngine {
     this.audio.playQuip('lobby', true, this.selectedClass);
     this.selectedMap = 'dov';
     this.buildArenaAndSquads(this.selectedClass, 'dov');
-    this.camera.fov = 48;
+    this.camera.fov = TITLE_CAMERA_FOV;
+    this.camera.near = TITLE_CAMERA_NEAR;
+    this.camera.rotation.set(0, 0, 0);
     this.camera.updateProjectionMatrix();
+    this.viewmodel.root.visible = false;
+    this.syncCameraParent();
     this.resetMapPreviewCamera();
     this.emitHud();
   }
@@ -1539,6 +1599,10 @@ export class TacticalGameEngine {
 
   public triggerAbility(): void {
     if (this.phase !== 'playing' || !this.player) return;
+    if (this.isDropping()) {
+      this.tryDropAction();
+      return;
+    }
     if (this.player.downed) {
       this.beginSelfRez(this.player);
       return;
@@ -1560,6 +1624,41 @@ export class TacticalGameEngine {
   /** Hold/release the on-screen fire button (touch). */
   public setHudFireHeld(held: boolean): void {
     this.hudFireHeld = held && this.phase === 'playing';
+    if (!this.hudFireHeld) resetTouchLook(this.hudFireAimTouch);
+  }
+
+  /** Start drag-to-aim while pressing/holding the on-screen fire button. */
+  public beginHudFireAim(
+    clientX: number,
+    clientY: number,
+    source: 'touch' | 'mouse' = 'touch',
+  ): void {
+    const p = this.player;
+    if (this.phase !== 'playing' || !p || !p.alive || p.downed) return;
+    this.hudFireAimSource = source;
+    beginTouchLook(this.hudFireAimTouch, 0, clientX, clientY, performance.now());
+  }
+
+  /** Relative drag-to-aim delta from the held fire button (same feel as right-half look). */
+  public moveHudFireAim(clientX: number, clientY: number): void {
+    const p = this.player;
+    if (this.phase !== 'playing' || !p || !p.alive || p.downed) return;
+    const delta = moveTouchLook(this.hudFireAimTouch, clientX, clientY, performance.now());
+    if (!delta) return;
+    const vp = getLogicalViewportSize();
+    accumulateAimDelta(
+      this.aimCarry,
+      this.hudFireAimSource,
+      delta.dx * this.lookSensitivity,
+      delta.dy * this.lookSensitivity,
+      delta.dtSec,
+      vp.width,
+      vp.height,
+    );
+  }
+
+  public endHudFireAim(): void {
+    resetTouchLook(this.hudFireAimTouch);
   }
 
   public triggerMelee(): void {
@@ -1712,6 +1811,9 @@ export class TacticalGameEngine {
     for (const texture of textures) texture.dispose();
     for (const target of renderTargets) target.dispose();
 
+    this.postFx?.dispose();
+    this.skyDome?.dispose();
+    this.viewmodel.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.mountEl) {
       this.mountEl.removeChild(this.renderer.domElement);
@@ -1779,14 +1881,18 @@ export class TacticalGameEngine {
   }
 
   private setupGroundAndCompound(): void {
-    const groundMat = new THREE.MeshStandardMaterial({
+    const groundMat = new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
       map: this.textures.asphaltMap,
       roughnessMap: this.textures.asphaltRoughness,
       bumpMap: this.textures.asphaltBump,
-      bumpScale: 0.045,
-      roughness: 0.92,
-      metalness: 0.14,
+      bumpScale: 0.055,
+      roughness: 0.72,
+      metalness: 0.06,
+      clearcoat: 0.28,
+      clearcoatRoughness: 0.42,
+      reflectivity: 0.28,
+      envMapIntensity: 0.42,
     });
     this.groundMat = groundMat;
     this.wetGroundUniforms = applyWetAsphaltShader(groundMat);
@@ -2128,12 +2234,12 @@ export class TacticalGameEngine {
       });
     }
 
-  // 3. Pooled incandescent bullet tracers — bigger, brighter arcade projectiles
-    const tGeo = new THREE.BoxGeometry(3.0, 0.18, 0.18);
+    // 3. Pooled tracers — short hot streaks, not arcade bolts
+    const tGeo = new THREE.BoxGeometry(1.0, 0.055, 0.055);
     const tMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
+      color: 0xfff3c4,
       transparent: true,
-      opacity: 0.98,
+      opacity: 1,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -2251,6 +2357,8 @@ export class TacticalGameEngine {
   // ARENA & SQUAD GENERATION
   // =========================================================================
   private clearDynamicWorld(): void {
+    this.clearDropVisuals();
+    this.dropStage = 'none';
     this.clearIncomingSupply();
     while (this.worldGroup.children.length > 0) {
       this.worldGroup.remove(this.worldGroup.children[0]);
@@ -2262,6 +2370,8 @@ export class TacticalGameEngine {
       this.fxGroup.remove(this.fxGroup.children[0]);
     }
     this.obstacleMeshes.clear();
+    for (const visual of this.fractureVisuals.values()) disposeFractureVisual(visual);
+    this.fractureVisuals.clear();
     this.obstacles = [];
     this.soldiers = [];
     this.grenades = [];
@@ -2918,8 +3028,10 @@ export class TacticalGameEngine {
         isPlayer: isPl,
         classKey: cKey,
         x: pos.x,
+        y: 0,
         z: pos.z,
         vx: 0,
+        vy: 0,
         vz: 0,
         knockVx: 0,
         knockVz: 0,
@@ -2985,7 +3097,8 @@ export class TacticalGameEngine {
       this.soldiers.push(unit);
       if (isPl) {
         this.player = unit;
-        this.camYaw = ISO_CAMERA_YAW;
+        this.camYaw = unit.angle;
+        this.camPitch = AIM_CAMERA_CONFIG.defaultPitchRad;
         this.camFocusX = unit.x;
         this.camFocusZ = unit.z;
       }
@@ -3202,9 +3315,10 @@ export class TacticalGameEngine {
     const p = this.player;
     if (!p) return null;
     const fl = FLASHLIGHTS[p.flashlightLevel];
+    const weaponRange = WEAPONS[p.slots[p.activeSlot].weaponKey].range;
     return {
       nearRadius: this.NEAR_VISION_RADIUS,
-      visRange: fl.range,
+      visRange: weaponRange,
       halfCone: fl.halfCone,
     };
   }
@@ -3254,6 +3368,29 @@ export class TacticalGameEngine {
       }
     }
     return false;
+  }
+
+  /** Loot is only rendered (and interactable by the player) when the player can actually see it. */
+  private isLootVisibleToPlayer(l: LootEntity): boolean {
+    const p = this.player;
+    if (!p || !p.alive) return false;
+    if (!hasLineOfSightXZ(p.x, p.z, l.x, l.z, this.obstacles, true)) return false;
+    if (this.selectedTimeOfDay === 'day') return true;
+    const vis = this.getPlayerVisionParams();
+    if (!vis) return false;
+    return isPointVisibleInDarkness({
+      ox: p.x,
+      oz: p.z,
+      aimAngle: p.angle,
+      tx: l.x,
+      tz: l.z,
+      nearRadius: vis.nearRadius + 1.35,
+      coneRange: vis.visRange,
+      halfConeAngle: vis.halfCone + 0.06,
+      peripheralPad: vis.halfCone * 0.32,
+      obstacles: this.obstacles,
+      uavActive: false,
+    });
   }
 
   private spawnShockRing(x: number, z: number, maxR: number, colorHex: string): void {
@@ -3352,7 +3489,8 @@ export class TacticalGameEngine {
    */
   private getSoldierAimDirection(s: SoldierEntity): { x: number; y: number; z: number } {
     if (s.isPlayer) {
-      return aimDirectionFromYawPitch(s.angle, 0);
+      // Positive camPitch looks down; aim elevation is the opposite sign.
+      return aimDirectionFromYawPitch(s.angle, -this.camPitch);
     }
 
     let best: SoldierEntity | null = null;
@@ -3438,6 +3576,7 @@ export class TacticalGameEngine {
   }
 
   private fireWeapon(s: SoldierEntity): void {
+    if (this.isDropping()) return;
     if (!s.alive || s.downed || s.reloading || s.fireCooldown > 0) return;
     const slot = s.slots[s.activeSlot];
     const w = WEAPONS[slot.weaponKey];
@@ -3476,12 +3615,13 @@ export class TacticalGameEngine {
     s.fireCooldown = w.fireRate;
     s.muzzleTimer = 0.068;
     s.recoil = Math.min(0.45, w.recoil);
+    if (s.isPlayer) this.viewmodel.kickRecoil(0.045 + w.recoil * 0.08);
 
     const aim = this.getSoldierAimDirection(s);
     s.weaponRaiseTimer = 0.32;
     s.weaponLift = 1;
     s.shotYaw = Math.atan2(aim.z, aim.x);
-    s.rig.root.position.set(s.x, 0, s.z);
+    s.rig.root.position.set(s.x, s.y, s.z);
     if (s.rig.quaternius) s.rig.root.rotation.y = -s.angle;
     else s.rig.bodyPivot.rotation.y = -s.angle;
     this.poseSoldierWeapon(s, s.shotYaw);
@@ -3663,7 +3803,7 @@ export class TacticalGameEngine {
       this.audio.playReload();
       this.showToast('PŘEBÍJÍM TO DO PIČI...');
     }
-    if (Math.random() < (s.isPlayer ? 0.45 : 0.25)) {
+    if (Math.random() < (s.isPlayer ? 0.16 : 0.18)) {
       this.emitSoldierQuip(s, 'reload');
     }
   }
@@ -3908,6 +4048,17 @@ export class TacticalGameEngine {
     }
   }
 
+  private ensureFractured(obs: RectObstacle): void {
+    if (!obs.destructible || obs.type === 'building' || obs.destroyed) return;
+    if (obs.parts && obs.parts.length > 0) return;
+    fractureObstacle(obs);
+    const bundle = this.obstacleMeshes.get(obs.id);
+    if (bundle) bundle.group.visible = false;
+    const visual = createFractureVisual(obs);
+    this.worldGroup.add(visual.group);
+    this.fractureVisuals.set(obs.id, visual);
+  }
+
   private damageObstacle(
     obs: RectObstacle,
     dmg: number,
@@ -3915,12 +4066,22 @@ export class TacticalGameEngine {
     hitZ: number,
     owner: SoldierEntity | null,
     isExplosion = false,
+    hitY = 0.9,
   ): void {
     if (!obs.destructible || obs.destroyed || dmg <= 0) return;
     const resistMult = isExplosion ? (obs.blastDmgMult ?? 1.0) : (obs.bulletDmgMult ?? 1.0);
     const effectiveDmg = dmg * resistMult;
     if (effectiveDmg <= 0) return;
+    this.ensureFractured(obs);
     obs.hp -= effectiveDmg;
+    if (obs.parts) {
+      const chunk = damageFracturedObstacle(obs, effectiveDmg, hitX, hitY, hitZ, isExplosion);
+      const visual = this.fractureVisuals.get(obs.id);
+      if (visual) syncFractureVisual(obs, visual);
+      if (chunk.broke > 0 || chunk.collapsed > 0) {
+        this.spawnDestructionBurst(obs);
+      }
+    }
 
     const chipColor =
       obs.type === 'crate'
@@ -3949,11 +4110,16 @@ export class TacticalGameEngine {
       }
     }
 
-    if (obs.hp <= 0) {
+    if (obs.hp <= 0 || (obs.parts && obs.parts.every((part) => !part.alive))) {
       obs.destroyed = true;
       const bundle = this.obstacleMeshes.get(obs.id);
       if (bundle) {
         this.worldGroup.remove(bundle.group);
+      }
+      const visual = this.fractureVisuals.get(obs.id);
+      if (visual) {
+        disposeFractureVisual(visual);
+        this.fractureVisuals.delete(obs.id);
       }
 
       // Battlefield-style particle burst: physical chunks, dust and sparks fly from the wreck.
@@ -4161,7 +4327,7 @@ export class TacticalGameEngine {
     }
 
     if (amount >= 16 && !isStormOrFire && !target.downed && target.hp > amount) {
-      if (Math.random() < (target.isPlayer ? 0.35 : 0.28)) {
+      if (Math.random() < (target.isPlayer ? 0.12 : 0.18)) {
         this.emitSoldierQuip(target, 'hurt');
       }
     }
@@ -4438,6 +4604,152 @@ export class TacticalGameEngine {
     }
   }
 
+  private isDropping(): boolean {
+    return this.dropStage === 'plane' || this.dropStage === 'freefall' || this.dropStage === 'chute';
+  }
+
+  private clearDropVisuals(): void {
+    disposeDropObject(this.dropPlane);
+    disposeDropObject(this.dropChute);
+    this.dropPlane = null;
+    this.dropChute = null;
+  }
+
+  private beginDrop(): void {
+    this.clearDropVisuals();
+    const p = this.player;
+    if (!p) {
+      this.dropStage = 'landed';
+      return;
+    }
+    const ang = Math.random() * Math.PI * 2;
+    this.dropDirX = Math.cos(ang);
+    this.dropDirZ = Math.sin(ang);
+    this.dropPlaneDist = -(this.halfWorld + 48);
+    this.dropTimer = 0;
+    this.dropStage = 'plane';
+    this.dropActionLatched = false;
+    this.dropPlane = createDropPlane();
+    this.fxGroup.add(this.dropPlane);
+    p.y = DROP_PLANE_ALT;
+    p.vy = 0;
+    p.vx = this.dropDirX * DROP_PLANE_SPEED;
+    p.vz = this.dropDirZ * DROP_PLANE_SPEED;
+    this.syncDropPlane(p);
+    this.camPitch = 1.05;
+    this.camYaw = Math.atan2(this.dropDirZ, this.dropDirX);
+    p.angle = this.camYaw;
+  }
+
+  private syncDropPlane(p: SoldierEntity): void {
+    if (!this.dropPlane) return;
+    const x = this.dropDirX * this.dropPlaneDist;
+    const z = this.dropDirZ * this.dropPlaneDist;
+    this.dropPlane.position.set(x, DROP_PLANE_ALT, z);
+    this.dropPlane.rotation.y = -Math.atan2(this.dropDirZ, this.dropDirX);
+    if (this.dropStage === 'plane') {
+      p.x = x;
+      p.z = z;
+      p.y = DROP_PLANE_ALT;
+    }
+  }
+
+  private tryDropAction(): void {
+    const p = this.player;
+    if (!p || !this.isDropping()) return;
+    if (this.dropStage === 'plane') {
+      this.dropStage = 'freefall';
+      p.vy = -2.5;
+      p.vx = this.dropDirX * DROP_PLANE_SPEED * 0.55;
+      p.vz = this.dropDirZ * DROP_PLANE_SPEED * 0.55;
+      this.showToast('VOLNÝ PÁD · WASD ŘÍDÍ SMĚR · MEZERNÍK OTEVŘE PADÁK');
+      return;
+    }
+    if (this.dropStage === 'freefall' && p.y >= DROP_CHUTE_MIN_ALT) {
+      this.deployChute(p);
+    }
+  }
+
+  private deployChute(p: SoldierEntity): void {
+    if (this.dropStage !== 'freefall') return;
+    this.dropStage = 'chute';
+    if (!this.dropChute) {
+      this.dropChute = createParachute();
+      this.fxGroup.add(this.dropChute);
+    }
+    this.camPitch = 0.42;
+    this.showToast('PADÁK OTEVŘENÝ · WASD NA PŘISTÁNÍ');
+  }
+
+  private updateDrop(dt: number, screenX: number, screenY: number): void {
+    const p = this.player;
+    if (!p) return;
+    this.dropTimer += dt;
+    p.angle = this.camYaw;
+    p.targetAngle = p.angle;
+
+    if (this.dropPlane) {
+      this.dropPlaneDist += DROP_PLANE_SPEED * dt;
+      this.syncDropPlane(p);
+      if (this.dropPlaneDist > this.halfWorld + 70) {
+        disposeDropObject(this.dropPlane);
+        this.dropPlane = null;
+      }
+    }
+
+    if (this.dropStage === 'plane') {
+      if (this.dropTimer >= DROP_AUTO_JUMP_SEC) this.tryDropAction();
+      return;
+    }
+
+    const steer = moveInputToWorldXZ(screenX, screenY, this.camYaw);
+    const motion = { x: p.x, y: p.y, z: p.z, vx: p.vx, vy: p.vy, vz: p.vz };
+    if (this.dropStage === 'freefall') {
+      stepFreefall(motion, dt, steer.x, steer.z);
+      if (motion.y <= DROP_CHUTE_AUTO_ALT) this.deployChute(p);
+    } else if (this.dropStage === 'chute') {
+      stepChute(motion, dt, steer.x, steer.z);
+    }
+    p.x = clamp(motion.x, -this.halfWorld + 2, this.halfWorld - 2);
+    p.y = motion.y;
+    p.z = clamp(motion.z, -this.halfWorld + 2, this.halfWorld - 2);
+    p.vx = motion.vx;
+    p.vy = motion.vy;
+    p.vz = motion.vz;
+
+    if (this.dropChute) {
+      this.dropChute.visible = this.dropStage === 'chute';
+      this.dropChute.position.set(p.x, p.y + 0.2, p.z);
+      this.dropChute.rotation.y = -p.angle;
+    }
+
+    if (p.y <= 0.05) this.landFromDrop(p);
+  }
+
+  private landFromDrop(p: SoldierEntity): void {
+    let landX = p.x;
+    let landZ = p.z;
+    const zoneDist = dist2D(landX, landZ, this.zone.x, this.zone.z);
+    if (zoneDist > this.zone.r - 4) {
+      const pull = Math.max(0, this.zone.r - 8) / Math.max(zoneDist, 0.001);
+      landX = this.zone.x + (landX - this.zone.x) * pull;
+      landZ = this.zone.z + (landZ - this.zone.z) * pull;
+    }
+    const spot = this.findFreeSpotNear(landX, landZ, 4.5);
+    p.x = spot.x;
+    p.z = spot.z;
+    p.y = 0;
+    p.vx = 0;
+    p.vy = 0;
+    p.vz = 0;
+    this.dropStage = 'landed';
+    this.clearDropVisuals();
+    this.matchStartTime = this.elapsedTime;
+    this.camPitch = AIM_CAMERA_CONFIG.defaultPitchRad;
+    this.showToast('PŘISTÁL JSI · LOOT A STŘELBA');
+    this.hudDirty = true;
+  }
+
   // =========================================================================
   // TACTICAL AI (4 DISTINCT POLICIES + ATTACK TOKEN POOL + REVIVE)
   // =========================================================================
@@ -4538,7 +4850,7 @@ export class TacticalGameEngine {
       ) {
         if (targetingPlayer) attackTokens.remaining--;
         this.fireWeapon(s);
-        if (Math.random() < dt * 0.35) {
+        if (Math.random() < dt * 0.08) {
           this.emitSoldierQuip(s, 'taunt');
         }
       }
@@ -4741,7 +5053,6 @@ export class TacticalGameEngine {
       l.bundle.iconGroup.position.y = 0.65 + bob;
       l.bundle.iconGroup.rotation.y += dt * 1.4;
       l.bundle.label.position.y = 1.55 + bob;
-      l.bundle.beaconMat.uniforms.uTime.value = this.elapsedTime;
     }
   }
 
@@ -4784,33 +5095,35 @@ export class TacticalGameEngine {
     this.explosionsThisFrame = 0;
     this.flushPendingExplosions();
 
-    // 1. Storm Zone Shrinking (slow, deliberate tactical pace)
-    this.zone.timer -= dt;
-    if (!this.zone.shrinking) {
-      if (this.zone.timer <= 0) {
-        this.zone.shrinking = true;
-        this.zone.timer = 38;
-        this.audio.playZoneWarn();
-        this.audio.playQuip('zone', true);
-        this.showToast('BOUŘE SE ZAVÍRÁ TY PIČO — UTEČ!');
+    // 1. Storm Zone Shrinking (slow, deliberate tactical pace). Clock waits until the drop lands.
+    if (!this.isDropping()) {
+      this.zone.timer -= dt;
+      if (!this.zone.shrinking) {
+        if (this.zone.timer <= 0) {
+          this.zone.shrinking = true;
+          this.zone.timer = 38;
+          this.audio.playZoneWarn();
+          this.audio.playQuip('zone');
+          this.showToast('BOUŘE SE ZAVÍRÁ TY PIČO — UTEČ!');
+        }
+      } else {
+        const shrinkSpeed = (this.zone.startR - this.zone.targetR) / 38;
+        this.zone.r = Math.max(this.zone.targetR, this.zone.r - shrinkSpeed * dt);
+        this.zone.x = lerp(this.zone.x, this.zone.targetX, dt * 0.075);
+        this.zone.z = lerp(this.zone.z, this.zone.targetZ, dt * 0.075);
+        if (this.zone.timer <= 0) {
+          this.zone.shrinking = false;
+          this.zone.phase++;
+          this.zone.startR = this.zone.r;
+          this.zone.targetR = Math.max(7, this.zone.r * 0.58);
+          this.zone.targetX = clamp(this.zone.x + (Math.random() - 0.5) * 14, -this.halfWorld + 16, this.halfWorld - 16);
+          this.zone.targetZ = clamp(this.zone.z + (Math.random() - 0.5) * 14, -this.halfWorld + 16, this.halfWorld - 16);
+          this.zone.timer = 36;
+          this.zone.dps = Math.min(13, 3.8 + this.zone.phase * 1.8);
+        }
       }
-    } else {
-      const shrinkSpeed = (this.zone.startR - this.zone.targetR) / 38;
-      this.zone.r = Math.max(this.zone.targetR, this.zone.r - shrinkSpeed * dt);
-      this.zone.x = lerp(this.zone.x, this.zone.targetX, dt * 0.075);
-      this.zone.z = lerp(this.zone.z, this.zone.targetZ, dt * 0.075);
-      if (this.zone.timer <= 0) {
-        this.zone.shrinking = false;
-        this.zone.phase++;
-        this.zone.startR = this.zone.r;
-        this.zone.targetR = Math.max(7, this.zone.r * 0.58);
-        this.zone.targetX = clamp(this.zone.x + (Math.random() - 0.5) * 14, -this.halfWorld + 16, this.halfWorld - 16);
-        this.zone.targetZ = clamp(this.zone.z + (Math.random() - 0.5) * 14, -this.halfWorld + 16, this.halfWorld - 16);
-        this.zone.timer = 36;
-        this.zone.dps = Math.min(13, 3.8 + this.zone.phase * 1.8);
-      }
+      this.updateStormLightning(dt);
     }
-    this.updateStormLightning(dt);
 
     // 2. Player input — lossless carry aim (touch drag + pointer-lock mouse)
     //    and camera-relative movement (floating left joystick with 16% deadzone / WASD).
@@ -4821,7 +5134,7 @@ export class TacticalGameEngine {
       if (this.aimCarry.carryYaw !== 0 || this.aimCarry.carryPitch !== 0) {
         const stepped = stepAimCarry(this.aimCarry, this.camYaw, this.camPitch, dt);
         this.camYaw = normalizeAngle(stepped.yaw);
-        this.camPitch = ISO_CAMERA_PITCH;
+        this.camPitch = stepped.pitch;
       }
       p.angle = this.camYaw;
       p.targetAngle = p.angle;
@@ -4847,6 +5160,14 @@ export class TacticalGameEngine {
         moveMag = dz.mag;
       }
 
+      if (this.isDropping()) {
+        this.updateDrop(dt, screenX, screenY);
+        const click = (!this.isTouchDevice && this.mouse.down) || this.hudFireHeld || this.rightTapFireTimer > 0;
+        if (click && !this.dropActionLatched) this.tryDropAction();
+        this.dropActionLatched = click;
+        this.mouseWasDown = this.mouse.down;
+        this.aimLockActive = false;
+      } else {
       const backPedalMult = screenY < -0.25 ? 0.84 : 1.0;
       const abilitySpeedMult = p.abilityTimer > 0 && p.classKey === 'tank' ? 1.35 : 1.0;
       const stimSpeedMult = p.stimTimer > 0 ? 1.15 : 1.0;
@@ -4887,6 +5208,7 @@ export class TacticalGameEngine {
       } else {
         this.aimLockActive = false;
       }
+      }
     } else {
       this.aimLockActive = false;
     }
@@ -4904,6 +5226,11 @@ export class TacticalGameEngine {
           s.rig.bodyPivot.rotation.z = lerp(Math.PI / 2, 0, s.koTimer / 0.5);
           s.rig.bodyPivot.position.y = lerp(-0.32, 0, s.koTimer / 0.5);
         }
+        continue;
+      }
+
+      if (this.isDropping()) {
+        this.syncSoldierRigPose(s, dt);
         continue;
       }
 
@@ -5036,6 +5363,7 @@ export class TacticalGameEngine {
         for (const l of this.loots) {
           if (l.collected) continue;
           if (distSq2D(s.x, s.z, l.x, l.z) < 2.85 * 2.85) {
+            if (s.isPlayer && !this.isLootVisibleToPlayer(l)) continue;
             if (l.type === 'weapon' && l.weaponKey) {
               if (s.isPlayer) {
                 const owned = s.slots.find((sl) => sl.weaponKey === l.weaponKey);
@@ -5067,7 +5395,7 @@ export class TacticalGameEngine {
                 l.collected = true;
                 this.worldGroup.remove(l.bundle.group);
                 this.audio.playPickup(true);
-                this.showToast(`SILNĚJŠÍ BATERKA · ${FLASHLIGHTS[s.flashlightLevel].range} m`);
+                this.showToast(`SILNĚJŠÍ BATERKA · ÚROVEŇ ${s.flashlightLevel}`);
                 this.hudDirty = true;
               }
             } else if (l.type === 'supply') {
@@ -5174,10 +5502,17 @@ export class TacticalGameEngine {
       b.prevX = b.x;
       b.prevY = b.y;
       b.prevZ = b.z;
+      const grav = b.isMolotov ? 14 : b.isFlame ? 1.6 : b.isRocket ? 3.2 : 9.81;
+      const drag = b.isFlame ? 2.4 : b.isRocket ? 0.12 : b.isMolotov ? 0.35 : 0.045;
+      const dampVel = Math.exp(-drag * dt);
+      b.vx *= dampVel;
+      b.vz *= dampVel;
+      b.vy = b.vy * dampVel - grav * dt;
       b.x += b.vx * dt;
-      if (b.isMolotov) b.vy -= 14 * dt;
       b.y += b.vy * dt;
       b.z += b.vz * dt;
+      b.angle = Math.atan2(b.vz, b.vx);
+      b.elev = Math.atan2(b.vy, Math.hypot(b.vx, b.vz));
       b.life -= dt;
 
       if (b.isRocket) {
@@ -5188,21 +5523,27 @@ export class TacticalGameEngine {
 
       let remove =
         b.life <= 0 ||
-        b.y < (b.isMolotov ? 0.12 : -0.5) ||
-        b.y > 28 ||
+        b.y < (b.isMolotov ? 0.12 : 0.04) ||
+        b.y > 48 ||
         Math.abs(b.x) > this.halfWorld ||
         Math.abs(b.z) > this.halfWorld;
       let rocketDetonate = b.isRocket && remove;
+      if (remove && b.y < 0.2 && !b.isMolotov && !b.isFlame) {
+        b.y = 0.08;
+        for (let k = 0; k < 3; k++) {
+          this.spawnParticle(b.x, 0.1, b.z, (Math.random() - 0.5) * 2, 1.2, (Math.random() - 0.5) * 2, 0.28, 0.7, '#c4b49a', 6);
+        }
+      }
       const owner = this.soldiers.find((u) => u.id === b.ownerId) ?? null;
 
       if (!remove) {
-        const hit = raycastObstaclesXZ(b.prevX, b.prevZ, b.x, b.z, this.obstacles, false);
-        // Height-aware: bullets clear cover shorter than the flight height.
-        if (hit && Math.min(b.prevY, b.y) <= hit.obs.h + 0.12) {
+        const hit = raycastObstaclesFlight(b.prevX, b.prevZ, b.prevY, b.x, b.z, b.y, this.obstacles);
+        // Height-aware: bullets clear cover shorter than the flight height, including broken chunks.
+        if (hit) {
           remove = true;
           b.x = hit.x;
           b.z = hit.z;
-          b.y = Math.min(b.y, hit.obs.h + 0.05);
+          b.y = hit.y;
           if (b.isRocket) {
             rocketDetonate = true;
           } else {
@@ -5214,7 +5555,7 @@ export class TacticalGameEngine {
               this.spawnParticle(hit.x, b.y, hit.z, Math.cos(a) * sp, 1.5 + Math.random() * 3.5, Math.sin(a) * sp, 0.22, 0.85, '#ffe082', 12);
             }
             const chipMult = hit.obs.type === 'crate' ? 1.1 : hit.obs.type === 'barrier' ? 0.72 : 0.32;
-            this.damageObstacle(hit.obs, b.dmg * b.structDmgMult * chipMult, hit.x, hit.z, owner);
+            this.damageObstacle(hit.obs, b.dmg * b.structDmgMult * chipMult, hit.x, hit.z, owner, false, hit.y);
           }
         }
       }
@@ -5222,8 +5563,23 @@ export class TacticalGameEngine {
       if (!remove) {
         for (const s of this.soldiers) {
           if (!s.alive || s.teamId === b.teamId) continue;
-          const hitPad = 0;
-          if (bulletHitsSoldierCapsule(b.x, b.y, b.z, s.x, s.z, s.radius + hitPad)) {
+          const swept = bulletSegmentHitsSoldierCapsule(
+            b.prevX,
+            b.prevY,
+            b.prevZ,
+            b.x,
+            b.y,
+            b.z,
+            s.x,
+            s.z,
+            s.radius,
+            b.isFlame ? 0.16 : 0.08,
+            s.y,
+          );
+          if (swept) {
+            b.x = swept.x;
+            b.y = swept.y;
+            b.z = swept.z;
             remove = true;
             if (b.isRocket) {
               rocketDetonate = true;
@@ -5253,14 +5609,22 @@ export class TacticalGameEngine {
         _mat4.makeScale(0, 0, 0);
         this.tracerInst.setMatrixAt(i, _mat4);
       } else {
-        _pos.set(b.x, b.y, b.z);
+        const spdNow = Math.hypot(b.vx, b.vy, b.vz);
+        const streak = b.isRocket ? 1.8 : b.isFlame ? 0.5 : clamp(spdNow * 0.07, 2.4, 5.6);
+        const back = streak * 0.42;
+        const invSpd = spdNow > 0.001 ? 1 / spdNow : 0;
+        _pos.set(b.x - b.vx * invSpd * back, b.y - b.vy * invSpd * back, b.z - b.vz * invSpd * back);
         // Tracer points along flight: yaw around Y, then pitch around local Z/X.
         _euler.set(0, -b.angle, b.elev);
         _quat.setFromEuler(_euler);
-        _scale.set(b.isRocket ? 1.7 : 1.0, b.isRocket ? 3.0 : 1.0, b.isRocket ? 3.0 : 1.0);
+        const distCam = this.player
+          ? Math.hypot(b.x - this.player.x, b.y - (this.player.y + 1.45), b.z - this.player.z)
+          : 8;
+        const thick = b.isRocket ? 1.8 : b.isFlame ? 2.4 : clamp(1.7 + distCam * 0.07, 1.7, 4.4);
+        _scale.set(streak, thick, thick);
         _mat4.compose(_pos, _quat, _scale);
         this.tracerInst.setMatrixAt(i, _mat4);
-        this.tracerInst.setColorAt(i, _color.set(b.colorHex));
+        this.tracerInst.setColorAt(i, _color.set(b.isRocket || b.isFlame ? b.colorHex : '#fff6d8'));
       }
     }
     this.tracerInst.instanceMatrix.needsUpdate = true;
@@ -5375,30 +5739,10 @@ export class TacticalGameEngine {
       }
     }
 
-    const pl = this.player;
-    const plVis = this.getPlayerVisionParams();
-
     for (const l of this.loots) {
       if (l.collected) continue;
-      // Only reveal loot within close personal radius or flashlight cone at night (always visible in day mode)
-      if (pl && pl.alive && plVis) {
-        l.bundle.group.visible =
-          this.selectedTimeOfDay === 'day' ||
-          l.type === 'supply' ||
-          isPointVisibleInDarkness({
-            ox: pl.x,
-            oz: pl.z,
-            aimAngle: pl.angle,
-            tx: l.x,
-            tz: l.z,
-            nearRadius: plVis.nearRadius + 1.35,
-            coneRange: plVis.visRange,
-            halfConeAngle: plVis.halfCone + 0.06,
-            peripheralPad: plVis.halfCone * 0.32,
-            obstacles: this.obstacles,
-            uavActive: false,
-          });
-      }
+      // Hide loot unless the player has line of sight (and, at night, is within their lit vision).
+      l.bundle.group.visible = this.isLootVisibleToPlayer(l);
       if (!l.bundle.group.visible) continue;
       l.phase += dt * 3.0;
       const bob = Math.sin(l.phase) * 0.14;
@@ -5406,10 +5750,12 @@ export class TacticalGameEngine {
       l.bundle.iconGroup.rotation.y += dt * 1.4;
       // Label is a Sprite (camera-facing) — bob with the loot, never spin with the icon.
       l.bundle.label.position.y = 1.55 + bob;
+      // FPS puts the camera close to loot, so keep world labels from covering the view.
+      const labelDist = this.player ? dist2D(l.x, l.z, this.player.x, this.player.z) : 8;
+      const labelScale = clamp(0.28 + labelDist * 0.045, 0.48, 1.15);
+      l.bundle.label.scale.set(labelScale, labelScale * 0.25, 1);
       const labelMat = l.bundle.label.material as THREE.SpriteMaterial;
       labelMat.opacity = l === this.nearbyPickup ? 1 : 0.92;
-      l.bundle.beaconMat.uniforms.uTime.value = this.elapsedTime;
-      l.bundle.beaconMat.uniforms.uHighlight.value = l === this.nearbyPickup ? 1 : 0;
     }
 
     // Visual damage readability on destructible cover: emit occasional smoke/sparks below 45% HP
@@ -5461,7 +5807,7 @@ export class TacticalGameEngine {
 
   private syncSoldierRigPose(s: SoldierEntity, dt: number): void {
     const rig = s.rig;
-    rig.root.position.set(s.x, 0, s.z);
+    rig.root.position.set(s.x, s.y, s.z);
 
     // Early-out visibility culling for 60 FPS: skip skinning/animation updates on enemies hidden in darkness
     if (!s.isPlayer && s.teamId !== 0 && this.player && this.phase === 'playing') {
@@ -5473,7 +5819,7 @@ export class TacticalGameEngine {
         return;
       }
     } else {
-      rig.root.visible = true;
+      rig.root.visible = !(s.isPlayer && this.phase !== 'title');
     }
     // Quaternius bodyPivot already has +90° face-fix (+Z → +X); keep facing on the outer yaw only.
     const faceBase = rig.quaternius ? Math.PI / 2 : 0;
@@ -5549,7 +5895,7 @@ export class TacticalGameEngine {
         rig.root.visible = this.isEnemyVisibleToPlayer(s);
       }
     } else {
-      rig.root.visible = true;
+      rig.root.visible = !(s.isPlayer && this.phase !== 'title');
     }
 
     // Floating HP bar billboard (parent may be inside the spinning arena)
@@ -5852,7 +6198,18 @@ export class TacticalGameEngine {
     }
   }
 
+  /** Title keeps the camera on the lobby stage; matches parent it to the world so the viewmodel draws. */
+  private syncCameraParent(): void {
+    const host = this.phase === 'title' ? this.titleStage : this.scene;
+    if (this.camera.parent !== host) host.add(this.camera);
+  }
+
   private updateVisualShadersAndCamera(dt: number): void {
+    this.syncCameraParent();
+    if (this.phase !== 'title') {
+      this.titleAnchor.visible = false;
+      this.titleWeaponAnchor.visible = false;
+    }
     const p = this.player;
     // Never glue the player to screen-up — character must visibly yaw with aim.
     // Follow-cam + mesh rotation from `s.angle` handles both touch and desktop.
@@ -5865,7 +6222,7 @@ export class TacticalGameEngine {
     const isLobbyDay = isLobby && isDay;
     const isLobbyNight = isLobby && !isDay;
     // Disable global IBL in night match so ONLY player aura & flashlight illuminate; keep IBL in daytime match & lobby
-    const desiredEnv = this.desiredEnvironment(isPlayingDay || isLobby);
+    const desiredEnv = this.desiredEnvironment(isPlayingDay || isLobby || this.isDropping());
     if (this.scene.environment !== desiredEnv) {
       this.scene.environment = desiredEnv;
     }
@@ -5874,14 +6231,18 @@ export class TacticalGameEngine {
     }
 
     // Sky & fog color/density: bright daylight in day match, moody night in night lobby, pitch-dark in night match
-    const targetSkyHex = isPlayingDay
-      ? 0x6f8fa8
+    const dropNight = this.isDropping() && this.phase !== 'title' && !isDay;
+      const targetSkyHex = isPlayingDay
+      ? 0x8d969c
       : isLobbyDay
         ? 0x63839c
-        : isLobbyNight
+        : isLobbyNight || dropNight
           ? 0x142030
           : 0x020509;
     this.tmpSkyColor.setHex(targetSkyHex);
+    this.skyDome?.setMood(isPlayingDay || isLobbyDay, isLobby || dropNight);
+    this.skyDome?.follow(this.camera);
+    this.postFx?.setQuality(this.qualityLevel, this.phase !== 'title');
     const skyLerp = 1 - Math.exp(-5 * dt);
     if (this.scene.background instanceof THREE.Color) {
       this.scene.background.lerp(this.tmpSkyColor, skyLerp);
@@ -5891,20 +6252,21 @@ export class TacticalGameEngine {
       const svinov = this.selectedMap === 'svinov';
       const targetFogDensity = isPlayingDay
         ? svinov
-          ? 0.0045
-          : 0.006
+          ? 0.0055
+          : 0.0092
         : isLobbyDay
           ? svinov
             ? 0.0038
             : 0.005
-          : isLobbyNight
+          : isLobbyNight || dropNight
             ? svinov
               ? 0.0055
               : 0.0075
             : svinov
               ? 0.015
               : 0.024;
-      this.scene.fog.density = damp(this.scene.fog.density, targetFogDensity * this.qualityFogScale(), 5, dt);
+      const dropFog = this.isDropping() ? 0.42 : 1;
+      this.scene.fog.density = damp(this.scene.fog.density, targetFogDensity * this.qualityFogScale() * dropFog, 5, dt);
     }
 
     // Atmosphere lighting balance: full daylight in day match, day/night lobby preview, pitch-dark in night match
@@ -5913,9 +6275,10 @@ export class TacticalGameEngine {
     this.keyLight.color.setHex(isPlayingDay || isLobbyDay ? 0xfff3dd : 0x9bc0ea);
     this.rimLight.color.setHex(isPlayingDay || isLobbyDay ? 0x9ec5e8 : 0x5c8dc4);
 
-    const targetHemi = isPlayingDay ? 1.05 : isLobbyDay ? 0.95 : isLobbyNight ? 0.44 : 0.045;
-    const targetKey = isPlayingDay ? 1.85 : isLobbyDay ? 1.65 : isLobbyNight ? 0.68 : 0.065;
-    const targetRim = isPlayingDay ? 0.55 : isLobbyDay ? 0.48 : isLobbyNight ? 0.30 : 0.04;
+    const dropLit = this.isDropping() && this.phase !== 'title';
+    const targetHemi = isPlayingDay ? 0.72 : isLobbyDay ? 0.78 : isLobbyNight ? 0.44 : dropLit ? 0.34 : 0.045;
+    const targetKey = isPlayingDay ? 1.22 : isLobbyDay ? 1.28 : isLobbyNight ? 0.68 : dropLit ? 0.42 : 0.065;
+    const targetRim = isPlayingDay ? 0.28 : isLobbyDay ? 0.32 : isLobbyNight ? 0.30 : dropLit ? 0.16 : 0.04;
     this.hemiLight.intensity = damp(this.hemiLight.intensity, targetHemi, 5, dt);
     this.keyLight.intensity = damp(this.keyLight.intensity, targetKey, 5, dt);
     this.rimLight.intensity = damp(this.rimLight.intensity, targetRim, 5, dt);
@@ -5927,7 +6290,7 @@ export class TacticalGameEngine {
     this.wetGroundUniforms.uStormRadius.value = this.zone.r;
     this.wetGroundUniforms.uDarknessStrength.value = damp(
       this.wetGroundUniforms.uDarknessStrength.value,
-      isPlayingNight ? 1.0 : 0.0,
+      isPlayingNight && !this.isDropping() ? 1.0 : 0.0,
       6,
       dt,
     );
@@ -5935,7 +6298,7 @@ export class TacticalGameEngine {
     this.wetGroundUniforms.uNearRadius.value = this.NEAR_VISION_RADIUS;
     this.wetGroundUniforms.uWetBoost.value = damp(
       this.wetGroundUniforms.uWetBoost.value,
-      this.selectedMap === 'svinov' ? 1.85 : 1.0,
+      this.selectedMap === 'svinov' ? 1.35 : 0.72,
       4,
       dt,
     );
@@ -5943,8 +6306,8 @@ export class TacticalGameEngine {
       this.groundMat.roughness = damp(this.groundMat.roughness, isPlayingDay || isLobbyDay ? 0.42 : 0.55, 4, dt);
       this.groundMat.metalness = damp(this.groundMat.metalness, 0.28, 4, dt);
     } else {
-      this.groundMat.roughness = damp(this.groundMat.roughness, 0.92, 4, dt);
-      this.groundMat.metalness = damp(this.groundMat.metalness, 0.14, 4, dt);
+      this.groundMat.roughness = damp(this.groundMat.roughness, isPlayingDay ? 0.66 : 0.74, 4, dt);
+      this.groundMat.metalness = damp(this.groundMat.metalness, isPlayingDay ? 0.06 : 0.1, 4, dt);
     }
     this.stormWallMat.uniforms.uTime.value = this.elapsedTime;
 
@@ -6011,15 +6374,17 @@ export class TacticalGameEngine {
         this.flashlightSpot.distance = spotReach;
         this.flashlightSpot.shadow.camera.far = Math.max(24, visRange * 1.25);
         this.flashlightSpot.intensity = isPlayingNight ? FLASHLIGHTS[p.flashlightLevel].intensity : 45;
+        const flashReach = visRange * 0.58;
+        const flashElev = -this.camPitch;
         this.flashlightSpot.position.set(
-          p.x + Math.cos(p.angle) * 0.46,
-          1.54,
-          p.z + Math.sin(p.angle) * 0.46,
+          p.x + Math.cos(p.angle) * 0.28,
+          p.y + (p.downed ? FPS_DOWNED_EYE : FPS_EYE_HEIGHT) - 0.08,
+          p.z + Math.sin(p.angle) * 0.28,
         );
         this.flashlightSpot.target.position.set(
-          p.x + Math.cos(p.angle) * (visRange * 0.58),
-          0.55,
-          p.z + Math.sin(p.angle) * (visRange * 0.58),
+          p.x + Math.cos(p.angle) * Math.cos(flashElev) * flashReach,
+          p.y + (p.downed ? FPS_DOWNED_EYE : FPS_EYE_HEIGHT) + Math.sin(flashElev) * flashReach,
+          p.z + Math.sin(p.angle) * Math.cos(flashElev) * flashReach,
         );
         this.flashlightSpot.target.updateMatrixWorld();
 
@@ -6028,7 +6393,7 @@ export class TacticalGameEngine {
         this.playerNearLight.distance = vis.nearRadius * 2.15;
         this.playerNearLight.decay = 1.45;
         this.playerNearLight.intensity = isPlayingNight ? 8.5 : 5.0;
-        this.playerNearLight.position.set(p.x, 2.55, p.z);
+        this.playerNearLight.position.set(p.x, p.y + 2.55, p.z);
       }
 
       // Raytraced weapon range arc + center sightline + impact/target reticle
@@ -6163,6 +6528,10 @@ export class TacticalGameEngine {
           this.weaponAimLine.visible = false;
           this.weaponRangeMarker.visible = false;
         }
+        // First-person aim is the HUD crosshair; keep the ground cone off the eye view.
+        this.weaponRangeArc.visible = false;
+        this.weaponAimLine.visible = false;
+        this.weaponRangeMarker.visible = false;
       } else {
         this.weaponRangeArc.visible = false;
         this.weaponAimLine.visible = false;
@@ -6229,10 +6598,12 @@ export class TacticalGameEngine {
 
     // Camera choreography:
     // - Title: atmospheric orbit / map preview
-    // - Match: PUBG-style 3rd-person orbit behind the player (yaw + pitch).
+    // - Match: first-person eye camera (yaw + pitch).
     const rect = this.mountEl.getBoundingClientRect();
     const aspect = Math.max(0.45, (rect.width || 1) / Math.max(1, rect.height || 1));
     const portraitPad = aspect < 1 ? clamp(1.32 / aspect, 1.0, 1.48) : 1.0;
+
+    if (this.phase === 'title') this.viewmodel.root.visible = false;
 
     if (this.phase === 'title' && (this.titleStep === 'map' || this.titleStep === 'mode')) {
       if (this.mapPreviewAutoSpin) {
@@ -6300,41 +6671,47 @@ export class TacticalGameEngine {
       this.camera.position.set(px, py, pz);
       this.camera.lookAt(this.camFocusX, lookY, this.camFocusZ);
     } else if (p) {
-      // Low third-person pitch; yaw is driven by mouse/touch look so the world orbits the player
-      // while the player always faces screen-up (forward).
-      this.camPitch = ISO_CAMERA_PITCH;
-
-      const camDist = ISO_CAMERA_DIST * (aspect < 1 ? 1.12 : 1.0);
-
-      const shakeAmt = this.trauma * this.trauma * 0.55;
+      const shakeAmt = this.trauma * this.trauma * 0.42;
       const sx = (Math.random() - 0.5) * shakeAmt;
-      const sy = (Math.random() - 0.5) * shakeAmt * 0.55;
+      const sy = (Math.random() - 0.5) * shakeAmt * 0.45;
       const sz = (Math.random() - 0.5) * shakeAmt;
-
-      const focusY = 1.15;
-      this.camFocusX = damp(this.camFocusX, p.x, 11, dt);
-      this.camFocusZ = damp(this.camFocusZ, p.z, 11, dt);
-
-      // Slight look-ahead along the aim direction keeps targets/action readable in iso view.
-      const lookLead = p.alive && !p.downed ? 1 : 0;
-      const lookX = this.camFocusX + Math.cos(p.angle) * lookLead;
-      const lookZ = this.camFocusZ + Math.sin(p.angle) * lookLead;
-
-      const pose = thirdPersonOrbitPose(
-        lookX,
-        focusY,
-        lookZ,
-        this.camYaw,
-        this.camPitch,
-        camDist,
-        0,
-        0,
-        0.55,
-      );
-      const safeCamY = Math.max(1.8, pose.camY);
-      this.camera.position.set(pose.camX + sx, safeCamY + sy, pose.camZ + sz);
-      this.camera.lookAt(pose.lookX + sx * 0.2, pose.lookY + sy * 0.15, pose.lookZ + sz * 0.2);
-
+      const speed = Math.hypot(p.vx, p.vz);
+      const bob = p.downed ? 0 : Math.sin(p.walkDist * 2.6) * 0.028 * clamp(speed / 7, 0, 1);
+      const eye = (p.downed ? FPS_DOWNED_EYE : FPS_EYE_HEIGHT) + bob;
+      this.camFocusX = p.x;
+      this.camFocusZ = p.z;
+      if (this.dropStage === 'plane') {
+        const sideX = -this.dropDirZ;
+        const sideZ = this.dropDirX;
+        this.camera.position.set(
+          p.x - this.dropDirX * 11 + sideX * 2.4 + sx,
+          p.y + 3.6 + sy,
+          p.z - this.dropDirZ * 11 + sideZ * 2.4 + sz,
+        );
+      } else {
+        this.camera.position.set(p.x + sx, p.y + eye + sy, p.z + sz);
+      }
+      this.camera.rotation.order = 'YXZ';
+      // Yaw 0 faces +X; Three.js cameras look down -Z.
+      this.camera.rotation.y = -this.camYaw - Math.PI / 2;
+      this.camera.rotation.x = -this.camPitch;
+      this.camera.rotation.z = 0;
+      if (this.camera.fov !== FPS_CAMERA_FOV || this.camera.near !== FPS_CAMERA_NEAR) {
+        this.camera.fov = FPS_CAMERA_FOV;
+        this.camera.near = FPS_CAMERA_NEAR;
+        this.camera.updateProjectionMatrix();
+      }
+      const weaponKey = p.slots[p.activeSlot].weaponKey;
+      this.viewmodel.setWeapon(weaponKey);
+      this.viewmodel.update(dt, {
+        visible: (this.phase === 'playing' || this.phase === 'paused') && !this.isDropping(),
+        moving: clamp(speed / 7, 0, 1),
+        reloading: p.reloading,
+        pitch: this.camPitch,
+        muzzleHot: p.muzzleTimer > 0,
+      });
+    } else {
+      this.viewmodel.root.visible = false;
     }
 
     // Shadow frustum: keep keyLight completely static in lobby so DOV shadows never swim/jitter!
@@ -6758,7 +7135,7 @@ export class TacticalGameEngine {
       };
     }
 
-    const inStorm = !!p && p.alive && dist2D(p.x, p.z, this.zone.x, this.zone.z) > this.zone.r;
+    const inStorm = !!p && p.alive && !this.isDropping() && dist2D(p.x, p.z, this.zone.x, this.zone.z) > this.zone.r;
 
     // Off-screen tactical edge markers (downed allies, Kontraband drops, safe zone when in storm)
     const offscreenMarkers: OffscreenMarkerHud[] = [];
@@ -6879,6 +7256,9 @@ export class TacticalGameEngine {
       mapKey: this.selectedMap,
       timeOfDay: this.selectedTimeOfDay,
       flashlightLevel: p?.flashlightLevel ?? 1,
+      dropStage: this.dropStage,
+      dropAlt: p ? Math.max(0, Math.round(p.y)) : 0,
+      lookYaw: this.camYaw,
       aimLock: this.aimLockActive,
       kills: this.kills,
       damage: this.damageDealt,
@@ -6918,6 +7298,7 @@ export class TacticalGameEngine {
     this.leftStick.knobY = 0;
 
     resetTouchLook(this.lookTouch);
+    resetTouchLook(this.hudFireAimTouch);
     resetAimCarry(this.aimCarry);
     resetMouseDeadzone(this.mouseDeadzone);
     this.hudFireHeld = false;
@@ -6930,6 +7311,9 @@ export class TacticalGameEngine {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
+    const draw = new THREE.Vector2();
+    this.renderer.getDrawingBufferSize(draw);
+    this.postFx?.resize(draw.x || w, draw.y || h);
     if (this.titleBgTarget && this.titleBackdropMat) {
       const size = new THREE.Vector2();
       this.renderer.getDrawingBufferSize(size);
@@ -6978,7 +7362,11 @@ export class TacticalGameEngine {
         this.startReload(this.player);
       } else if (e.code === 'KeyF' || e.code === 'Space') {
         e.preventDefault();
-        this.triggerAbility();
+        if (this.isDropping()) {
+          if (!e.repeat) this.tryDropAction();
+        } else {
+          this.triggerAbility();
+        }
       } else if (e.code === 'KeyG' && !e.repeat) {
         if (this.player.grenades > 0) {
           this.desktopGrenadeHeld = true;

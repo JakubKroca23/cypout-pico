@@ -37,7 +37,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
         </div>
         <div className="flex justify-between">
           <span className="text-slate-400">Pohyb · míření</span>
-          <span className="text-slate-100">WASD · myš</span>
+          <span className="text-slate-100">WASD · myš, pohled 1st person</span>
         </div>
         <div className="flex justify-between">
           <span className="text-slate-400">Střelba</span>
@@ -46,6 +46,10 @@ export const PauseModal: React.FC<PauseModalProps> = ({
         <div className="flex justify-between">
           <span className="text-slate-400">Zbraň · sebrat · přebít</span>
           <span className="text-slate-100">Q · E · R</span>
+        </div>
+        <div className="flex justify-between">
+          <span className="text-slate-400">Výskok · padák</span>
+          <span className="text-slate-100">mezerník · klik</span>
         </div>
         <div className="flex justify-between">
           <span className="text-slate-400">Schopnost · granát</span>

@@ -2,7 +2,7 @@
   "name": "ostrava-battlegrounds-pico",
   "private": true,
   "version": "0.1.0",
-  "description": "OSTRAVA!!! Battlegrounds Píčo — izometrická 3D taktická střílečka inspirovaná Ostravou, běžící v prohlížeči.",
+  "description": "OSTRAVA!!! Battlegrounds Píčo — 1st person 3D taktická střílečka inspirovaná Ostravou, běžící v prohlížeči.",
   "type": "module",
   "engines": {
     "node": ">=22"

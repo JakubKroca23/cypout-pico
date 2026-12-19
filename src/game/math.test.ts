@@ -7,6 +7,7 @@ import {
   applyTouchStickWorldYaw,
   blendAimTowardTarget,
   bulletHitsSoldierCapsule,
+  bulletSegmentHitsSoldierCapsule,
   resolveArcadeCombatAim,
   calculateDamageImpact,
   computeConeRaycastPointsXZ,
@@ -378,6 +379,15 @@ test('bulletHitsSoldierCapsule uses torso height band', () => {
   assert.equal(bulletHitsSoldierCapsule(0, 0.05, 0, 0, 0, 0.55), false);
   assert.equal(bulletHitsSoldierCapsule(0, 2.4, 0, 0, 0, 0.55), false);
   assert.equal(bulletHitsSoldierCapsule(3, 1.1, 0, 0, 0, 0.55), false);
+});
+
+test('bulletSegmentHitsSoldierCapsule catches a fast round that skips the torso point', () => {
+  // Step starts before the soldier and ends past them; neither endpoint is inside the capsule.
+  const hit = bulletSegmentHitsSoldierCapsule(-4, 1.15, 0, 4, 1.15, 0, 0, 0, 0.55, 0.09);
+  assert.ok(hit);
+  assert.ok(Math.abs(hit!.x) < 0.7);
+  assert.equal(bulletSegmentHitsSoldierCapsule(-4, 1.15, 2.4, 4, 1.15, 2.4, 0, 0, 0.55, 0.09), null);
+  assert.equal(bulletSegmentHitsSoldierCapsule(-4, 3.2, 0, 4, 3.2, 0, 0, 0, 0.55, 0.09), null);
 });
 
 test('arena pivot maps facing onto screen-up and keeps the player at the origin', () => {

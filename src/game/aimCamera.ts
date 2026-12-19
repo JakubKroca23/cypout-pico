@@ -20,10 +20,10 @@ export const AIM_CAMERA_CONFIG = {
   // 3) Display-independent sensitivity & restricted vertical pitch range
   touchYawDegPerShortSide: 156,
   mouseYawDegPerThirdWidth: 90,
-  pitchSensitivityRatio: 0.38,
-  pitchMinRad: -8 * DEG2RAD,
-  pitchMaxRad: 50 * DEG2RAD,
-  defaultPitchRad: 0.42,
+  pitchSensitivityRatio: 0.92,
+  pitchMinRad: -78 * DEG2RAD,
+  pitchMaxRad: 78 * DEG2RAD,
+  defaultPitchRad: 0,
 
   // 4) Velocity acceleration (slow = precise, fast = flick)
   accelSpeedStartPxPerSec: 280,

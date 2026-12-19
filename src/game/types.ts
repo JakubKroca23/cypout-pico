@@ -1,5 +1,8 @@
 export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
 
+/** Opening insertion: plane ride, freefall, canopy, then boots on the ground. */
+export type DropStage = 'none' | 'plane' | 'freefall' | 'chute' | 'landed';
+
 export type WeaponKey = 'fists' | 'm4a1' | 'ak74' | 'shotgun' | 'smg' | 'dmr' | 'm249' | 'rpg' | 'g18' | 'molotov' | 'flamethrower';
 
 export type ClassKey = 'assault' | 'medic' | 'tank' | 'sniper' | 'havir';
@@ -20,6 +23,24 @@ export type QualityLevel = 'low' | 'medium' | 'high';
 export type FlashlightLevel = 1 | 2 | 3;
 
 export type ObstacleType = 'container' | 'barrier' | 'crate' | 'barrel' | 'building';
+
+/** Live cover chunk left after a destructible prop fractures. */
+export interface CollisionPart {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  minY: number;
+  maxY: number;
+  hp: number;
+  alive: boolean;
+  /** Tall remaining chunks still hide enemies; rubble does not. */
+  blocksVision: boolean;
+  /** Ground cell — used to drop unsupported upper chunks. */
+  ix: number;
+  iy: number;
+  iz: number;
+}
 
 export type LootType = 'medkit' | 'armor' | 'ammo' | 'grenade' | 'weapon' | 'flashlight' | 'stim' | 'supply' | 'overcharge' | 'silencer';
 
@@ -96,6 +117,8 @@ export interface RectObstacle {
   serial: string;
   segments: [number, number, number, number][];
   corners: [number, number][];
+  /** Present after the first hit on a destructible prop. */
+  parts?: CollisionPart[];
 }
 
 export interface WeaponSlotState {
@@ -190,6 +213,10 @@ export interface HudSnapshot {
   mapKey: MapKey;
   timeOfDay: TimeOfDay;
   flashlightLevel: FlashlightLevel;
+  dropStage: DropStage;
+  dropAlt: number;
+  /** Camera yaw in radians, 0 faces +X. Used by the compass strip. */
+  lookYaw: number;
   /** Soft autofire lock — aim ray is on an enemy. */
   aimLock: boolean;
   kills: number;
@@ -288,7 +315,7 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     sound: 'rifle',
     dmg: 19,
     fireRate: 0.21,
-    speed: 40,
+    speed: 58,
     mag: 30,
     reload: 1.9,
     spreadMove: 0.08,
@@ -309,7 +336,7 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     sound: 'rifle',
     dmg: 29,
     fireRate: 0.32,
-    speed: 38,
+    speed: 54,
     mag: 24,
     reload: 2.3,
     spreadMove: 0.105,
@@ -330,7 +357,7 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     sound: 'shotgun',
     dmg: 14,
     fireRate: 0.95,
-    speed: 34,
+    speed: 44,
     mag: 6,
     reload: 2.25,
     spreadMove: 0.26,
@@ -351,7 +378,7 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     sound: 'smg',
     dmg: 11,
     fireRate: 0.115,
-    speed: 37,
+    speed: 52,
     mag: 36,
     reload: 1.45,
     spreadMove: 0.09,
@@ -373,7 +400,7 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     sound: 'dmr',
     dmg: 60,
     fireRate: 0.95,
-    speed: 52,
+    speed: 74,
     mag: 5,
     reload: 2.6,
     spreadMove: 0.06,
@@ -394,7 +421,7 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     sound: 'lmg',
     dmg: 17,
     fireRate: 0.16,
-    speed: 40,
+    speed: 56,
     mag: 60,
     reload: 3.8,
     spreadMove: 0.115,
@@ -415,7 +442,7 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     sound: 'rpg',
     dmg: 110,
     fireRate: 2.15,
-    speed: 21,
+    speed: 28,
     mag: 1,
     reload: 3.4,
     spreadMove: 0.055,
@@ -438,7 +465,7 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     sound: 'smg',
     dmg: 14,
     fireRate: 0.25,
-    speed: 35,
+    speed: 48,
     mag: 15,
     reload: 1.25,
     spreadMove: 0.105,
@@ -459,7 +486,7 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     sound: 'rpg',
     dmg: 24,
     fireRate: 1.15,
-    speed: 15,
+    speed: 16,
     mag: 1,
     reload: 1.7,
     spreadMove: 0.045,
@@ -481,7 +508,7 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     sound: 'smg',
     dmg: 5,
     fireRate: 0.12,
-    speed: 18,
+    speed: 24,
     mag: 36,
     reload: 3,
     spreadMove: 0.28,

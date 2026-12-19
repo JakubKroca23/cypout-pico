@@ -103,11 +103,11 @@ function quipSampleUrl(cls: ClassKey, kind: QuipKind, index: number): string {
  * at the hottest playback gain (0.94).
  */
 const VOICE_LOUDNESS: Record<ClassKey, number> = {
-  assault: 1.5,
-  medic: 1.61,
-  tank: 1.82,
-  sniper: 1.53,
-  havir: 1,
+  assault: 0.62,
+  medic: 0.64,
+  tank: 0.66,
+  sniper: 0.62,
+  havir: 0.56,
 };
 
 function voiceLoudness(cls: ClassKey): number {
@@ -144,8 +144,8 @@ export class TacticalAudio {
   private lobbyHumSrc: AudioBufferSourceNode | null = null;
   private lastQuipAt = 0;
   private lastQuipEndsAt = 0;
-  private quipCooldown = 2.6;
-  private quipMinGap = 0.9;
+  private quipCooldown = 9.2;
+  private quipMinGap = 2.6;
   /** Strictly single-channel voice playback — never overlap two voice lines. */
   private activeQuip: { src: AudioBufferSourceNode; gain: GainNode; endsAt: number; priority: number } | null =
     null;
@@ -867,7 +867,7 @@ export class TacticalAudio {
         src.buffer = buf;
         src.playbackRate.setValueAtTime(rate, now);
         const gain = this.ctx.createGain();
-        const vol = (kind === 'lobby' ? 0.82 : kind === 'pickup' ? 0.8 : 0.94) * voiceLoudness(charKey);
+        const vol = (kind === 'lobby' ? 0.3 : kind === 'pickup' ? 0.24 : 0.28) * voiceLoudness(charKey);
         gain.gain.setValueAtTime(vol, now);
         src.connect(gain);
         if (!this.voiceAnalyser) {
@@ -992,7 +992,7 @@ export class TacticalAudio {
     src.playbackRate.setValueAtTime(rate, now);
 
     const duck = this.activeQuip ? 0.72 : 1.0;
-    const baseVol = (isAlly ? 0.76 : 0.7) * voiceLoudness(cls);
+    const baseVol = (isAlly ? 0.26 : 0.22) * voiceLoudness(cls);
     const vol = baseVol * atten * duck;
     if (vol <= 0.03) return;
 

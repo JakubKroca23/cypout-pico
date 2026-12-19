@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { FLASHLIGHTS, WEAPONS, type ClassKey, type FlashlightLevel, type LootType, type RectObstacle, type WeaponKey } from './types';
 import type { ProceduralTextureSet } from './textures';
-import { createHoloBeaconMaterial } from './shaders';
 import {
   areQuaterniusAssetsReady,
   cloneQuaterniusLootModel,
@@ -42,7 +41,6 @@ export interface ObstacleMeshBundle {
 export interface LootMeshBundle {
   group: THREE.Group;
   iconGroup: THREE.Group;
-  beaconMat: THREE.ShaderMaterial;
   /** Screen-facing name plate (Sprite = always parallel to camera). */
   label: THREE.Sprite;
 }
@@ -392,6 +390,11 @@ function attachClassIdentityMeshes(
     magPouch.position.set(0.2, 0.82, 0);
     bodyPivot.add(magPouch);
   }
+}
+
+/** Unscaled weapon mesh for the first-person viewmodel. */
+export function createViewmodelWeapon(key: WeaponKey): THREE.Group {
+  return buildWeaponSubmodel(key);
 }
 
 /** Centered, size-normalized weapon for the lobby showcase. */
@@ -1130,13 +1133,6 @@ export function createLootMesh(type: LootType, weaponKey?: WeaponKey, flashlight
                       ? '#c084fc'
                       : '#fbbf24';
 
-  const beaconMat = createHoloBeaconMaterial(colorHex);
-  const beaconSize = type === 'supply' ? 3.2 : 1.9;
-  const beacon = new THREE.Mesh(new THREE.PlaneGeometry(beaconSize, beaconSize), beaconMat);
-  beacon.rotation.x = -Math.PI / 2;
-  beacon.position.y = 0.035;
-  group.add(beacon);
-
   const label = createLootLabelSprite(lootLabelText(type, weaponKey, flashlightLevel), colorHex);
   group.add(label);
 
@@ -1170,7 +1166,7 @@ export function createLootMesh(type: LootType, weaponKey?: WeaponKey, flashlight
   const quaterniusLoot = areQuaterniusAssetsReady() ? cloneQuaterniusLootModel(type) : null;
   if (quaterniusLoot && type !== 'weapon') {
     iconGroup.add(quaterniusLoot);
-    return { group, iconGroup, beaconMat, label };
+    return { group, iconGroup, label };
   }
 
   if (type === 'medkit') {
@@ -1279,7 +1275,7 @@ export function createLootMesh(type: LootType, weaponKey?: WeaponKey, flashlight
     iconGroup.add(wModel);
   }
 
-  return { group, iconGroup, beaconMat, label };
+  return { group, iconGroup, label };
 }
 
 /**
