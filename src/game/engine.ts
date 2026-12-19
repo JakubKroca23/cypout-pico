@@ -17,6 +17,7 @@ import {
   WORLD_SIZE,
   isShieldClass,
   mapWorldSize,
+  weaponNightSight,
   type ClassKey,
   type DropStage,
   type GamePhase,
@@ -43,6 +44,7 @@ import {
 import {
   aimDirectionFromYawPitch,
   arenaPivotForPlayer,
+  ballisticDamageScale,
   bulletSegmentHitsSoldierCapsule,
   calculateDamageImpact,
   clamp,
@@ -312,6 +314,11 @@ interface BulletEntity {
   weaponName: string;
   life: number;
   colorHex: string;
+  originX: number;
+  originY: number;
+  originZ: number;
+  effectiveRange: number;
+  steepFalloff: boolean;
 }
 
 interface GrenadeEntity {
@@ -491,11 +498,12 @@ export class TacticalGameEngine {
   private fxGroup = new THREE.Group();
   private yardStaticGroup = new THREE.Group();
   private dovStaticGroup: THREE.Group | null = null;
+  private perimeterCompound: THREE.Group | null = null;
   private stodolniStaticGroup: THREE.Group | null = null;
   private bazalyStaticGroup: THREE.Group | null = null;
   private svinovStaticGroup: THREE.Group | null = null;
   private svinovOverpasses: THREE.Object3D | undefined;
-  private groundMat!: THREE.MeshStandardMaterial;
+  private groundMat!: THREE.MeshPhysicalMaterial;
   private groundMesh: THREE.Mesh | null = null;
   /** Active arena size for the selected map (Svinov is larger). */
   private playWorldSize = WORLD_SIZE;
@@ -776,7 +784,7 @@ export class TacticalGameEngine {
       pmrem.dispose();
     }
 
-    this.camera = new THREE.PerspectiveCamera(TITLE_CAMERA_FOV, w / h, TITLE_CAMERA_NEAR, 640);
+    this.camera = new THREE.PerspectiveCamera(TITLE_CAMERA_FOV, w / h, TITLE_CAMERA_NEAR, 1800);
     this.scene.add(this.camera);
     this.camera.add(this.viewmodel.root);
     this.skyDome = new SkyDome();
@@ -1023,11 +1031,11 @@ export class TacticalGameEngine {
     this.mapPreviewTargetX = 0;
     this.mapPreviewTargetZ = 0;
     if (this.selectedMap === 'dov') {
-      this.mapPreviewYaw = 0.55;
-      this.mapPreviewPitch = 0.60;
-      this.mapPreviewDist = 76;
-      this.mapPreviewTargetX = -4;
-      this.mapPreviewTargetZ = -2;
+      this.mapPreviewYaw = 1.18;
+      this.mapPreviewPitch = 0.52;
+      this.mapPreviewDist = 340;
+      this.mapPreviewTargetX = 20;
+      this.mapPreviewTargetZ = 10;
     } else if (this.selectedMap === 'stodolni') {
       this.mapPreviewYaw = 0.48;
       this.mapPreviewPitch = 0.56;
@@ -1059,7 +1067,11 @@ export class TacticalGameEngine {
   public zoomMapPreview(scaleFactor: number): void {
     if (this.phase !== 'title' || this.titleStep !== 'map') return;
     this.mapPreviewAutoSpin = false;
-    this.mapPreviewDist = clamp(this.mapPreviewDist * scaleFactor, 16, this.selectedMap === 'svinov' ? 200 : 120);
+    this.mapPreviewDist = clamp(
+      this.mapPreviewDist * scaleFactor,
+      16,
+      this.selectedMap === 'dov' ? 560 : this.selectedMap === 'svinov' ? 240 : 120,
+    );
   }
 
   public panMapPreview(screenDx: number, screenDy: number): void {
@@ -1070,7 +1082,7 @@ export class TacticalGameEngine {
     const sinY = Math.sin(this.mapPreviewYaw);
     const moveX = (-sinY * screenDx - cosY * screenDy) * scale;
     const moveZ = (cosY * screenDx - sinY * screenDy) * scale;
-    const panLimit = this.selectedMap === 'svinov' ? 120 : 48;
+    const panLimit = this.selectedMap === 'dov' ? 300 : this.selectedMap === 'svinov' ? 160 : 48;
     this.mapPreviewTargetX = clamp(this.mapPreviewTargetX + moveX, -panLimit, panLimit);
     this.mapPreviewTargetZ = clamp(this.mapPreviewTargetZ + moveZ, -panLimit, panLimit);
   }
@@ -1905,6 +1917,7 @@ export class TacticalGameEngine {
     this.arenaPivot.add(ground);
 
     const compound = createPerimeterCompound(WORLD_SIZE, this.textures);
+    this.perimeterCompound = compound;
     this.arenaPivot.add(compound);
 
     const yardDetails = createIndustrialYardDetails(WORLD_SIZE);
@@ -1928,6 +1941,12 @@ export class TacticalGameEngine {
 
   private applyMapStaticEnvironment(mapKey: MapKey): void {
     this.ensurePlayWorldSize(mapKey);
+    if (mapKey !== 'dov' && this.groundMat) {
+      this.groundMat.roughnessMap = this.textures.asphaltRoughness;
+      this.groundMat.bumpMap = this.textures.asphaltBump;
+      this.groundMat.clearcoat = 0.28;
+    }
+    if (this.perimeterCompound) this.perimeterCompound.visible = mapKey !== 'dov';
     this.yardStaticGroup.visible = false;
     if (this.dovStaticGroup) this.dovStaticGroup.visible = false;
     if (this.stodolniStaticGroup) this.stodolniStaticGroup.visible = false;
@@ -1935,6 +1954,17 @@ export class TacticalGameEngine {
     if (this.svinovStaticGroup) this.svinovStaticGroup.visible = false;
 
     if (mapKey === 'dov') {
+      const DOV_ARCH_REV = 6;
+      if ((this as { dovArchRev?: number }).dovArchRev !== DOV_ARCH_REV) {
+        if (this.dovStaticGroup) {
+          this.arenaPivot.remove(this.dovStaticGroup);
+          this.disposeObject3D(this.dovStaticGroup);
+          this.dovStaticGroup = null;
+        }
+        this.dovGroundTexture?.dispose();
+        this.dovGroundTexture = null;
+        (this as { dovArchRev?: number }).dovArchRev = DOV_ARCH_REV;
+      }
       if (!this.dovGroundTexture) {
         this.dovGroundTexture = createDovGroundTexture(this.renderer.capabilities.getMaxAnisotropy());
       }
@@ -1947,6 +1977,11 @@ export class TacticalGameEngine {
         this.groundMat.map = this.dovGroundTexture;
         this.groundMat.needsUpdate = true;
       }
+      // The shared asphalt roughness map marks puddles; on the DOV plan those read as blown-out white.
+      this.groundMat.roughnessMap = null;
+      this.groundMat.bumpMap = null;
+      this.groundMat.clearcoat = 0.08;
+      this.groundMat.needsUpdate = true;
     } else if (mapKey === 'stodolni') {
       if (!this.stodolniGroundTexture) {
         this.stodolniGroundTexture = createStodolniGroundTexture(this.renderer.capabilities.getMaxAnisotropy());
@@ -2008,6 +2043,10 @@ export class TacticalGameEngine {
         this.groundMat.map = this.textures.asphaltMap;
         this.groundMat.needsUpdate = true;
       }
+      this.groundMat.roughnessMap = this.textures.asphaltRoughness;
+      this.groundMat.bumpMap = this.textures.asphaltBump;
+      this.groundMat.clearcoat = 0.28;
+      this.groundMat.needsUpdate = true;
     }
   }
 
@@ -2272,6 +2311,11 @@ export class TacticalGameEngine {
         weaponName: '',
         life: 0,
         colorHex: '#ffe599',
+        originX: 0,
+        originY: 1.05,
+        originZ: 0,
+        effectiveRange: 0,
+        steepFalloff: false,
       });
       _mat4.makeScale(0, 0, 0);
       this.tracerInst.setMatrixAt(i, _mat4);
@@ -2531,7 +2575,7 @@ export class TacticalGameEngine {
 
       // Tactical destructible cover in the central courtyard & lanes between VP1, Trafostanice and Gong
       let placed = 0;
-      for (let tries = 0; tries < 420 && placed < 12; tries++) {
+      for (let tries = 0; tries < 520 && placed < 8; tries++) {
         const horiz = Math.random() > 0.5;
         const w = horiz ? 8.2 + Math.random() * 1.8 : 3.4;
         const d = horiz ? 3.4 : 8.2 + Math.random() * 1.8;
@@ -2545,7 +2589,7 @@ export class TacticalGameEngine {
       }
 
       placed = 0;
-      for (let tries = 0; tries < 400 && placed < 24; tries++) {
+      for (let tries = 0; tries < 480 && placed < 18; tries++) {
         const horiz = Math.random() > 0.5;
         const w = horiz ? 4.4 : 1.0;
         const d = horiz ? 1.0 : 4.4;
@@ -2558,7 +2602,7 @@ export class TacticalGameEngine {
       }
 
       placed = 0;
-      for (let tries = 0; tries < 360 && placed < 22; tries++) {
+      for (let tries = 0; tries < 420 && placed < 16; tries++) {
         const x = (Math.random() - 0.5) * (this.playWorldSize - 14);
         const z = (Math.random() - 0.5) * (this.playWorldSize - 14);
         if (canPlace(x, z, 1.85, 1.85, 1.7)) {
@@ -3315,10 +3359,11 @@ export class TacticalGameEngine {
     const p = this.player;
     if (!p) return null;
     const fl = FLASHLIGHTS[p.flashlightLevel];
-    const weaponRange = WEAPONS[p.slots[p.activeSlot].weaponKey].range;
+    const weaponKey = p.slots[p.activeSlot].weaponKey;
+    const visRange = Math.max(fl.range, weaponNightSight(weaponKey));
     return {
       nearRadius: this.NEAR_VISION_RADIUS,
-      visRange: weaponRange,
+      visRange,
       halfCone: fl.halfCone,
     };
   }
@@ -3703,7 +3748,15 @@ export class TacticalGameEngine {
       b.teamId = s.teamId;
       b.ownerId = s.id;
       b.weaponName = w.name;
-      b.life = w.range / spd;
+      b.originX = mx;
+      b.originY = my;
+      b.originZ = mz;
+      b.effectiveRange = w.range;
+      b.steepFalloff = w.key === 'shotgun' || w.key === 'flamethrower';
+      // Flame jets burn out quickly. Bullets, pellets, rockets and bottles keep flying
+      // until they hit something, the ground, or leave the arena.
+      const flightBudget = this.playWorldSize * 1.85;
+      b.life = b.isFlame ? Math.max(0.28, w.range / Math.max(1, spd)) : flightBudget / Math.max(8, spd);
       b.colorHex = kotelActive ? '#60a5fa' : w.color;
     }
 
@@ -5524,9 +5577,9 @@ export class TacticalGameEngine {
       let remove =
         b.life <= 0 ||
         b.y < (b.isMolotov ? 0.12 : 0.04) ||
-        b.y > 48 ||
-        Math.abs(b.x) > this.halfWorld ||
-        Math.abs(b.z) > this.halfWorld;
+        b.y > 220 ||
+        Math.abs(b.x) > this.halfWorld + 12 ||
+        Math.abs(b.z) > this.halfWorld + 12;
       let rocketDetonate = b.isRocket && remove;
       if (remove && b.y < 0.2 && !b.isMolotov && !b.isFlame) {
         b.y = 0.08;
@@ -5555,7 +5608,9 @@ export class TacticalGameEngine {
               this.spawnParticle(hit.x, b.y, hit.z, Math.cos(a) * sp, 1.5 + Math.random() * 3.5, Math.sin(a) * sp, 0.22, 0.85, '#ffe082', 12);
             }
             const chipMult = hit.obs.type === 'crate' ? 1.1 : hit.obs.type === 'barrier' ? 0.72 : 0.32;
-            this.damageObstacle(hit.obs, b.dmg * b.structDmgMult * chipMult, hit.x, hit.z, owner, false, hit.y);
+            const traveled = Math.hypot(b.x - b.originX, b.y - b.originY, b.z - b.originZ);
+            const falloff = ballisticDamageScale(traveled, b.effectiveRange, b.steepFalloff);
+            this.damageObstacle(hit.obs, b.dmg * falloff * b.structDmgMult * chipMult, hit.x, hit.z, owner, false, hit.y);
           }
         }
       }
@@ -5588,7 +5643,9 @@ export class TacticalGameEngine {
               s.knockVz += Math.sin(b.angle) * b.knock;
               const hpBefore = s.hp;
               const bleedBefore = s.bleedHp;
-              this.damageSoldier(s, b.dmg, owner, b.weaponName, owner?.x ?? b.prevX, owner?.z ?? b.prevZ, b.pierceArmor);
+              const traveled = Math.hypot(b.x - b.originX, b.y - b.originY, b.z - b.originZ);
+              const falloff = ballisticDamageScale(traveled, b.effectiveRange, b.steepFalloff);
+              this.damageSoldier(s, b.dmg * falloff, owner, b.weaponName, owner?.x ?? b.prevX, owner?.z ?? b.prevZ, b.pierceArmor);
               if (!b.isFlame && (s.hp < hpBefore || s.bleedHp < bleedBefore)) {
                 this.sprayBlood(b.x, b.y, b.z, b.angle, Math.ceil(clamp(b.dmg / 4, 2, 10)));
               } else if (!b.isFlame) {
@@ -6249,21 +6306,21 @@ export class TacticalGameEngine {
     }
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.lerp(this.tmpSkyColor, skyLerp);
-      const svinov = this.selectedMap === 'svinov';
+      const wideMap = this.selectedMap === 'svinov' || this.selectedMap === 'dov';
       const targetFogDensity = isPlayingDay
-        ? svinov
-          ? 0.0055
+        ? wideMap
+          ? 0.0026
           : 0.0092
         : isLobbyDay
-          ? svinov
-            ? 0.0038
+          ? wideMap
+            ? 0.0032
             : 0.005
           : isLobbyNight || dropNight
-            ? svinov
-              ? 0.0055
+            ? wideMap
+              ? 0.0048
               : 0.0075
-            : svinov
-              ? 0.015
+            : wideMap
+              ? 0.012
               : 0.024;
       const dropFog = this.isDropping() ? 0.42 : 1;
       this.scene.fog.density = damp(this.scene.fog.density, targetFogDensity * this.qualityFogScale() * dropFog, 5, dt);
@@ -6298,7 +6355,7 @@ export class TacticalGameEngine {
     this.wetGroundUniforms.uNearRadius.value = this.NEAR_VISION_RADIUS;
     this.wetGroundUniforms.uWetBoost.value = damp(
       this.wetGroundUniforms.uWetBoost.value,
-      this.selectedMap === 'svinov' ? 1.35 : 0.72,
+      this.selectedMap === 'svinov' ? 1.35 : this.selectedMap === 'dov' ? 0.28 : 0.72,
       4,
       dt,
     );
@@ -6306,7 +6363,12 @@ export class TacticalGameEngine {
       this.groundMat.roughness = damp(this.groundMat.roughness, isPlayingDay || isLobbyDay ? 0.42 : 0.55, 4, dt);
       this.groundMat.metalness = damp(this.groundMat.metalness, 0.28, 4, dt);
     } else {
-      this.groundMat.roughness = damp(this.groundMat.roughness, isPlayingDay ? 0.66 : 0.74, 4, dt);
+      this.groundMat.roughness = damp(
+        this.groundMat.roughness,
+        this.selectedMap === 'dov' ? 0.82 : isPlayingDay ? 0.66 : 0.74,
+        4,
+        dt,
+      );
       this.groundMat.metalness = damp(this.groundMat.metalness, isPlayingDay ? 0.06 : 0.1, 4, dt);
     }
     this.stormWallMat.uniforms.uTime.value = this.elapsedTime;
@@ -6629,31 +6691,38 @@ export class TacticalGameEngine {
       }[] = [
         // 1. Slow aerial glide framing Vysoká pec č. 1 + Bolt Tower
         {
-          from: [6, 26, 26],
-          to: [-10, 35, -36],
-          lookFrom: [-42, 10, -8],
-          lookTo: [-43, 13, -9],
+          from: [-40, 42, 110],
+          to: [-90, 58, 90],
+          lookFrom: [-150, 28, 48],
+          lookTo: [-162, 46, 44],
         },
         // 2. Sweep across central courtyard & overhead pipelines toward Aula Gong
         {
-          from: [-44, 24, 34],
-          to: [18, 28, -28],
-          lookFrom: [-12, 6, 10],
-          lookTo: [34, 8, 2],
+          from: [-70, 36, 20],
+          to: [10, 40, 10],
+          lookFrom: [-20, 12, 40],
+          lookTo: [26, 16, 70],
         },
-        // 3. Eastern skyline pass over Aula Gong & Vodárenská věž
+        // 3. Eastern skyline pass over Aula Gong, U6 and the water tower
         {
-          from: [56, 32, 42],
-          to: [12, 30, -40],
-          lookFrom: [36, 7, 4],
-          lookTo: [-26, 10, -6],
+          from: [70, 40, 150],
+          to: [150, 46, 40],
+          lookFrom: [30, 16, 72],
+          lookTo: [158, 12, 84],
         },
-        // 4. High panoramic drift across the whole DOV industrial complex
+        // 4. High panoramic drift from the Hlubina headframe across the furnaces
         {
-          from: [32, 46, -42],
-          to: [-28, 42, 40],
-          lookFrom: [-22, 9, -6],
-          lookTo: [-36, 11, -8],
+          from: [40, 78, -40],
+          to: [-80, 72, -150],
+          lookFrom: [-40, 18, -40],
+          lookTo: [-64, 28, -162],
+        },
+        // 5. East side: Velký svět techniky and the southern hotel block
+        {
+          from: [180, 48, 80],
+          to: [240, 42, -20],
+          lookFrom: [270, 14, 20],
+          lookTo: [276, 12, 18],
         },
       ];
       const shotDur = 12.0;

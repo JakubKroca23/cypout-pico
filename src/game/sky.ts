@@ -46,7 +46,7 @@ export class SkyDome {
         }
       `,
     });
-    this.mesh = new THREE.Mesh(new THREE.SphereGeometry(180, 24, 16), this.mat);
+    this.mesh = new THREE.Mesh(new THREE.SphereGeometry(920, 28, 18), this.mat);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = -10;
     this.mesh.name = 'skyDome';

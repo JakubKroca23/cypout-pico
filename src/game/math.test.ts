@@ -20,6 +20,7 @@ import {
   isTargetOnAimRay,
   makeRectObstacle,
   moveInputToWorldXZ,
+  ballisticDamageScale,
   normalizeAngle,
   pointToRayDistance,
   raycastObstaclesXZ,
@@ -579,4 +580,13 @@ test('darknessLightFactor peaks near player and along aim, fades in darkness', (
   assert.ok(near > 0.7);
   assert.ok(beam > 0.35);
   assert.ok(dark < 0.08);
+});
+
+test('shots past effective range lose damage but the scale stays positive', () => {
+  assert.equal(ballisticDamageScale(40, 320, false), 1);
+  const rifleFar = ballisticDamageScale(640, 320, false);
+  const shotgunFar = ballisticDamageScale(80, 40, true);
+  assert.ok(rifleFar < 1 && rifleFar >= 0.28);
+  assert.ok(shotgunFar < rifleFar);
+  assert.ok(shotgunFar >= 0.12);
 });

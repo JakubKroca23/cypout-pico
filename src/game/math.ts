@@ -21,6 +21,17 @@ export function dist2D(x1: number, z1: number, x2: number, z2: number): number {
   return Math.hypot(x2 - x1, z2 - z1);
 }
 
+/**
+ * Damage left after a round flies past its effective range.
+ * The projectile keeps going; only the hit gets weaker.
+ */
+export function ballisticDamageScale(distance: number, effectiveRange: number, steep: boolean): number {
+  if (!(effectiveRange > 0) || distance <= effectiveRange) return 1;
+  const extra = (distance - effectiveRange) / effectiveRange;
+  const drop = steep ? 0.9 : 0.55;
+  return Math.max(steep ? 0.12 : 0.28, 1 - extra * drop);
+}
+
 export function distSq2D(x1: number, z1: number, x2: number, z2: number): number {
   const dx = x2 - x1;
   const dz = z2 - z1;

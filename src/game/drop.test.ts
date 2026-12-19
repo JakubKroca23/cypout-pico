@@ -1,10 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DROP_CHUTE_SINK, DROP_FREEFALL_TERMINAL, stepChute, stepFreefall, type DropMotion } from './drop';
+import { DROP_CHUTE_SINK, DROP_FREEFALL_TERMINAL, DROP_PLANE_ALT, stepChute, stepFreefall, type DropMotion } from './drop';
 
 function motion(partial?: Partial<DropMotion>): DropMotion {
   return { x: 0, y: 90, z: 0, vx: 0, vy: 0, vz: 0, ...partial };
 }
+
+test('the opening jump starts well above the furnace skyline', () => {
+  assert.ok(DROP_PLANE_ALT >= 240, `plane altitude ${DROP_PLANE_ALT}`);
+});
 
 test('freefall accelerates downward and respects terminal speed', () => {
   const m = motion();

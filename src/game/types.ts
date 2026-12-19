@@ -266,7 +266,9 @@ export const HALF_WORLD = WORLD_SIZE / 2;
 
 /** Per-map playable arena size in meters (square). Svinov stretches toward the highway bridges. */
 export function mapWorldSize(mapKey: MapKey): number {
-  return mapKey === 'svinov' ? 280 : WORLD_SIZE;
+  if (mapKey === 'svinov') return 280;
+  if (mapKey === 'dov') return 780;
+  return WORLD_SIZE;
 }
 
 export function mapHalfWorld(mapKey: MapKey): number {
@@ -321,7 +323,7 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     spreadMove: 0.08,
     spreadStill: 0.03,
     pellets: 1,
-    range: 18,
+    range: 320,
     coneAngle: 0.72,
     knock: 2.6,
     recoil: 0.18,
@@ -342,7 +344,7 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     spreadMove: 0.105,
     spreadStill: 0.042,
     pellets: 1,
-    range: 20,
+    range: 300,
     coneAngle: 0.68,
     knock: 3.6,
     recoil: 0.34,
@@ -363,7 +365,7 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     spreadMove: 0.26,
     spreadStill: 0.19,
     pellets: 6,
-    range: 9,
+    range: 40,
     coneAngle: 0.92,
     knock: 6.2,
     recoil: 0.48,
@@ -384,7 +386,7 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     spreadMove: 0.09,
     spreadStill: 0.04,
     pellets: 1,
-    range: 13,
+    range: 140,
     coneAngle: 0.78,
     knock: 1.6,
     recoil: 0.12,
@@ -406,7 +408,7 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     spreadMove: 0.06,
     spreadStill: 0.014,
     pellets: 1,
-    range: 31,
+    range: 800,
     coneAngle: 0.52,
     knock: 5.0,
     recoil: 0.36,
@@ -427,7 +429,7 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     spreadMove: 0.115,
     spreadStill: 0.052,
     pellets: 1,
-    range: 17,
+    range: 450,
     coneAngle: 0.74,
     knock: 3.6,
     recoil: 0.24,
@@ -448,7 +450,7 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     spreadMove: 0.055,
     spreadStill: 0.015,
     pellets: 1,
-    range: 23,
+    range: 280,
     coneAngle: 0.58,
     knock: 12,
     recoil: 0.65,
@@ -471,7 +473,7 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     spreadMove: 0.105,
     spreadStill: 0.05,
     pellets: 1,
-    range: 12,
+    range: 55,
     coneAngle: 0.78,
     knock: 1.4,
     recoil: 0.1,
@@ -492,7 +494,7 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     spreadMove: 0.045,
     spreadStill: 0.025,
     pellets: 1,
-    range: 14,
+    range: 22,
     coneAngle: 0.6,
     knock: 1.5,
     recoil: 0.1,
@@ -514,7 +516,7 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     spreadMove: 0.28,
     spreadStill: 0.22,
     pellets: 3,
-    range: 7,
+    range: 24,
     coneAngle: 0.8,
     knock: 0.15,
     recoil: 0.07,
@@ -523,6 +525,33 @@ export const WEAPONS: Record<WeaponKey, WeaponDef> = {
     tierColor: '#facc15',
   },
 };
+
+/** Night sight stays tactical even when the round itself can fly much farther. */
+export function weaponNightSight(key: WeaponKey): number {
+  switch (key) {
+    case 'dmr':
+      return 42;
+    case 'm249':
+      return 36;
+    case 'm4a1':
+    case 'ak74':
+      return 34;
+    case 'rpg':
+      return 30;
+    case 'smg':
+      return 28;
+    case 'g18':
+      return 24;
+    case 'shotgun':
+      return 20;
+    case 'molotov':
+      return 18;
+    case 'flamethrower':
+      return 16;
+    default:
+      return 14;
+  }
+}
 
 export const STARTER_WEAPONS: readonly WeaponKey[] = ['m4a1', 'ak74', 'shotgun'];
 export const PREMIUM_WEAPONS: readonly WeaponKey[] = ['smg', 'dmr', 'm249', 'rpg', 'molotov'];
@@ -671,10 +700,10 @@ export const MAPS: Record<MapKey, MapDef> = {
   dov: {
     key: 'dov',
     name: 'Dolní Vítkovice',
-    subtitle: 'Ostrava · OpenStreetMap 1:2.4',
-    location: '49.819°N, 18.278°E',
+    subtitle: 'Ostrava · OpenStreetMap 1:1',
+    location: '49.820°N, 18.279°E',
     badge: 'OSTRAVA · OSM',
-    desc: 'Reálný půdorys DOV z dat OSM: Vysoká pec č. 1, Aula Gong, Trafostanice, potrubí a zničitelné kryty na dvoře.',
+    desc: 'Dolní oblast Vítkovice v měřítku 1:1: Vysoká pec č. 1 s Bolt Tower, Aula Gong, Malý i Velký svět techniky, Hotel VP1, Hlubina, haly, koleje a potrubní mosty.',
     accentColor: '#f97316',
   },
   stodolni: {

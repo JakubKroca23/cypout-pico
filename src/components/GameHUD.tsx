@@ -3,6 +3,7 @@ import {
   CLASSES,
   FLASHLIGHTS,
   WEAPONS,
+  weaponNightSight,
   type HitmarkerHud,
   type HudSnapshot,
   type OffscreenMarkerHud,
@@ -1622,7 +1623,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             className="absolute bottom-3 right-1 px-2 py-1 rounded-md bg-slate-950/85 border font-mono-num text-xs font-bold whitespace-nowrap"
             style={{ color: FLASHLIGHTS[hud.flashlightLevel].color, borderColor: `${FLASHLIGHTS[hud.flashlightLevel].color}70` }}
           >
-            DOHLED · {WEAPONS[hud.slots[hud.activeSlot].weaponKey].range.toLocaleString('cs-CZ')} m
+            DOHLED · {Math.max(FLASHLIGHTS[hud.flashlightLevel].range, weaponNightSight(hud.slots[hud.activeSlot].weaponKey)).toLocaleString('cs-CZ')} m
           </div>
         )}
 

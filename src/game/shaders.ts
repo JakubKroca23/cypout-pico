@@ -144,7 +144,7 @@ export function applyWetAsphaltShader(material: THREE.MeshStandardMaterial): Wet
         float visFactor = mix(1.0, clamp(nearVis * 0.82 + beamVis, 0.0, 1.0), uDarknessStrength);
 
         // Wet puddle specular & asphalt micro-grain glint (uWetBoost for station maps)
-        float wetBoost = max(0.5, uWetBoost);
+        float wetBoost = max(0.22, uWetBoost);
         float wetness = smoothstep(0.54, 0.10, roughnessFactor) * wetBoost;
         float microGrain = fract(sin(dot(floor(vWorldPos.xz * 7.5), vec2(12.9898, 78.233))) * 43758.5453);
         float shimmer = 0.72 + 0.28 * sin(uTime * 3.8 + vWorldPos.x * 2.1 + vWorldPos.z * 1.7);

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 
 export type DropStage = 'none' | 'plane' | 'freefall' | 'chute' | 'landed';
 
-export const DROP_PLANE_ALT = 92;
+export const DROP_PLANE_ALT = 280;
 export const DROP_PLANE_SPEED = 26;
 export const DROP_AUTO_JUMP_SEC = 8;
 export const DROP_FREEFALL_GRAVITY = 16;

@@ -15,18 +15,21 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const OUT_PATH = path.join(ROOT, 'src/game/maps/dovMapData.json');
 
-// Heart of Dolní oblast Vítkovice: courtyard between Vysoká pec č.1, Trafostanice & Gong
+// Full Dolní oblast Vítkovice visitor site plus Důl Hlubina and Hotel VP1, at 1:1.
 const BBOX = {
-  minLon: 18.2745,
-  minLat: 49.8175,
-  maxLon: 18.2825,
-  maxLat: 49.8218,
+  minLon: 18.2751,
+  minLat: 49.8168,
+  maxLon: 18.2851,
+  maxLat: 49.8229,
 };
-const CENTER_LAT = 49.81915;
-const CENTER_LON = 18.27835;
-const SCALE = 0.42; // 1 game meter ≈ 2.38 real meters (~285m real span -> 120m arena)
-const HALF_ARENA = 58.5;
-const CLIP_VISUAL = 68;
+const CENTER_LAT = 49.81974;
+const CENTER_LON = 18.27916;
+const SCALE = 1; // 1 game meter = 1 real meter
+const WORLD_SIZE = 780;
+const HALF_ARENA = 386;
+const CLIP_VISUAL = 408;
+// Keep the heritage yard and Hlubina, not the neighbouring rolling mill.
+const SITE = { minX: -250, maxX: 392, minZ: -330, maxZ: 310 };
 
 const M_PER_LAT = 111320;
 const M_PER_LON = 111320 * Math.cos((CENTER_LAT * Math.PI) / 180);
@@ -95,14 +98,20 @@ function polyToColliderRects(poly, kind, bounds) {
   const w = maxX - minX;
   const d = maxZ - minZ;
 
-  // Circular gasometer (Gong): 3 overlapping rectangles approximating a circle
+  // Circular gasometer (Gong): horizontal slices that follow the real 72 m cylinder.
   if (kind === 'gong') {
     const r = Math.min(w, d) * 0.5;
-    return [
-      [r2(cx), r2(cz), r2(r * 1.38), r2(r * 1.38)],
-      [r2(cx), r2(cz), r2(r * 1.86), r2(r * 0.72)],
-      [r2(cx), r2(cz), r2(r * 0.72), r2(r * 1.86)],
-    ];
+    const slices = 8;
+    const rects = [];
+    for (let i = 0; i < slices; i++) {
+      const z0 = -r + (i * 2 * r) / slices;
+      const z1 = z0 + (2 * r) / slices;
+      const zm = (z0 + z1) * 0.5;
+      const half = Math.sqrt(Math.max(0, r * r - zm * zm));
+      if (half < 1.2) continue;
+      rects.push([r2(cx), r2(cz + zm), r2(half * 1.96), r2((z1 - z0) * 1.04)]);
+    }
+    return rects;
   }
 
   // Small circular water tower: single inscribed square
@@ -119,7 +128,7 @@ function polyToColliderRects(poly, kind, bounds) {
   if (cMaxX - cMinX < 1.5 || cMaxZ - cMinZ < 1.5) return [];
 
   // For compact buildings, check fill ratio — if > 0.78, single AABB is already faithful
-  const cellSize = 3.2;
+  const cellSize = 4.4;
   const cols = Math.max(1, Math.round((cMaxX - cMinX) / cellSize));
   const rows = Math.max(1, Math.round((cMaxZ - cMinZ) / cellSize));
   const cw = (cMaxX - cMinX) / cols;
@@ -176,16 +185,32 @@ function polyToColliderRects(poly, kind, bounds) {
 
 function classifyBuilding(way) {
   const name = way.tags?.name || '';
-  if (way.id === 78540797 || /gong/i.test(name)) return { kind: 'gong', height: 11.5, label: 'Aula Gong' };
+  const tagged = parseFloat(way.tags?.height || '');
+  if (way.id === 78540797 || /gong/i.test(name)) return { kind: 'gong', height: 28, label: 'Aula Gong' };
   if (way.id === 78540952 || /vysoká pec/i.test(name))
-    return { kind: 'blast_furnace', height: 15.0, label: 'Vysoká pec č. 1' };
+    return { kind: 'blast_furnace', height: 46, label: 'Vysoká pec č. 1' };
+  if (way.id === 76997540 || /těžní věž/i.test(name))
+    return { kind: 'headframe', height: 44, label: 'Těžní věž Hlubina' };
+  if (way.id === 78540806 || /malý svět techniky|u6/i.test(name))
+    return { kind: 'u6', height: Number.isFinite(tagged) ? tagged : 22, label: 'Malý svět techniky U6' };
   if (way.id === 242013755 || way.tags?.man_made === 'water_tower' || /vodárenská/i.test(name))
-    return { kind: 'water_tower', height: 12.5, label: 'Vodárenská věž' };
+    return { kind: 'water_tower', height: Number.isFinite(tagged) ? tagged : 30, label: 'Vodárenská věž' };
   if (way.id === 78540844 || /trafostanice/i.test(name))
-    return { kind: 'substation', height: 5.8, label: 'Trafostanice' };
+    return { kind: 'substation', height: 12, label: 'Trafostanice' };
+  if (way.id === 78540988 || /velký svět techniky/i.test(name))
+    return { kind: 'museum', height: Number.isFinite(tagged) ? tagged : 16, label: 'Velký svět techniky' };
+  if (way.id === 78540833 || /hotel vp1|^vp1$/i.test(name) || way.tags?.tourism === 'hotel')
+    return { kind: 'hotel', height: Number.isFinite(tagged) ? tagged : 22, label: 'Hotel VP1' };
+  if (Number.isFinite(tagged) && tagged > 2) {
+    return { kind: 'industrial', height: r2(Math.min(36, tagged)), label: name || 'Průmyslová hala' };
+  }
   const levels = parseFloat(way.tags?.['building:levels'] || '');
-  const h = Number.isFinite(levels) ? Math.min(12, Math.max(4.5, levels * 3.1)) : 5.6;
-  return { kind: 'industrial', height: r2(h), label: name || 'Průmyslová hala' };
+  if (Number.isFinite(levels)) {
+    return { kind: 'industrial', height: r2(Math.min(28, Math.max(6, levels * 3.3))), label: name || 'Průmyslová hala' };
+  }
+  const building = way.tags?.building || '';
+  const fallback = building === 'warehouse' ? 9 : building === 'civic' || building === 'hotel' ? 14 : 11;
+  return { kind: 'industrial', height: fallback, label: name || 'Průmyslová hala' };
 }
 
 function polylineIntersectsBox(pts, limit) {
@@ -214,10 +239,48 @@ async function main() {
   }
 
   const ways = osm.elements.filter((el) => el.type === 'way' && el.tags);
+  const wayById = new Map(ways.map((w) => [w.id, w]));
   const buildings = [];
   const roads = [];
   const railways = [];
   const pipelines = [];
+  const chimneys = [];
+  const seenBuildings = new Set();
+
+  const pushBuilding = (w, rawPts) => {
+    if (seenBuildings.has(w.id)) return;
+    const poly = simplifyClosedPoly(rawPts, w.id === 78540797 ? 2.2 : 1.1);
+    if (poly.length < 3) return;
+    const xs = poly.map((p) => p[0]);
+    const zs = poly.map((p) => p[1]);
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    const minZ = Math.min(...zs);
+    const maxZ = Math.max(...zs);
+    const cx = (minX + maxX) / 2;
+    const cz = (minZ + maxZ) / 2;
+    if (cx < SITE.minX || cx > SITE.maxX || cz < SITE.minZ || cz > SITE.maxZ) return;
+    if (maxX < -CLIP_VISUAL || minX > CLIP_VISUAL || maxZ < -CLIP_VISUAL || minZ > CLIP_VISUAL) return;
+    if (maxX - minX < 2.2 || maxZ - minZ < 2.2) return;
+
+    const { kind, height, label } = classifyBuilding(w);
+    const colliders = polyToColliderRects(poly, kind, { minX, maxX, minZ, maxZ });
+    const overlapsArena = maxX >= -HALF_ARENA && minX <= HALF_ARENA && maxZ >= -HALF_ARENA && minZ <= HALF_ARENA;
+    if (colliders.length === 0 && !overlapsArena) return;
+
+    seenBuildings.add(w.id);
+    buildings.push({
+      id: w.id,
+      kind,
+      name: label,
+      height,
+      cx: r2(cx),
+      cz: r2(cz),
+      radius: kind === 'gong' || kind === 'water_tower' ? r2(Math.min(maxX - minX, maxZ - minZ) * 0.5) : undefined,
+      polygon: poly,
+      colliders,
+    });
+  };
 
   for (const w of ways) {
     const rawPts = (w.nodes || [])
@@ -228,33 +291,25 @@ async function main() {
 
     // 1. Buildings
     if (w.tags.building) {
-      const poly = simplifyClosedPoly(rawPts, w.id === 78540797 ? 2.2 : 1.1);
-      if (poly.length < 3) continue;
-      const xs = poly.map((p) => p[0]);
-      const zs = poly.map((p) => p[1]);
-      const minX = Math.min(...xs);
-      const maxX = Math.max(...xs);
-      const minZ = Math.min(...zs);
-      const maxZ = Math.max(...zs);
-      // Keep buildings overlapping the playable arena
-      if (maxX < -HALF_ARENA || minX > HALF_ARENA || maxZ < -HALF_ARENA || minZ > HALF_ARENA) continue;
-      if (maxX - minX < 2.2 || maxZ - minZ < 2.2) continue;
+      pushBuilding(w, rawPts);
+      continue;
+    }
 
-      const { kind, height, label } = classifyBuilding(w);
-      const colliders = polyToColliderRects(poly, kind, { minX, maxX, minZ, maxZ });
-      if (colliders.length === 0) continue;
-
-      buildings.push({
-        id: w.id,
-        kind,
-        name: label,
-        height,
-        cx: r2((minX + maxX) / 2),
-        cz: r2((minZ + maxZ) / 2),
-        radius: kind === 'gong' || kind === 'water_tower' ? r2(Math.min(maxX - minX, maxZ - minZ) * 0.5) : undefined,
-        polygon: poly,
-        colliders,
-      });
+    if (w.tags.man_made === 'chimney') {
+      const xs = rawPts.map((p) => p[0]);
+      const zs = rawPts.map((p) => p[1]);
+      const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+      const cz = (Math.min(...zs) + Math.max(...zs)) / 2;
+      if (cx >= SITE.minX && cx <= SITE.maxX && cz >= SITE.minZ && cz <= SITE.maxZ) {
+        const tagged = parseFloat(w.tags.height || '');
+        chimneys.push({
+          id: w.id,
+          cx: r2(cx),
+          cz: r2(cz),
+          height: Number.isFinite(tagged) ? tagged : 42,
+          radius: r2(Math.max(1.4, Math.min(3.2, Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs)) * 0.45))),
+        });
+      }
       continue;
     }
 
@@ -264,8 +319,8 @@ async function main() {
       if (polylineIntersectsBox(pts, CLIP_VISUAL)) {
         pipelines.push({
           id: w.id,
-          height: r2(6.4 + (pipelines.length % 3) * 0.85),
-          radius: 0.52,
+          height: r2(7.4 + (pipelines.length % 3) * 0.7),
+          radius: 0.95,
           points: pts,
         });
       }
@@ -298,6 +353,20 @@ async function main() {
     }
   }
 
+  for (const rel of osm.elements) {
+    if (rel.type !== 'relation' || !rel.tags?.building) continue;
+    const outer = (rel.members || []).find((m) => m.role === 'outer' && m.type === 'way');
+    if (!outer) continue;
+    const way = wayById.get(outer.ref);
+    if (!way) continue;
+    const rawPts = (way.nodes || [])
+      .map((id) => nodes.get(id))
+      .filter(Boolean)
+      .map((n) => project(n.lat, n.lon));
+    if (rawPts.length < 3) continue;
+    pushBuilding({ ...way, id: rel.id, tags: { ...way.tags, ...rel.tags } }, rawPts);
+  }
+
   const out = {
     meta: {
       name: 'Dolní oblast Vítkovice',
@@ -306,13 +375,14 @@ async function main() {
       centerLat: CENTER_LAT,
       centerLon: CENTER_LON,
       scale: SCALE,
-      worldSize: 120,
+      worldSize: WORLD_SIZE,
       generatedAt: new Date().toISOString(),
     },
     buildings,
     roads,
     railways,
     pipelines,
+    chimneys,
   };
 
   fs.mkdirSync(path.dirname(OUT_PATH), { recursive: true });
@@ -321,7 +391,7 @@ async function main() {
   const totalColliders = buildings.reduce((s, b) => s + b.colliders.length, 0);
   console.log(`Wrote ${OUT_PATH}`);
   console.log(
-    `Buildings: ${buildings.length} (colliders: ${totalColliders}), Roads: ${roads.length}, Railways: ${railways.length}, Pipelines: ${pipelines.length}`,
+    `Buildings: ${buildings.length} (colliders: ${totalColliders}), Roads: ${roads.length}, Railways: ${railways.length}, Pipelines: ${pipelines.length}, Chimneys: ${chimneys.length}`,
   );
   for (const b of buildings) {
     console.log(`  - [${b.kind}] ${b.name} @ (${b.cx}, ${b.cz}) h=${b.height}m colliders=${b.colliders.length}`);
