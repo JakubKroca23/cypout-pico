@@ -3464,7 +3464,7 @@ export class TacticalGameEngine {
       return;
     }
     if (slot.ammo <= 0) {
-      // Dry-fire click only on manual trigger — autofire lock would spam it every frame.
+      // Dry-fire click only on manual trigger.
       if (s.isPlayer && slot.reserve <= 0 && (this.hudFireHeld || this.mouse.down)) {
         this.audio.playDryFire();
       }

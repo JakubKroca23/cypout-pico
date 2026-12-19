@@ -348,106 +348,64 @@
 }
 
 /*
- * Bottom-right combat: fire centered on the left,
- * two 3-button columns (mid + outer) with a light thumb arc.
+ * Bottom-right combat cluster: large, separated thumb pads.
+ * Only the buttons capture pointers so the rest of the right side
+ * stays free for camera drag.
  */
-.ez-combat-arc {
-  --anchor-sz: 3.55rem;
-  --btn-sz: 3.15rem;
-  --grenade-sz: 3.15rem;
-  --ads-sz: 3.95rem;
-  --fire-sz: 5.05rem;
-  --combat-gap: 0.4rem;
-  --mid-col-width: max(var(--btn-sz), var(--anchor-sz));
-  --outer-col-width: max(var(--btn-sz), var(--grenade-sz), var(--ads-sz));
-  --actions-width: calc(var(--mid-col-width) + var(--outer-col-width) + var(--combat-gap));
-  --combat-width: calc(var(--fire-sz) + var(--actions-width) + var(--combat-gap));
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: flex-end;
+.ez-combat-cluster {
+  --combat-btn: 48px;
+  --combat-fire: 68px;
+  --combat-gap: 10px;
+  position: fixed;
+  right: max(12px, env(safe-area-inset-right, 0px));
+  bottom: max(12px, env(safe-area-inset-bottom, 0px));
+  z-index: 30;
+  display: grid;
+  grid-template-columns: var(--combat-btn) var(--combat-fire);
+  grid-template-rows: var(--combat-btn) var(--combat-fire);
   gap: var(--combat-gap);
-  width: var(--combat-width);
-  margin-bottom: env(safe-area-inset-bottom, 0px);
-  margin-right: env(safe-area-inset-right, 0px);
-  z-index: 40;
+  align-items: end;
+  justify-items: end;
+  pointer-events: none;
 }
 
-.ez-combat-actions {
-  display: flex;
-  flex-direction: row;
-  align-items: flex-end;
-  gap: var(--combat-gap);
-  flex-shrink: 0;
+.ez-combat-cluster__heal {
+  grid-column: 1;
+  grid-row: 1;
 }
 
-.ez-combat-col {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--combat-gap);
-  flex-shrink: 0;
+.ez-combat-cluster__nade {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: center;
 }
 
-/* Mid column sits slightly higher so the outer thumb arc stays reachable */
-.ez-combat-col--mid {
-  width: var(--mid-col-width);
-  padding-bottom: calc(var(--ads-sz) - var(--anchor-sz));
+.ez-combat-cluster__reload {
+  grid-column: 1;
+  grid-row: 2;
+  align-self: center;
 }
 
-.ez-combat-col--outer {
-  width: var(--outer-col-width);
+.ez-combat-cluster__fire {
+  grid-column: 2;
+  grid-row: 2;
 }
 
-.ez-arc-anchor {
-  position: relative;
-  flex-shrink: 0;
-  width: var(--anchor-sz);
-  height: var(--anchor-sz);
+.ez-combat-btn {
+  width: var(--combat-btn);
+  height: var(--combat-btn);
 }
 
-.ez-arc-btn {
-  position: relative;
-  flex-shrink: 0;
-  width: var(--btn-sz);
-  height: var(--btn-sz);
+.ez-combat-fire {
+  width: var(--combat-fire);
+  height: var(--combat-fire);
 }
 
-.ez-arc-btn--grenade {
-  width: var(--grenade-sz);
-  height: var(--grenade-sz);
-}
-
-.ez-ads-btn {
-  position: relative;
-  flex-shrink: 0;
-  width: var(--ads-sz);
-  height: var(--ads-sz);
-}
-
-.ez-autofire-btn {
-  position: relative;
-  flex-shrink: 0;
-  width: var(--anchor-sz);
-  height: var(--anchor-sz);
-}
-
-.ez-fire-btn {
-  position: relative;
-  flex-shrink: 0;
-  width: var(--fire-sz);
-  height: var(--fire-sz);
-}
-
-/* Desktop: no fire/ADS pads — tighter action columns only */
-.ez-combat-arc--desktop {
-  --combat-width: var(--actions-width);
-  --ads-sz: var(--btn-sz);
-}
-
-.ez-combat-arc--desktop .ez-combat-col--mid {
-  padding-bottom: 0;
+.ez-combat-battery {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 0.4rem);
+  pointer-events: none;
 }
 
 .ez-weapon-strip {
@@ -461,13 +419,10 @@
 }
 
 @media (min-height: 480px) {
-  .ez-combat-arc {
-    --anchor-sz: 4.15rem;
-    --btn-sz: 3.7rem;
-    --grenade-sz: 3.7rem;
-    --ads-sz: 4.75rem;
-    --fire-sz: 6.1rem;
-    --combat-gap: 0.5rem;
+  .ez-combat-cluster {
+    --combat-btn: 54px;
+    --combat-fire: 76px;
+    --combat-gap: 12px;
   }
 
   .ez-minimap {
@@ -477,13 +432,10 @@
 }
 
 @media (min-height: 700px) {
-  .ez-combat-arc {
-    --anchor-sz: 4.4rem;
-    --btn-sz: 3.95rem;
-    --grenade-sz: 3.95rem;
-    --ads-sz: 5.05rem;
-    --fire-sz: 6.5rem;
-    --combat-gap: 0.55rem;
+  .ez-combat-cluster {
+    --combat-btn: 58px;
+    --combat-fire: 84px;
+    --combat-gap: 14px;
   }
 
   .ez-minimap {

@@ -898,7 +898,7 @@ const MedkitButton = React.memo(function MedkitButton({
       aria-label={`Lékárnička, zbývá ${medkits}`}
       title="Lékárnička (H)"
       aria-disabled={medkits <= 0}
-      className={`pointer-events-auto tac-touch-btn w-[3.35rem] h-[3.35rem] rounded-full relative flex items-center justify-center text-emerald-300 cursor-pointer touch-none ${medkits <= 0 ? 'opacity-35' : ''}`}
+      className={`pointer-events-auto tac-touch-btn ez-combat-btn rounded-full relative flex items-center justify-center text-emerald-300 cursor-pointer touch-none ${medkits <= 0 ? 'opacity-35' : ''}`}
       style={{
         borderColor: medkitUsable ? 'rgba(52, 211, 153, 0.72)' : 'rgba(52, 211, 153, 0.3)',
         opacity: medkits > 0 && !medkitUsable ? 0.5 : undefined,
@@ -926,7 +926,7 @@ const ReloadButton = React.memo(function ReloadButton({
       onPointerDown={tapAction(onReload)}
       aria-label="Přebít zbraň"
       title="Přebít (R)"
-      className="pointer-events-auto tac-touch-btn w-[3.65rem] h-[3.65rem] rounded-full flex items-center justify-center text-amber-200 cursor-pointer touch-none"
+      className="pointer-events-auto tac-touch-btn ez-combat-btn rounded-full flex items-center justify-center text-amber-200 cursor-pointer touch-none"
       style={{ borderColor: 'rgba(226, 232, 240, 0.42)' }}
     >
       <ReloadIcon className={`w-[58%] h-[58%] ${reloading ? 'animate-spin text-sky-300' : ''}`} />
@@ -1414,22 +1414,19 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       </div>
 
       {/* ================================================================ */}
-      {/* BOTTOM-RIGHT: Mobile-shooter style thumb cluster                 */}
-      {/* FIRE shifted up-left by its diameter; Reload & Medkit shifted    */}
-      {/* left by one button; Melee removed.                               */}
+      {/* BOTTOM-RIGHT: thumb cluster — heal / nade / reload / hold-fire   */}
       {/* ================================================================ */}
-      <div
-        className="pointer-events-none fixed z-30 origin-bottom-right scale-[0.58] sm:scale-[0.72] md:scale-[0.86] lg:scale-100"
-        style={{
-          right: 'max(10px, env(safe-area-inset-right, 0px))',
-          bottom: 'max(10px, env(safe-area-inset-bottom, 0px))',
-          width: '19.5rem',
-          height: '18rem',
-        }}
-        data-testid="combat-cluster"
-      >
-        {/* Medkit — shifted left by one button */}
-        <div className="absolute" style={{ right: '15.5rem', bottom: '1.2rem' }}>
+      <div className="ez-combat-cluster" data-testid="combat-cluster">
+        {hud.timeOfDay === 'night' && (
+          <div
+            className="ez-combat-battery px-2 py-1 rounded-md bg-slate-950/85 border font-mono-num text-xs font-bold whitespace-nowrap"
+            style={{ color: FLASHLIGHTS[hud.flashlightLevel].color, borderColor: `${FLASHLIGHTS[hud.flashlightLevel].color}70` }}
+          >
+            BATERKA · {FLASHLIGHTS[hud.flashlightLevel].range} m
+          </div>
+        )}
+
+        <div className="ez-combat-cluster__heal">
           <MedkitButton
             medkits={hud.medkits}
             hp={hud.hp}
@@ -1439,13 +1436,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           />
         </div>
 
-        {/* Reload — shifted left by one button */}
-        <div className="absolute" style={{ right: '11.2rem', bottom: '1.2rem' }}>
-          <ReloadButton reloading={hud.reloading} onReload={onReload} />
-        </div>
-
-        {/* Grenade — hold & drag to aim */}
-        <div className="absolute" style={{ right: '6.9rem', bottom: '5.2rem' }}>
+        <div className="ez-combat-cluster__nade">
           <button
             type="button"
             tabIndex={-1}
@@ -1456,7 +1447,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             aria-label={`Podrž a táhni pro hod granátu, zbývá ${hud.grenades}`}
             title="Granát (G)"
             aria-disabled={hud.grenades <= 0}
-            className={`pointer-events-auto tac-touch-btn w-[3.65rem] h-[3.65rem] rounded-full relative flex items-center justify-center text-amber-300 cursor-pointer touch-none ${hud.grenades <= 0 ? 'opacity-40' : ''}`}
+            className={`pointer-events-auto tac-touch-btn ez-combat-btn rounded-full relative flex items-center justify-center text-amber-300 cursor-pointer touch-none ${hud.grenades <= 0 ? 'opacity-40' : ''}`}
             style={{
               borderColor: grenadeDrag ? '#fbbf24' : 'rgba(226, 232, 240, 0.42)',
               boxShadow: grenadeDrag ? '0 0 18px rgba(245, 158, 11, 0.6)' : undefined,
@@ -1469,17 +1460,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </button>
         </div>
 
-        {hud.timeOfDay === 'night' && (
-          <div
-            className="absolute bottom-3 right-1 px-2 py-1 rounded-md bg-slate-950/85 border font-mono-num text-xs font-bold whitespace-nowrap"
-            style={{ color: FLASHLIGHTS[hud.flashlightLevel].color, borderColor: `${FLASHLIGHTS[hud.flashlightLevel].color}70` }}
-          >
-            BATERKA · {FLASHLIGHTS[hud.flashlightLevel].range} m
-          </div>
-        )}
+        <div className="ez-combat-cluster__reload">
+          <ReloadButton reloading={hud.reloading} onReload={onReload} />
+        </div>
 
-        {/* Big primary FIRE button — shifted up-left by its own diameter (6.1rem) */}
-        <div className="absolute" style={{ right: '6.3rem', bottom: '11.5rem' }}>
+        <div className="ez-combat-cluster__fire">
           <button
             type="button"
             tabIndex={-1}
@@ -1489,7 +1474,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             aria-disabled={hud.downed}
             aria-label="Střílet"
             title="Podrž = palba"
-            className={`pointer-events-auto tac-touch-btn w-[6.1rem] h-[6.1rem] rounded-full flex items-center justify-center text-slate-50 cursor-pointer touch-none ${hud.downed ? 'opacity-35' : ''}`}
+            className={`pointer-events-auto tac-touch-btn ez-combat-fire rounded-full flex items-center justify-center text-slate-50 cursor-pointer touch-none ${hud.downed ? 'opacity-35' : ''}`}
             style={{
               borderColor: fireHeld || hud.rightStick.firing ? '#fdba74' : 'rgba(226, 232, 240, 0.52)',
               background:

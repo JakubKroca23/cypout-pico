@@ -653,7 +653,7 @@ export const SOLDIER_HIT_Y_MAX = 1.85;
 export const SOLDIER_CHEST_Y = 1.15;
 
 /**
- * True when a target chest is close enough to the aim ray for soft autofire lock.
+ * True when a target chest is close enough to the aim ray to count as a hit.
  * `aimRadius` is metres of allowed miss at the target.
  * Also rejects rays whose closest point misses the torso height band (looking over heads).
  */

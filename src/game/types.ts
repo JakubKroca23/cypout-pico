@@ -190,7 +190,7 @@ export interface HudSnapshot {
   mapKey: MapKey;
   timeOfDay: TimeOfDay;
   flashlightLevel: FlashlightLevel;
-  /** Soft autofire lock — aim ray is on an enemy. */
+  /** Aim-ray lock flag; kept false because firing is manual. */
   aimLock: boolean;
   kills: number;
   damage: number;
